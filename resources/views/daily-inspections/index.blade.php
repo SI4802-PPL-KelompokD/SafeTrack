@@ -118,6 +118,14 @@
             <form id="inspectionForm" method="POST" action="{{ route('daily-inspections.store') }}" enctype="multipart/form-data">
                 @csrf
 
+                <input type="hidden" name="client_request_id" value="{{ old('client_request_id', (string) \Illuminate\Support\Str::uuid()) }}">
+
+                @if($errors->has('answers') || $errors->has('answers.*'))
+                    <div class="alert error" style="margin-bottom:16px;">
+                        {{ $errors->first('answers') ?: $errors->first('answers.*') }}
+                    </div>
+                @endif
+
                 <!-- Step 1: Area & Shift Context -->
                 <div id="inspStep1">
                     <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;">
@@ -141,6 +149,17 @@
                                 @endforeach
                             </select>
                             @error('shift_id')<small class="field-error" style="color:#b42318;font-size:11px;">{{ $message }}</small>@enderror
+                        </label>
+
+                        <label style="display:flex;flex-direction:column;gap:7px;color:#475569;font-size:12px;font-weight:600;">
+                            Departemen PIC *
+                            <select id="inspDepartment" name="pic_department_id" required style="width:100%;padding:11px 12px;border:1px solid #cbd5e1;border-radius:7px;color:#334155;background:#fff;">
+                                <option value="">Pilih departemen PIC</option>
+                                @foreach($departments as $department)
+                                    <option value="{{ $department->id }}" @selected(old('pic_department_id') == $department->id)>{{ $department->name }}</option>
+                                @endforeach
+                            </select>
+                            @error('pic_department_id')<small class="field-error" style="color:#b42318;font-size:11px;">{{ $message }}</small>@enderror
                         </label>
 
                         <label style="display:flex;flex-direction:column;gap:7px;color:#475569;font-size:12px;font-weight:600;">
@@ -212,6 +231,7 @@
     const ind3 = document.getElementById('inspStep3Ind');
     const areaSelect = document.getElementById('inspWorkArea');
     const shiftSelect = document.getElementById('inspShift');
+    const departmentSelect = document.getElementById('inspDepartment');
     const questionsContainer = document.getElementById('questionsContainer');
     const errorBox = document.getElementById('loadErrorMsg');
     let loadedQuestions = [];
@@ -240,14 +260,22 @@
 
     async function loadQuestionsAndProceed() {
         errorBox.style.display = 'none';
+
         if (!areaSelect.value) {
             areaSelect.focus();
             areaSelect.reportValidity();
             return;
         }
+
         if (!shiftSelect.value) {
             shiftSelect.focus();
             shiftSelect.reportValidity();
+            return;
+        }
+
+        if (!departmentSelect.value) {
+            departmentSelect.focus();
+            departmentSelect.reportValidity();
             return;
         }
 
@@ -331,6 +359,7 @@
         // Render summary
         const areaName = areaSelect.selectedOptions[0]?.text || '';
         const shiftName = shiftSelect.selectedOptions[0]?.text || '';
+        const departmentName = departmentSelect.selectedOptions[0]?.text || '';
         let yesCount = 0;
         let noCount = 0;
         for (let i = 0; i < loadedQuestions.length; i++) {
@@ -342,6 +371,7 @@
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">
                 <div><strong>Area:</strong> ${escapeHtml(areaName)}</div>
                 <div><strong>Shift:</strong> ${escapeHtml(shiftName)}</div>
+                <div><strong>Departemen PIC:</strong> ${escapeHtml(departmentName)}</div>
                 <div><strong>Total Pertanyaan:</strong> ${loadedQuestions.length}</div>
                 <div><strong>Temuan:</strong> <span style="color:${noCount > 0 ? '#b42318' : '#15803d'};font-weight:700;">${noCount} Temuan (${yesCount} Sesuai)</span></div>
             </div>
