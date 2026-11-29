@@ -172,13 +172,13 @@
                 </div>
             @endif
 
-            @if(session('error'))
+            @if(session('error') && ! ($inlineValidationErrors ?? false))
                 <div class="alert error" role="alert">
                     {{ session('error') }}
                 </div>
             @endif
 
-            @if($errors->any())
+            @if($errors->any() && ! ($inlineValidationErrors ?? false))
                 <div class="alert error" role="alert">
                     {{ $errors->first() }}
                 </div>

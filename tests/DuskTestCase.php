@@ -13,13 +13,18 @@ use RuntimeException;
 
 abstract class DuskTestCase extends BaseTestCase
 {
+    /** @var list<string> */
+    protected array $additionalBrowserArguments = [];
+
     /**
      * Prepare for Dusk test execution.
      */
     #[BeforeClass]
     public static function prepare(): void
     {
-        if (! static::runningInSail()) {
+        $driverUrl = getenv('DUSK_DRIVER_URL');
+
+        if (! static::runningInSail() && ($driverUrl === false || $driverUrl === '')) {
             static::startChromeDriver(['--port=9515']);
         }
     }
@@ -32,11 +37,10 @@ abstract class DuskTestCase extends BaseTestCase
         }
         $app->make(Kernel::class)->bootstrap();
 
-        if (file_exists(base_path('.env.dusk')) && (
-            ! $app->environment('testing')
+        if (! $app->environment('testing')
             || $app['config']->get('database.default') !== 'mysql'
             || $app['config']->get('database.connections.mysql.database') !== 'safetrack_dusk'
-        )) {
+            || filled($app['config']->get('database.connections.mysql.url'))) {
             throw new RuntimeException('Dusk hanya boleh memakai MySQL safetrack_dusk dengan APP_ENV=testing. Jalankan php scripts/test-pbi9.php.');
         }
 
@@ -74,6 +78,7 @@ abstract class DuskTestCase extends BaseTestCase
             '--disable-smooth-scrolling',
             '--disable-gpu',
             '--no-sandbox',
+            ...$this->additionalBrowserArguments,
         ];
 
         $runHeadless = config('dusk.headless', filter_var($_ENV['DUSK_HEADLESS'] ?? env('DUSK_HEADLESS', false), FILTER_VALIDATE_BOOL));
