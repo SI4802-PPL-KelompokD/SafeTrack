@@ -137,12 +137,15 @@ Route::middleware(['auth', 'active'])->group(function () {
             Route::put('pengguna/{pengguna}', [PenggunaController::class, 'update'])->name('pengguna.update');
             Route::delete('pengguna/{pengguna}', [PenggunaController::class, 'destroy'])->name('pengguna.destroy');
             Route::post('pengguna/{pengguna}/reset-password', [PenggunaController::class, 'resetPassword'])->name('pengguna.reset-password');
-
-            // Departments
-            Route::resource('departments', DepartmentController::class)->only(['index', 'store', 'update', 'destroy']);
         });
 
         Route::prefix('admin')->name('admin.')->middleware(RequireAdminActionIdentity::class)->group(function () {
+            // Departments (Data Master)
+            Route::resource('departments', DepartmentController::class)->only(['index', 'store', 'update']);
+            Route::patch('departments/{department}/toggle-status', [DepartmentController::class, 'toggleStatus'])
+                ->name('departments.toggle-status');
+
+            // Work Areas & Inspection Questions (Data Master)
             Route::resource('work-areas', WorkAreaController::class)->only(['index', 'store', 'show', 'update']);
             Route::patch('work-areas/{workArea}/toggle-status', [WorkAreaController::class, 'toggleStatus'])
                 ->name('work-areas.toggle-status');

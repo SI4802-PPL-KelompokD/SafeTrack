@@ -74,6 +74,18 @@ class DailyInspectionController extends Controller
             ]);
         }
 
+        // Pastikan departemen PIC berstatus aktif (ON) sebelum digunakan oleh tabel child daily_inspection
+        $departmentActive = DB::table('departments')
+            ->where('id', $validated['pic_department_id'])
+            ->where('is_active', true)
+            ->exists();
+
+        if (! $departmentActive) {
+            throw ValidationException::withMessages([
+                'pic_department_id' => 'Departemen yang dipilih sedang nonaktif sehingga tidak dapat digunakan untuk inspeksi baru.',
+            ]);
+        }
+
         $storedPhotoPaths = [];
 
         try {
