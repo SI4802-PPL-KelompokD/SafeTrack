@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\DailyInspectionController;
+use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DepartmentController;
 use App\Http\Controllers\HazardPhotoController;
 use App\Http\Controllers\HazardReportController;
@@ -14,7 +15,6 @@ use App\Http\Controllers\SapController;
 use App\Http\Controllers\ShiftController;
 use App\Http\Controllers\WorkAreaController;
 use App\Http\Middleware\RequireAdminActionIdentity;
-use App\Models\SapMonthlySummary;
 use App\Models\User;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Route;
@@ -67,23 +67,7 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::put('/profile', [ProfileController::class, 'update'])->name('profile.update');
-    Route::get('/dashboard', function () {
-        $user = Auth::user();
-        $currentPeriod = now()->format('Y-m-01');
-        $sapSummary = null;
-        try {
-            $sapSummary = SapMonthlySummary::with('eligibleReward')
-                ->where('user_id', $user->id)
-                ->where('period', $currentPeriod)
-                ->first();
-        } catch (Throwable) {
-            // Fallback aman jika tabel atau kolom reward belum ter-migrasi penuh
-        }
-
-        return view('dashboard', [
-            'sapSummary' => $sapSummary,
-        ]);
-    })->name('dashboard');
+    Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
 
     // Daily Inspections
     Route::get('/daily-inspections', [DailyInspectionController::class, 'index'])->name('daily-inspections.index');
