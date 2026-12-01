@@ -28,27 +28,16 @@
             --text-body: #334155;
             --text-muted: #64748b;
             --text-light: #94a3b8;
-            --success: #10b981;
-            --success-bg: #ecfdf5;
-            --success-border: #a7f3d0;
-            --danger: #ef4444;
             --danger-bg: #fef2f2;
             --danger-border: #fecaca;
-            --info: #0284c7;
-            --info-bg: #f0f9ff;
             --sidebar-width: 260px;
             --radius-sm: 6px;
             --radius-md: 8px;
             --radius-lg: 12px;
             --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
-            --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.07), 0 2px 4px -2px rgba(0, 0, 0, 0.05);
         }
 
-        * {
-            box-sizing: border-box;
-            margin: 0;
-            padding: 0;
-        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
 
         body {
             font-family: 'Inter', system-ui, -apple-system, sans-serif;
@@ -57,10 +46,7 @@
             -webkit-font-smoothing: antialiased;
         }
 
-        .app-layout {
-            display: flex;
-            min-height: 100vh;
-        }
+        .app-layout { display: flex; min-height: 100vh; }
 
         /* ── Sidebar ── */
         .app-sidebar {
@@ -70,584 +56,170 @@
             display: flex;
             flex-direction: column;
             position: fixed;
-            top: 0;
-            left: 0;
-            bottom: 0;
+            top: 0; left: 0; bottom: 0;
             z-index: 40;
             overflow-y: auto;
         }
-
-        .brand-container {
-            padding: 20px 20px 16px;
-            display: flex;
-            align-items: center;
-            gap: 12px;
-        }
+        .brand-container { padding: 20px 20px 16px; display: flex; align-items: center; gap: 12px; }
         .brand-logo-icon {
-            width: 36px;
-            height: 36px;
+            width: 36px; height: 36px;
             background: linear-gradient(135deg, #0f2a4a 0%, #1e3a5f 100%);
             border-radius: 9px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
+            display: flex; align-items: center; justify-content: center;
             flex-shrink: 0;
             box-shadow: 0 2px 4px rgba(15, 42, 74, 0.2);
         }
-        .brand-logo-icon svg {
-            width: 20px;
-            height: 20px;
-            color: #f59e0b;
-        }
-        .brand-text {
-            display: flex;
-            flex-direction: column;
-        }
-        .brand-title {
-            font-size: 18px;
-            font-weight: 800;
-            line-height: 1.1;
-            letter-spacing: -0.02em;
-            color: #0f2a4a;
-        }
-        .brand-title span {
-            color: #d97706;
-        }
-        .brand-subtitle {
-            font-size: 9.5px;
-            font-weight: 700;
-            letter-spacing: 0.1em;
-            color: var(--text-muted);
-            text-transform: uppercase;
-            margin-top: 2px;
-        }
+        .brand-logo-icon svg { width: 20px; height: 20px; color: #f59e0b; }
+        .brand-text { display: flex; flex-direction: column; }
+        .brand-title { font-size: 18px; font-weight: 800; line-height: 1.1; letter-spacing: -0.02em; color: #0f2a4a; }
+        .brand-title span { color: #d97706; }
+        .brand-subtitle { font-size: 9.5px; font-weight: 700; letter-spacing: 0.1em; color: var(--text-muted); text-transform: uppercase; margin-top: 2px; }
 
         .workspace-card {
-            margin: 0 16px 16px;
-            padding: 10px 12px;
-            background: #ffffff;
-            border: 1px solid var(--border-light);
-            border-radius: var(--radius-md);
-            display: flex;
-            align-items: center;
-            gap: 10px;
+            margin: 0 16px 16px; padding: 10px 12px;
+            background: #ffffff; border: 1px solid var(--border-light); border-radius: var(--radius-md);
+            display: flex; align-items: center; gap: 10px;
             box-shadow: 0 1px 2px rgba(0, 0, 0, 0.02);
         }
         .workspace-icon {
-            width: 32px;
-            height: 32px;
-            background: #f1f5f9;
-            border-radius: 7px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            color: #475569;
-            flex-shrink: 0;
+            width: 32px; height: 32px; background: #f1f5f9; border-radius: 7px;
+            display: flex; align-items: center; justify-content: center; color: #475569; flex-shrink: 0;
         }
         .workspace-icon svg { width: 17px; height: 17px; }
-        .workspace-info {
-            display: flex;
-            flex-direction: column;
-            overflow: hidden;
-        }
-        .workspace-name {
-            font-size: 12.5px;
-            font-weight: 700;
-            color: var(--text-heading);
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-        }
-        .workspace-desc {
-            font-size: 11px;
-            color: var(--text-light);
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-        }
+        .workspace-info { display: flex; flex-direction: column; overflow: hidden; }
+        .workspace-name { font-size: 12.5px; font-weight: 700; color: var(--text-heading); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .workspace-desc { font-size: 11px; color: var(--text-light); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-        .nav-section-title {
-            padding: 12px 20px 6px;
-            font-size: 11px;
-            font-weight: 700;
-            color: #94a3b8;
-            letter-spacing: 0.08em;
-            text-transform: uppercase;
-        }
-        .sidebar-menu {
-            list-style: none;
-            padding: 0 12px;
-            margin-bottom: 8px;
-        }
-        .sidebar-menu li {
-            margin-bottom: 2px;
-        }
+        .nav-section-title { padding: 12px 20px 6px; font-size: 11px; font-weight: 700; color: #94a3b8; letter-spacing: 0.08em; text-transform: uppercase; }
+        .sidebar-menu { list-style: none; padding: 0 12px; margin-bottom: 8px; }
+        .sidebar-menu li { margin-bottom: 2px; }
         .sidebar-link {
-            display: flex;
-            align-items: center;
-            gap: 11px;
-            padding: 9px 12px;
-            font-size: 13.5px;
-            font-weight: 500;
-            color: #475569;
-            text-decoration: none;
-            border-radius: var(--radius-sm);
-            transition: all 0.15s ease;
+            display: flex; align-items: center; gap: 11px; padding: 9px 12px;
+            font-size: 13.5px; font-weight: 500; color: #475569; text-decoration: none;
+            border-radius: var(--radius-sm); transition: all 0.15s ease;
         }
-        .sidebar-link svg {
-            width: 17px;
-            height: 17px;
-            flex-shrink: 0;
-            color: #64748b;
-            transition: color 0.15s ease;
-        }
-        .sidebar-link:hover {
-            background-color: #f1f5f9;
-            color: var(--text-heading);
-        }
-        .sidebar-link:hover svg {
-            color: var(--text-heading);
-        }
-
-        /* Active Sidebar Link (Navy Blue styling identical to user specification) */
-        .sidebar-link.active {
-            background-color: #0f2a4a;
-            color: #ffffff;
-            font-weight: 600;
-            box-shadow: 0 2px 4px rgba(15, 42, 74, 0.2);
-        }
-        .sidebar-link.active svg {
-            color: #f59e0b;
-        }
+        .sidebar-link svg { width: 17px; height: 17px; flex-shrink: 0; color: #64748b; transition: color 0.15s ease; }
+        .sidebar-link:hover { background-color: #f1f5f9; color: var(--text-heading); }
+        .sidebar-link:hover svg { color: var(--text-heading); }
+        .sidebar-link.active { background-color: #0f2a4a; color: #ffffff; font-weight: 600; box-shadow: 0 2px 4px rgba(15, 42, 74, 0.2); }
+        .sidebar-link.active svg { color: #f59e0b; }
 
         .sidebar-footer {
-            margin-top: auto;
-            padding: 16px 20px;
-            border-top: 1px solid var(--border-light);
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            background: #ffffff;
+            margin-top: auto; padding: 16px 20px; border-top: 1px solid var(--border-light);
+            display: flex; align-items: center; justify-content: space-between; background: #ffffff;
         }
         .user-avatar {
-            width: 34px;
-            height: 34px;
-            border-radius: 50%;
-            background: #0f2a4a;
-            color: #ffffff;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 12px;
-            font-weight: 700;
-            border: 2px solid #e2e8f0;
+            width: 34px; height: 34px; border-radius: 50%; background: #0f2a4a; color: #ffffff;
+            display: flex; align-items: center; justify-content: center;
+            font-size: 12px; font-weight: 700; border: 2px solid #e2e8f0;
         }
         .btn-exit-form button {
-            background: transparent;
-            border: none;
-            color: #94a3b8;
-            cursor: pointer;
-            padding: 6px;
-            border-radius: 6px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            transition: all 0.15s;
+            background: transparent; border: none; color: #94a3b8; cursor: pointer; padding: 6px;
+            border-radius: 6px; display: flex; align-items: center; justify-content: center; transition: all 0.15s;
         }
-        .btn-exit-form button:hover {
-            color: #ef4444;
-            background: #fef2f2;
-        }
+        .btn-exit-form button:hover { color: #ef4444; background: #fef2f2; }
 
         /* ── Main Area ── */
-        .app-main {
-            flex: 1;
-            margin-left: var(--sidebar-width);
-            display: flex;
-            flex-direction: column;
-            min-width: 0;
-        }
-
+        .app-main { flex: 1; margin-left: var(--sidebar-width); display: flex; flex-direction: column; min-width: 0; }
         .app-topbar {
-            height: 60px;
-            background: #ffffff;
-            border-bottom: 1px solid var(--border-light);
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            padding: 0 28px;
-            position: sticky;
-            top: 0;
-            z-index: 30;
+            height: 60px; background: #ffffff; border-bottom: 1px solid var(--border-light);
+            display: flex; align-items: center; justify-content: space-between;
+            padding: 0 28px; position: sticky; top: 0; z-index: 30;
         }
-        .breadcrumb-item {
-            font-size: 13.5px;
-            color: var(--text-muted);
-            text-decoration: none;
-        }
-        .breadcrumb-item.active {
-            color: var(--text-heading);
-            font-weight: 600;
-        }
-        .breadcrumb-sep {
-            margin: 0 8px;
-            color: var(--text-light);
-        }
-
-        .main-content {
-            padding: 28px;
-            width: 100%;
-        }
+        .breadcrumb-item { font-size: 13.5px; color: var(--text-muted); text-decoration: none; }
+        .breadcrumb-item.active { color: var(--text-heading); font-weight: 600; }
+        .breadcrumb-sep { margin: 0 8px; color: var(--text-light); }
+        .main-content { padding: 28px; width: 100%; }
 
         /* ── Alerts ── */
         .alert-box {
-            padding: 14px 18px;
-            border-radius: var(--radius-md);
-            font-size: 13.5px;
-            margin-bottom: 24px;
-            display: flex;
-            align-items: center;
-            gap: 12px;
-            animation: fadeIn 0.3s ease;
+            padding: 14px 18px; border-radius: var(--radius-md); font-size: 13.5px; margin-bottom: 24px;
+            display: flex; align-items: center; gap: 12px; animation: fadeIn 0.3s ease;
         }
-        .alert-box.success {
-            background-color: var(--success-bg);
-            border: 1px solid var(--success-border);
-            color: #065f46;
-        }
-        .alert-box.error {
-            background-color: var(--danger-bg);
-            border: 1px solid var(--danger-border);
-            color: #991b1b;
-        }
+        .alert-box.error { background-color: var(--danger-bg); border: 1px solid var(--danger-border); color: #991b1b; }
 
         /* ── Page Header ── */
-        .page-header {
-            display: flex;
-            align-items: flex-start;
-            justify-content: space-between;
-            margin-bottom: 24px;
-            gap: 20px;
-            flex-wrap: wrap;
-        }
+        .page-header { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 24px; gap: 20px; flex-wrap: wrap; }
         .page-tag {
-            display: inline-block;
-            font-size: 11px;
-            font-weight: 700;
-            text-transform: uppercase;
-            letter-spacing: 0.08em;
-            color: #0f2a4a;
-            background: #e0f2fe;
-            padding: 4px 8px;
-            border-radius: 4px;
-            margin-bottom: 8px;
+            display: inline-block; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em;
+            color: #0f2a4a; background: #e0f2fe; padding: 4px 8px; border-radius: 4px; margin-bottom: 8px;
         }
-        .page-title {
-            font-size: 22px;
-            font-weight: 800;
-            color: var(--text-heading);
-            letter-spacing: -0.02em;
-            line-height: 1.2;
-        }
-        .page-desc {
-            font-size: 13.5px;
-            color: var(--text-muted);
-            margin-top: 6px;
-        }
+        .page-title { font-size: 22px; font-weight: 800; color: var(--text-heading); letter-spacing: -0.02em; line-height: 1.2; }
+        .page-desc { font-size: 13.5px; color: var(--text-muted); margin-top: 6px; }
 
-        /* ── Recalculate CTA & Filter Bar ── */
+        /* ── Filter Bar ── */
         .filter-action-card {
-            background: #ffffff;
-            border: 1px solid var(--border-light);
-            border-radius: var(--radius-lg);
-            padding: 16px 20px;
-            margin-bottom: 24px;
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 16px;
-            flex-wrap: wrap;
-            box-shadow: var(--shadow-sm);
+            background: #ffffff; border: 1px solid var(--border-light); border-radius: var(--radius-lg);
+            padding: 16px 20px; margin-bottom: 24px; display: flex; align-items: center;
+            justify-content: space-between; gap: 16px; flex-wrap: wrap; box-shadow: var(--shadow-sm);
         }
-
-        .filter-group {
-            display: flex;
-            align-items: center;
-            gap: 12px;
-            flex-wrap: wrap;
-        }
-        .filter-label {
-            font-size: 13px;
-            font-weight: 600;
-            color: var(--text-body);
-        }
+        .filter-group { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+        .filter-label { font-size: 13px; font-weight: 600; color: var(--text-body); }
         .filter-select {
-            padding: 8px 12px;
-            border: 1px solid var(--border-dark);
-            border-radius: var(--radius-sm);
-            font-size: 13.5px;
-            color: var(--text-heading);
-            background-color: #ffffff;
-            outline: none;
+            padding: 8px 12px; border: 1px solid var(--border-dark); border-radius: var(--radius-sm);
+            font-size: 13.5px; color: var(--text-heading); background-color: #ffffff; outline: none;
             transition: border-color 0.15s ease;
         }
-        .filter-select:focus {
-            border-color: var(--primary);
-        }
+        .filter-select:focus { border-color: var(--primary); }
         .filter-search-input {
-            padding: 8px 14px;
-            border: 1px solid var(--border-dark);
-            border-radius: var(--radius-sm);
-            font-size: 13.5px;
-            width: 220px;
-            outline: none;
-            transition: border-color 0.15s ease;
+            padding: 8px 14px; border: 1px solid var(--border-dark); border-radius: var(--radius-sm);
+            font-size: 13.5px; width: 220px; outline: none; transition: border-color 0.15s ease;
         }
-        .filter-search-input:focus {
-            border-color: var(--primary);
-        }
-
+        .filter-search-input:focus { border-color: var(--primary); }
         .btn-filter {
-            background: #f1f5f9;
-            color: #334155;
-            border: 1px solid var(--border-light);
-            padding: 8px 14px;
-            border-radius: var(--radius-sm);
-            font-size: 13.5px;
-            font-weight: 600;
-            cursor: pointer;
-            transition: all 0.15s;
+            background: #f1f5f9; color: #334155; border: 1px solid var(--border-light);
+            padding: 8px 14px; border-radius: var(--radius-sm); font-size: 13.5px; font-weight: 600;
+            cursor: pointer; transition: all 0.15s;
         }
-        .btn-filter:hover {
-            background: #e2e8f0;
-            color: #0f172a;
-        }
+        .btn-filter:hover { background: #e2e8f0; color: #0f172a; }
 
-        /* Recalculate Button (UC-28) */
-        .btn-recalculate {
-            background: linear-gradient(135deg, #0f2a4a 0%, #1e3a5f 100%);
-            color: #ffffff;
-            border: none;
-            padding: 9px 18px;
-            border-radius: var(--radius-md);
-            font-size: 13.5px;
-            font-weight: 700;
-            display: inline-flex;
-            align-items: center;
-            gap: 8px;
-            cursor: pointer;
-            box-shadow: 0 2px 4px rgba(15, 42, 74, 0.2);
-            transition: all 0.2s ease;
+        /* ── Employee SAP Cards ── */
+        .employee-sap-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; margin-top: 24px; }
+        .employee-sap-card {
+            background: #ffffff; border: 1px solid var(--border-light); border-radius: var(--radius-lg);
+            padding: 24px; box-shadow: var(--shadow-sm); min-height: 150px;
         }
-        .btn-recalculate:hover {
-            transform: translateY(-1px);
-            box-shadow: 0 4px 8px rgba(15, 42, 74, 0.3);
-            background: linear-gradient(135deg, #1e3a5f 0%, #2a4d7d 100%);
-        }
-        .btn-recalculate:active {
-            transform: translateY(0);
-        }
+        .employee-sap-label { font-size: 13px; font-weight: 600; color: var(--text-muted); margin-bottom: 14px; }
+        .employee-sap-value { font-size: 30px; font-weight: 800; color: var(--text-heading); line-height: 1.2; }
+        .employee-sap-value small { font-size: 16px; font-weight: 600; color: var(--text-muted); }
+        .employee-sap-description { font-size: 12px; color: var(--text-muted); margin-top: 10px; }
+        .employee-sap-period { font-size: 13px; color: var(--text-muted); margin-top: 8px; }
+        .employee-sap-meta { font-size: 12.5px; color: var(--text-body); margin-top: 6px; font-weight: 600; }
+        @media (max-width: 768px) { .employee-sap-grid { grid-template-columns: 1fr; } }
 
-        /* ── Stats Grid ── */
-        .stats-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
-            gap: 16px;
-            margin-bottom: 24px;
-        }
-        .stat-card {
-            background: #ffffff;
-            border: 1px solid var(--border-light);
-            border-radius: var(--radius-lg);
-            padding: 20px;
-            box-shadow: var(--shadow-sm);
-            display: flex;
-            align-items: center;
-            gap: 16px;
-            transition: transform 0.15s ease, box-shadow 0.15s ease;
-        }
-        .stat-card:hover {
-            transform: translateY(-2px);
-            box-shadow: var(--shadow-md);
-        }
-        .stat-icon {
-            width: 48px;
-            height: 48px;
-            border-radius: 12px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            flex-shrink: 0;
-        }
-        .stat-icon.points { background: #fef3c7; color: #b45309; }
-        .stat-icon.users { background: #e0f2fe; color: #0369a1; }
-        .stat-icon.avg { background: #ede9fe; color: #6d28d9; }
-        .stat-icon.targets { background: #dcfce7; color: #15803d; }
-        .stat-icon svg { width: 24px; height: 24px; }
-        .stat-info { display: flex; flex-direction: column; }
-        .stat-label { font-size: 12.5px; font-weight: 600; color: var(--text-muted); }
-        .stat-value { font-size: 24px; font-weight: 800; color: var(--text-heading); line-height: 1.2; margin-top: 2px; }
-
-        /* ── Table Container ── */
+        /* ── Table ── */
         .table-card {
-            background: #ffffff;
-            border: 1px solid var(--border-light);
-            border-radius: var(--radius-lg);
-            box-shadow: var(--shadow-sm);
-            overflow: hidden;
+            background: #ffffff; border: 1px solid var(--border-light); border-radius: var(--radius-lg);
+            box-shadow: var(--shadow-sm); overflow: hidden;
         }
         .table-header-bar {
-            padding: 16px 20px;
-            border-bottom: 1px solid var(--border-light);
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
+            padding: 16px 20px; border-bottom: 1px solid var(--border-light);
+            display: flex; align-items: center; justify-content: space-between;
         }
-        .table-title {
-            font-size: 15px;
-            font-weight: 700;
-            color: var(--text-heading);
-        }
-        .table-subtitle {
-            font-size: 12.5px;
-            color: var(--text-muted);
-            margin-top: 2px;
-        }
-
-        .data-table {
-            width: 100%;
-            border-collapse: collapse;
-            font-size: 13.5px;
-            text-align: left;
-        }
+        .table-title { font-size: 15px; font-weight: 700; color: var(--text-heading); }
+        .table-subtitle { font-size: 12.5px; color: var(--text-muted); margin-top: 2px; }
+        .data-table { width: 100%; border-collapse: collapse; font-size: 13.5px; text-align: left; }
         .data-table th {
-            background: #f8fafc;
-            color: #475569;
-            font-weight: 700;
-            font-size: 11.5px;
-            text-transform: uppercase;
-            letter-spacing: 0.05em;
-            padding: 12px 18px;
-            border-bottom: 1px solid var(--border-light);
-            white-space: nowrap;
+            background: #f8fafc; color: #475569; font-weight: 700; font-size: 11.5px;
+            text-transform: uppercase; letter-spacing: 0.05em; padding: 12px 18px;
+            border-bottom: 1px solid var(--border-light); white-space: nowrap;
         }
-        .data-table td {
-            padding: 14px 18px;
-            border-bottom: 1px solid var(--border-light);
-            color: var(--text-body);
-            vertical-align: middle;
-        }
-        .data-table tbody tr:hover {
-            background-color: #f8fafc;
-        }
+        .data-table td { padding: 14px 18px; border-bottom: 1px solid var(--border-light); color: var(--text-body); vertical-align: middle; }
+        .data-table tbody tr:hover { background-color: #f8fafc; }
+        .cell-sub { display: block; font-size: 11.5px; color: var(--text-muted); font-weight: 500; margin-top: 2px; }
 
-        /* Badges */
-        .user-cell {
-            display: flex;
-            align-items: center;
-            gap: 12px;
-        }
+        .user-cell { display: flex; align-items: center; gap: 12px; }
         .user-circle {
-            width: 34px;
-            height: 34px;
-            border-radius: 8px;
-            background: #0f2a4a;
-            color: #ffffff;
-            font-size: 12px;
-            font-weight: 700;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            flex-shrink: 0;
+            width: 34px; height: 34px; border-radius: 8px; background: #0f2a4a; color: #ffffff;
+            font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center; flex-shrink: 0;
         }
-        .user-name-box {
-            display: flex;
-            flex-direction: column;
-        }
-        .user-full-name {
-            font-weight: 700;
-            color: var(--text-heading);
-        }
-        .user-nik {
-            font-size: 11.5px;
-            color: var(--text-muted);
-            font-family: monospace;
-        }
+        .user-name-box { display: flex; flex-direction: column; }
+        .user-full-name { font-weight: 700; color: var(--text-heading); }
+        .user-nik { font-size: 11.5px; color: var(--text-muted); font-family: monospace; }
+        .badge-dept { font-size: 12px; font-weight: 600; color: #334155; background: #f1f5f9; padding: 3px 8px; border-radius: 4px; }
 
-        .badge-points {
-            display: inline-flex;
-            align-items: center;
-            gap: 5px;
-            background: #fef3c7;
-            color: #92400e;
-            font-weight: 800;
-            font-size: 13px;
-            padding: 4px 10px;
-            border-radius: 20px;
-            border: 1px solid #fde68a;
-        }
-        .badge-points svg { width: 14px; height: 14px; color: #d97706; }
-
-        .badge-target {
-            display: inline-block;
-            font-size: 11.5px;
-            font-weight: 700;
-            padding: 3px 8px;
-            border-radius: 4px;
-            text-align: center;
-        }
-        .badge-target.met { background: #dcfce7; color: #166534; }
-        .badge-target.unmet { background: #fee2e2; color: #991b1b; }
-        .badge-target.none { background: #f1f5f9; color: #64748b; }
-
-        .badge-reward {
-            display: inline-block;
-            font-size: 11.5px;
-            font-weight: 700;
-            padding: 3px 8px;
-            border-radius: 4px;
-            text-align: center;
-            white-space: nowrap;
-        }
-        .badge-reward.eligible { background: #fef3c7; color: #92400e; border: 1px solid #fde68a; }
-        .badge-reward.not-eligible { background: #f1f5f9; color: #64748b; }
-
-        .badge-dept {
-            font-size: 12px;
-            font-weight: 600;
-            color: #334155;
-            background: #f1f5f9;
-            padding: 3px 8px;
-            border-radius: 4px;
-        }
-
-        .empty-state {
-            padding: 48px 24px;
-            text-align: center;
-        }
-        .empty-state svg {
-            width: 48px;
-            height: 48px;
-            color: #cbd5e1;
-            margin-bottom: 12px;
-        }
-        .empty-title {
-            font-size: 16px;
-            font-weight: 700;
-            color: var(--text-heading);
-            margin-bottom: 6px;
-        }
-        .empty-desc {
-            font-size: 13.5px;
-            color: var(--text-muted);
-            max-width: 420px;
-            margin: 0 auto 16px;
-        }
-
-        .pagination-container {
-            padding: 16px 20px;
-            border-top: 1px solid var(--border-light);
-        }
+        .empty-state { padding: 48px 24px; text-align: center; }
+        .empty-title { font-size: 16px; font-weight: 700; color: var(--text-heading); margin-bottom: 6px; }
 
         @keyframes fadeIn {
             from { opacity: 0; transform: translateY(-4px); }
@@ -709,7 +281,6 @@
 
     <!-- Main Content Area -->
     <main class="app-main">
-        <!-- Topbar -->
         <header class="app-topbar">
             <div>
                 <a href="{{ route('dashboard') }}" class="breadcrumb-item">Workspace</a>
@@ -723,290 +294,246 @@
         </header>
 
         <div class="main-content">
-            <!-- Flash Messages -->
-            @if (session('success'))
-                <div class="alert-box success">
-                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" style="width:20px;height:20px;flex-shrink:0;">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                    </svg>
-                    <span>{{ session('success') }}</span>
-                </div>
-            @endif
 
-            @if (session('error'))
-                <div class="alert-box error">
-                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" style="width:20px;height:20px;flex-shrink:0;">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z" />
-                    </svg>
-                    <span>{{ session('error') }}</span>
-                </div>
-            @endif
-
+            {{-- Error Situation UC-24 --}}
             @if ($dataError)
-                <div class="alert-box error" role="alert">Data pencapaian SAP gagal dimuat. Coba lagi.</div>
+                <div class="alert-box error" role="alert">
+                    Data pencapaian SAP tidak dapat ditampilkan. Silakan coba lagi nanti.
+                </div>
             @endif
 
-            <!-- Page Header -->
-            <div class="page-header">
-                <div>
-                    <span class="page-tag">Safety Achievement Points</span>
-                    <h1 class="page-title">Pencapaian SAP Karyawan</h1>
-                    <p class="page-desc">Rekapitulasi otomatis dan perhitungan poin keaktifan K3 bulanan dari Hazard Report, Inspeksi, Safety Talk, dan Resolusi.</p>
-                </div>
-            </div>
-
-            <!-- Filter & Action Card -->
-            <div class="filter-action-card">
-                <form method="GET" action="{{ route('sap.index') }}" class="filter-group">
-                    <span class="filter-label">Periode:</span>
-                    <select name="month" class="filter-select" id="selectMonth">
-                        @for ($m = 1; $m <= 12; $m++)
-                            <option value="{{ $m }}" {{ $selectedMonth === $m ? 'selected' : '' }}>
-                                {{ Carbon\Carbon::create(null, $m, 1)->translatedFormat('F') }}
-                            </option>
-                        @endfor
-                    </select>
-
-                    <select name="year" class="filter-select" id="selectYear">
-                        @for ($y = Carbon\Carbon::now()->year + 1; $y >= Carbon\Carbon::now()->year - 2; $y--)
-                            <option value="{{ $y }}" {{ $selectedYear === $y ? 'selected' : '' }}>
-                                {{ $y }}
-                            </option>
-                        @endfor
-                    </select>
-
-                    <input type="text" name="search" value="{{ request('search') }}" placeholder="Cari nama atau NIK..." class="filter-search-input" id="inputSearch">
-
-                    <button type="submit" class="btn-filter" id="btnFilterSubmit">
-                        Tampilkan
-                    </button>
-                    @if (request('search'))
-                        <a href="{{ route('sap.index', ['month' => $selectedMonth, 'year' => $selectedYear]) }}" class="btn-filter" style="text-decoration:none;">Reset</a>
-                    @endif
-                </form>
-
-                <!-- Trigger Hitung Ulang SAP (UC-28) -->
-                <form method="POST" action="{{ route('sap.recalculate') }}" onsubmit="return confirm('Jalankan hitung ulang poin SAP untuk periode {{ Carbon\Carbon::createFromDate($selectedYear, $selectedMonth, 1)->translatedFormat('F Y') }}? Semua aktivitas valid akan disinkronkan ke ledger.');">
-                    @csrf
-                    <input type="hidden" name="month" value="{{ $selectedMonth }}">
-                    <input type="hidden" name="year" value="{{ $selectedYear }}">
-                    <button type="submit" class="btn-recalculate" id="btnRecalculateSap" title="Hitung Ulang SAP Bulanan">
-                        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" style="width:17px;height:17px;">
-                            <path stroke-linecap="round" stroke-linejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" />
-                        </svg>
-                        <span>Hitung Ulang SAP</span>
-                    </button>
-                </form>
-            </div>
-
-            <!-- Stats Grid -->
-            <div class="stats-grid">
-                <div class="stat-card">
-                    <div class="stat-icon points">
-                        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor">
-                            <path stroke-linecap="round" stroke-linejoin="round" d="M16.5 18.75h-9m9 0a3 3 0 013 3h-15a3 3 0 013-3m9 0v-3.375c0-.621-.504-1.125-1.125-1.125h-.871M7.5 18.75v-3.375c0-.621.504-1.125 1.125-1.125h.872m5.004 0A5.25 5.25 0 0018 9.75V7.5a2.25 2.25 0 00-2.25-2.25h-7.5A2.25 2.25 0 006 7.5v2.25a5.25 5.25 0 005.004 4.5m5.004 0h-5.004" />
-                        </svg>
-                    </div>
-                    <div class="stat-info">
-                        <span class="stat-label">Total Poin Terdistribusi</span>
-                        <span class="stat-value" id="statTotalPoints">{{ number_format($totalPoints) }}</span>
-                    </div>
-                </div>
-
-                <div class="stat-card">
-                    <div class="stat-icon users">
-                        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor">
-                            <path stroke-linecap="round" stroke-linejoin="round" d="M15 19.128a9.38 9.38 0 002.625.372 9.337 9.337 0 004.121-.952 4.125 4.125 0 00-7.533-2.493M15 19.128v-.003c0-1.113-.285-2.16-.786-3.07M15 19.128v.106A12.318 12.318 0 018.624 21c-2.331 0-4.512-.645-6.374-1.766l-.001-.109a6.375 6.375 0 0111.964-3.07M12 6.375a3.375 3.375 0 11-6.75 0 3.375 3.375 0 016.75 0zm8.25 2.25a2.625 2.625 0 11-5.25 0 2.625 2.625 0 015.25 0z" />
-                        </svg>
-                    </div>
-                    <div class="stat-info">
-                        <span class="stat-label">Karyawan Berpartisipasi</span>
-                        <span class="stat-value" id="statParticipating">{{ $participatingEmployees }} <span style="font-size:13px;font-weight:500;color:var(--text-muted);">/ {{ $totalEmployeesRecapped }}</span></span>
-                    </div>
-                </div>
-
-                <div class="stat-card">
-                    <div class="stat-icon avg">
-                        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor">
-                            <path stroke-linecap="round" stroke-linejoin="round" d="M3 13.125C3 12.504 3.504 12 4.125 12h2.25c.621 0 1.125.504 1.125 1.125v6.75C7.5 20.496 6.996 21 6.375 21h-2.25A1.125 1.125 0 013 19.875v-6.75zM9.75 8.625c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125v11.25c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V8.625zM16.5 4.125c0-.621.504-1.125 1.125-1.125h2.25C20.496 3 21 3.504 21 4.125v15.75c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V4.125z" />
-                        </svg>
-                    </div>
-                    <div class="stat-info">
-                        <span class="stat-label">Rata-rata Poin</span>
-                        <span class="stat-value" id="statAveragePoints">{{ $averagePoints }}</span>
-                    </div>
-                </div>
-
-                <div class="stat-card">
-                    <div class="stat-icon targets">
-                        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor">
-                            <path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                        </svg>
-                    </div>
-                    <div class="stat-info">
-                        <span class="stat-label">Konversi Terpenuhi</span>
-                        <span class="stat-value" id="statTargetMet" style="font-size:19px;">{{ $targetMetCount }} <span style="font-size:12px;color:var(--text-muted);font-weight:600;">HSE</span> &bull; {{ $rewardEligibleCount }} <span style="font-size:12px;color:var(--text-muted);font-weight:600;">Reward</span></span>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Table Card -->
-            <div class="table-card">
-                <div class="table-header-bar">
+            @if ($userIsAdmin)
+                {{-- ════════════ ADMIN ════════════ --}}
+                <div class="page-header">
                     <div>
-                        <div class="table-title">Top 3 Karyawan Non-HSE: {{ $periodCarbon->translatedFormat('F Y') }}</div>
-                        <div class="table-subtitle">Karyawan Non-HSE dengan total poin SAP tertinggi pada periode ini</div>
+                        <span class="page-tag">Safety Achievement Points</span>
+                        <h1 class="page-title">Target HSE &amp; Top 3 Karyawan</h1>
+                        <p class="page-desc">Admin memantau pencapaian tanpa memiliki target aktivitas pribadi.</p>
                     </div>
                 </div>
 
-                @if ($dataError)
-                    <div class="empty-state">
-                        <h3 class="empty-title">Data pencapaian tidak tersedia</h3>
+                <div class="filter-action-card">
+                    <form method="GET" action="{{ route('sap.index') }}" class="filter-group">
+                        <span class="filter-label">Periode:</span>
+                        <select name="month" class="filter-select" id="selectMonth">
+                            @for ($m = 1; $m <= 12; $m++)
+                                <option value="{{ $m }}" {{ $selectedMonth === $m ? 'selected' : '' }}>
+                                    {{ Carbon\Carbon::create(null, $m, 1)->translatedFormat('F') }}
+                                </option>
+                            @endfor
+                        </select>
+
+                        <select name="year" class="filter-select" id="selectYear">
+                            @for ($y = Carbon\Carbon::now()->year + 1; $y >= Carbon\Carbon::now()->year - 2; $y--)
+                                <option value="{{ $y }}" {{ $selectedYear === $y ? 'selected' : '' }}>{{ $y }}</option>
+                            @endfor
+                        </select>
+
+                        <input type="text" name="search" value="{{ $search }}" placeholder="Cari nama atau NIK..." class="filter-search-input" id="inputSearch">
+
+                        <button type="submit" class="btn-filter" id="btnFilterSubmit">Tampilkan</button>
+                        @if ($search !== '')
+                            <a href="{{ route('sap.index', ['month' => $selectedMonth, 'year' => $selectedYear]) }}" class="btn-filter" style="text-decoration:none;">Reset</a>
+                        @endif
+                    </form>
+                </div>
+
+                {{-- Pencapaian Karyawan HSE --}}
+                <div class="table-card">
+                    <div class="table-header-bar">
+                        <div>
+                            <div class="table-title">Pencapaian Karyawan HSE: {{ $periodCarbon->translatedFormat('F Y') }}</div>
+                            <div class="table-subtitle">Target bulanan: {{ $targetHazard }} laporan bahaya dan {{ $targetInspection }} inspeksi harian</div>
+                        </div>
                     </div>
-                @elseif ($summaries->isEmpty())
-                    <div class="empty-state">
-                        <h3 class="empty-title">Belum ada kontribusi Non-HSE pada periode ini</h3>
-                    </div>
-                @else
-                    <div style="overflow-x:auto;">
-                        <table class="data-table">
-                            <thead>
-                                <tr>
-                                    <th style="text-align:center;">Peringkat</th>
-                                    <th>Karyawan</th>
-                                    <th>Departemen</th>
-                                    <th style="text-align:center;" title="Hazard Report Valid">Hazard</th>
-                                    <th style="text-align:center;" title="Inspeksi Harian Selesai">Inspeksi</th>
-                                    <th style="text-align:center;" title="Safety Talk Diikuti">Safety Talk</th>
-                                    <th style="text-align:center;" title="Resolusi Bahaya Diterima">Resolusi</th>
-                                    <th style="text-align:center;">Total Poin SAP</th>
-                                    <th style="text-align:center;">Status Konversi (Target / Reward)</th>
-                                    <th>Terakhir Dihitung</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                @foreach ($summaries as $summary)
-                                    <tr data-rank="{{ $loop->iteration }}">
-                                        <td style="text-align:center;font-weight:700;">#{{ $loop->iteration }}</td>
-                                        <td>
-                                            <div class="user-cell">
-                                                <div class="user-circle">
-                                                    {{ strtoupper(substr($summary->user?->name ?? 'K', 0, 2)) }}
-                                                </div>
-                                                <div class="user-name-box">
-                                                    <span class="user-full-name">{{ $summary->user?->name ?? 'Karyawan' }}</span>
-                                                    <span class="user-nik">NIK: {{ $summary->user?->employeeRegistry?->nik ?? '-' }}</span>
-                                                </div>
-                                            </div>
-                                        </td>
-                                        <td>
-                                            <span class="badge-dept">{{ $summary->department?->name ?? '-' }}</span>
-                                        </td>
-                                        <td style="text-align:center;font-weight:600;">
-                                            {{ $summary->hazard_count }}
-                                        </td>
-                                        <td style="text-align:center;font-weight:600;">
-                                            {{ $summary->inspection_count }}
-                                        </td>
-                                        <td style="text-align:center;font-weight:600;">
-                                            {{ $summary->safety_talk_count }}
-                                        </td>
-                                        <td style="text-align:center;font-weight:600;">
-                                            {{ $summary->resolution_count }}
-                                        </td>
-                                        <td style="text-align:center;">
-                                            <span class="badge-points">
-                                                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor">
-                                                    <path stroke-linecap="round" stroke-linejoin="round" d="M11.48 3.499a.562.562 0 011.04 0l2.125 5.111a.563.563 0 00.475.345l5.518.442c.499.04.701.663.321.988l-4.204 3.602a.563.563 0 00-.182.557l1.285 5.385a.562.562 0 01-.84.61l-4.725-2.885a.563.563 0 00-.586 0L6.982 20.54a.562.562 0 01-.84-.61l1.285-5.386a.562.562 0 00-.182-.557l-4.204-3.602a.563.563 0 01.321-.988l5.518-.442a.563.563 0 00.475-.345L11.48 3.5z" />
-                                                </svg>
-                                                {{ $summary->total_points }} pts
-                                            </span>
-                                        </td>
-                                        <td style="text-align:center;">
-                                            @if ($summary->is_hse_snapshot)
-                                                {{-- Karyawan Departemen HSE: Konversi Target Bulanan (KPI) --}}
-                                                @if ($summary->target_met === true)
-                                                    <span class="badge-target met" title="KPI / Target Bulanan HSE Terpenuhi">Target Terpenuhi</span>
-                                                @elseif ($summary->target_met === false)
-                                                    <span class="badge-target unmet" title="Poin SAP belum mencapai ambang target HSE">Target Belum Terpenuhi</span>
-                                                @else
-                                                    <span class="badge-target none" title="Aturan konversi target HSE belum ditetapkan">-</span>
-                                                @endif
-                                            @else
-                                                {{-- Karyawan Non-HSE: Konversi Reward --}}
-                                                @if ($summary->reward_eligible && $summary->eligibleReward)
-                                                    <span class="badge-reward eligible" title="Berhak atas reward sesuai ambang poin">🎁 {{ $summary->eligibleReward->name }} ({{ $summary->eligibleReward->required_points }} pts)</span>
-                                                @else
-                                                    <span class="badge-reward not-eligible" title="Poin belum mencapai ambang reward aktif">Belum Mencapai Ambang</span>
-                                                @endif
-                                            @endif
-                                        </td>
-                                        <td style="font-size:12px;color:var(--text-muted);">
-                                            {{ $summary->calculated_at ? $summary->calculated_at->format('d/m/Y H:i') : '-' }}
-                                        </td>
+
+                    @if ($dataError)
+                        <div class="empty-state"><h3 class="empty-title">Data pencapaian tidak tersedia</h3></div>
+                    @elseif ($hseRows->isEmpty())
+                        <div class="empty-state" id="hseHistoryEmpty">
+                            <h3 class="empty-title">Belum terdapat data pencapaian HSE untuk periode ini</h3>
+                        </div>
+                    @else
+                        <div style="overflow-x:auto;">
+                            <table class="data-table" id="hseAchievementTable">
+                                <thead>
+                                    <tr>
+                                        <th>Karyawan HSE</th>
+                                        <th>Departemen</th>
+                                        <th style="text-align:center;">Laporan Bahaya / Target</th>
+                                        <th style="text-align:center;">Inspeksi / Target</th>
+                                        <th style="text-align:center;">Safety Talk</th>
                                     </tr>
-                                @endforeach
-                            </tbody>
-                        </table>
-                    </div>
-
-                @endif
-            </div>
-
-            <div class="table-card" style="margin-top:24px;">
-                <div class="table-header-bar">
-                    <div>
-                        <div class="table-title">Pencapaian HSE: {{ $periodCarbon->translatedFormat('F Y') }}</div>
-                        <div class="table-subtitle">Jumlah aktivitas dibandingkan dengan target per karyawan HSE</div>
-                    </div>
+                                </thead>
+                                <tbody>
+                                    @foreach ($hseRows as $row)
+                                        <tr data-hse-name="{{ $row['name'] }}">
+                                            <td><strong>{{ $row['name'] }}</strong></td>
+                                            <td><span class="badge-dept">{{ $row['department'] }}</span></td>
+                                            <td style="text-align:center;" data-col="hazard">
+                                                <strong>{{ $row['hazard']['actual'] }} / {{ $row['hazard']['target'] }}</strong>
+                                                <span class="cell-sub">{{ number_format($row['hazard']['percentage'] ?? 0, 1) }}% &middot; sisa {{ $row['hazard']['remaining'] }}</span>
+                                            </td>
+                                            <td style="text-align:center;" data-col="inspection">
+                                                <strong>{{ $row['inspection']['actual'] }} / {{ $row['inspection']['target'] }}</strong>
+                                                <span class="cell-sub">{{ number_format($row['inspection']['percentage'] ?? 0, 1) }}% &middot; sisa {{ $row['inspection']['remaining'] }}</span>
+                                            </td>
+                                            <td style="text-align:center;" data-col="safety-talk">
+                                                <strong>{{ $row['safety_talk']['actual'] }}</strong>
+                                            </td>
+                                        </tr>
+                                    @endforeach
+                                </tbody>
+                            </table>
+                        </div>
+                        @if ($hseRows instanceof \Illuminate\Contracts\Pagination\Paginator)
+                            @include('partials.pager', ['paginator' => $hseRows])
+                        @endif
+                    @endif
                 </div>
 
-                @if ($dataError)
-                    <div class="empty-state"><h3 class="empty-title">Data pencapaian tidak tersedia</h3></div>
-                @elseif (! $hasTargetData)
-                    <div class="empty-state" id="sapTargetsEmpty">
-                        <h3 class="empty-title">Belum terdapat data pencapaian untuk periode ini</h3>
+                {{-- Top 3 Non-HSE --}}
+                <div class="table-card" style="margin-top:24px;">
+                    <div class="table-header-bar">
+                        <div>
+                            <div class="table-title">Top 3 Kontribusi Karyawan Non-HSE: {{ $periodCarbon->translatedFormat('F Y') }}</div>
+                            <div class="table-subtitle">Total kontribusi tertinggi dari laporan bahaya, inspeksi harian, dan Safety Talk</div>
+                        </div>
                     </div>
-                @elseif ($hseRows->isEmpty())
-                    <div class="empty-state" id="hseHistoryEmpty">
-                        <h3 class="empty-title">Belum ada data pencapaian HSE untuk periode ini</h3>
-                    </div>
-                @else
-                    <div style="overflow-x:auto;">
-                        <table class="data-table" id="hseAchievementTable">
-                            <thead>
-                                <tr>
-                                    <th>Karyawan HSE</th>
-                                    <th>Departemen</th>
-                                    <th style="text-align:center;">Hazard (aktual / target)</th>
-                                    <th style="text-align:center;">Inspeksi (aktual / target)</th>
-                                    <th style="text-align:center;">Safety Talk (aktual / target)</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                @foreach ($hseRows as $row)
-                                    <tr data-hse-name="{{ $row['name'] }}">
-                                        <td>{{ $row['name'] }}</td>
-                                        <td>{{ $row['department'] }}</td>
-                                        @foreach (['hazard', 'inspection', 'safety_talk'] as $activity)
-                                            <td style="text-align:center;">
-                                                <strong>{{ $row[$activity]['actual'] }} / {{ $row[$activity]['target'] ?? '-' }}</strong>
-                                                <div style="font-size:12px;color:var(--text-muted);">
-                                                    @if ($row[$activity]['percentage'] === null)
-                                                        -
-                                                    @else
-                                                        {{ number_format($row[$activity]['percentage'], 1) }}%
-                                                    @endif
+
+                    @if ($dataError)
+                        <div class="empty-state"><h3 class="empty-title">Data pencapaian tidak tersedia</h3></div>
+                    @elseif ($summaries->isEmpty())
+                        <div class="empty-state">
+                            <h3 class="empty-title">Belum ada kontribusi Non-HSE pada periode ini</h3>
+                        </div>
+                    @else
+                        <div style="overflow-x:auto;">
+                            <table class="data-table" id="top3NonHseTable">
+                                <thead>
+                                    <tr>
+                                        <th style="text-align:center;">Peringkat</th>
+                                        <th>Karyawan</th>
+                                        <th>Departemen</th>
+                                        <th style="text-align:center;">Hazard</th>
+                                        <th style="text-align:center;">Inspeksi</th>
+                                        <th style="text-align:center;">Safety Talk</th>
+                                        <th style="text-align:center;">Total Kontribusi</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @foreach ($summaries as $summary)
+                                        <tr data-rank="{{ $loop->iteration }}">
+                                            <td style="text-align:center;font-weight:700;">#{{ $loop->iteration }}</td>
+                                            <td>
+                                                <div class="user-cell">
+                                                    <div class="user-circle">{{ strtoupper(substr($summary->user?->name ?? 'K', 0, 2)) }}</div>
+                                                    <div class="user-name-box">
+                                                        <span class="user-full-name">{{ $summary->user?->name ?? 'Karyawan' }}</span>
+                                                        <span class="user-nik">NIK: {{ $summary->user?->employeeRegistry?->nik ?? '-' }}</span>
+                                                    </div>
                                                 </div>
                                             </td>
-                                        @endforeach
-                                    </tr>
-                                @endforeach
-                            </tbody>
-                        </table>
+                                            <td><span class="badge-dept">{{ $summary->department?->name ?? '-' }}</span></td>
+                                            <td style="text-align:center;font-weight:600;">{{ $summary->hazard_count }}</td>
+                                            <td style="text-align:center;font-weight:600;">{{ $summary->inspection_count }}</td>
+                                            <td style="text-align:center;font-weight:600;">{{ $summary->safety_talk_count }}</td>
+                                            <td style="text-align:center;font-weight:700;" data-col="total-contribution">{{ $summary->contribution_count }}</td>
+                                        </tr>
+                                    @endforeach
+                                </tbody>
+                            </table>
+                        </div>
+                    @endif
+                </div>
+
+            @else
+                {{-- ════════════ KARYAWAN ════════════ --}}
+                <div class="page-header">
+                    <div>
+                        <span class="page-tag">Safety Achievement Points</span>
+
+                        @if ($userIsHse)
+                            <h1 class="page-title">Target Bulanan HSE</h1>
+                            <p class="page-desc">Pantau pencapaian aktivitas keselamatan kerja kamu pada periode ini.</p>
+                        @else
+                            <h1 class="page-title">Kontribusi Keselamatan</h1>
+                            <p class="page-desc">Pantau kontribusi aktivitas keselamatan kerja kamu pada periode ini.</p>
+                        @endif
+
+                        <p class="employee-sap-period">Periode: {{ $periodCarbon->translatedFormat('F Y') }}</p>
                     </div>
+                </div>
+
+                {{-- UC-24 alternatif (4): karyawan HSE belum punya data --}}
+                @if ($userIsHse && ! $dataError && ! $employeeSap['has_data'])
+                    <p class="employee-sap-description" id="employeeSapEmpty">Belum terdapat data pencapaian untuk periode ini.</p>
                 @endif
-            </div>
+
+                @unless ($dataError)
+                    <div class="employee-sap-grid">
+
+                        @if ($userIsHse)
+                            {{-- KARYAWAN HSE: target, realisasi, persentase, sisa target --}}
+                            <div class="employee-sap-card">
+                                <div class="employee-sap-label">Laporan Bahaya / Bulan</div>
+                                <div class="employee-sap-value">
+                                    {{ $employeeSap['hazard']['actual'] }}
+                                    <small>/ {{ $employeeSap['hazard']['target'] }}</small>
+                                </div>
+                                <div class="employee-sap-meta">
+                                    {{ number_format($employeeSap['hazard']['percentage'] ?? 0, 1) }}% &middot; sisa {{ $employeeSap['hazard']['remaining'] }}
+                                </div>
+                                <div class="employee-sap-description">Target laporan bahaya bulanan</div>
+                            </div>
+
+                            <div class="employee-sap-card">
+                                <div class="employee-sap-label">Inspeksi Harian / Bulan</div>
+                                <div class="employee-sap-value">
+                                    {{ $employeeSap['inspection']['actual'] }}
+                                    <small>/ {{ $employeeSap['inspection']['target'] }}</small>
+                                </div>
+                                <div class="employee-sap-meta">
+                                    {{ number_format($employeeSap['inspection']['percentage'] ?? 0, 1) }}% &middot; sisa {{ $employeeSap['inspection']['remaining'] }}
+                                </div>
+                                <div class="employee-sap-description">Target inspeksi harian bulanan</div>
+                            </div>
+
+                            <div class="employee-sap-card">
+                                <div class="employee-sap-label">Safety Talk / Bulan</div>
+                                <div class="employee-sap-value">{{ $employeeSap['safety_talk'] }}</div>
+                                <div class="employee-sap-description">Jumlah Safety Talk yang tercatat</div>
+                            </div>
+                        @else
+                            {{-- KARYAWAN NON-HSE: akumulasi kontribusi (0 jika belum ada), tanpa target --}}
+                            <div class="employee-sap-card">
+                                <div class="employee-sap-label">Laporan Bahaya / Bulan</div>
+                                <div class="employee-sap-value">{{ $employeeSap['hazard']['actual'] }}</div>
+                                <div class="employee-sap-description">Jumlah laporan bahaya yang tercatat</div>
+                            </div>
+
+                            <div class="employee-sap-card">
+                                <div class="employee-sap-label">Inspeksi Harian / Bulan</div>
+                                <div class="employee-sap-value">{{ $employeeSap['inspection']['actual'] }}</div>
+                                <div class="employee-sap-description">Jumlah inspeksi harian yang tercatat</div>
+                            </div>
+
+                            <div class="employee-sap-card">
+                                <div class="employee-sap-label">Safety Talk / Bulan</div>
+                                <div class="employee-sap-value">{{ $employeeSap['safety_talk'] }}</div>
+                                <div class="employee-sap-description">Jumlah Safety Talk yang tercatat</div>
+                            </div>
+
+                            <div class="employee-sap-card">
+                                <div class="employee-sap-label">Total Kontribusi / Bulan</div>
+                                <div class="employee-sap-value">{{ $employeeSap['total_contribution'] }}</div>
+                                <div class="employee-sap-description">Total laporan bahaya, inspeksi, dan Safety Talk</div>
+                            </div>
+                        @endif
+
+                    </div>
+                @endunless
+            @endif
         </div>
     </main>
 </div>

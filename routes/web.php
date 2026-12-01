@@ -72,7 +72,7 @@ Route::middleware(['auth', 'active'])->group(function () {
         $currentPeriod = now()->format('Y-m-01');
         $sapSummary = null;
         try {
-            $sapSummary = SapMonthlySummary::with('eligibleReward')
+            $sapSummary = SapMonthlySummary::query()
                 ->where('user_id', $user->id)
                 ->where('period', $currentPeriod)
                 ->first();
@@ -107,6 +107,9 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::get('/laporan-bahaya/{hazardReport}/bukti/{photo}', [HazardPhotoController::class, 'resolution'])
         ->withTrashed()->name('hazards.resolution-photos.show');
 
+    // SAP: Monitoring Admin dan Pencapaian SAP Karyawan
+    Route::get('/sap', [SapController::class, 'index'])->name('sap.index');
+
     // Admin & Super Admin Only Routes
     Route::middleware('admin')->group(function () {
         Route::get('/data-master', [ShiftController::class, 'index'])->name('admin.data-master');
@@ -121,10 +124,6 @@ Route::middleware(['auth', 'active'])->group(function () {
                     ->name('shifts.toggle-status');
             });
         });
-
-        // SAP (Pencapaian SAP UC-28)
-        Route::get('/sap', [SapController::class, 'index'])->name('sap.index');
-        Route::post('/sap/recalculate', [SapController::class, 'recalculate'])->name('sap.recalculate');
 
         Route::prefix('admin')->name('admin.')->group(function () {
             // Pengguna Management

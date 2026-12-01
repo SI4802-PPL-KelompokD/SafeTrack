@@ -29,4 +29,10 @@ class DailyInspection extends Model
     {
         return $this->belongsTo(Shift::class, 'shift_id');
     }
+
+    
+    public function department() {
+        return $this->belongsTo(Department::class); }
+    public function reviewer()   { return $this->belongsTo(User::class, 'reviewed_by'); 
+    }
 }

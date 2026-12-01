@@ -2,327 +2,297 @@
 
 namespace Tests\Browser;
 
+use App\Models\Department;
+use App\Models\SapMonthlySummary;
 use App\Models\User;
-use Illuminate\Http\UploadedFile;
-use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Str;
+use Illuminate\Foundation\Testing\DatabaseMigrations;
 use Laravel\Dusk\Browser;
 use Tests\DuskTestCase;
 
-class ProfileTest extends DuskTestCase
+/**
+ * PBI-10: Monitoring Pencapaian SAP (UC-24) - browser test.
+ *
+ * CATATAN:
+ * - Dusk menjalankan aplikasi di proses terpisah, jadi travelTo()/Carbon::setTestNow
+ *   TIDAK berpengaruh. Data uji memakai bulan berjalan yang sebenarnya.
+ * - Factory dan kolom User/Department adalah asumsi. Sesuaikan makeUser().
+ * - Jalankan dengan database khusus testing (.env.dusk.local), karena
+ *   DatabaseMigrations mereset seluruh isi database.
+ */
+class SapMonitoringBrowserTest extends DuskTestCase
 {
-    private const STEP_PAUSE_MS = 500;
+    use DatabaseMigrations;
 
-    private function makeUser(array $attributes = []): User
+    private Department $hseDept;
+
+    private Department $nonHseDept;
+
+    protected function setUp(): void
     {
-        return User::factory()->create(array_merge([
-            'name' => 'Pengguna Profil',
-            'email' => 'profil-' . Str::uuid() . '@safetrack.test',
-            'password' => 'PasswordLama123',
-        ], $attributes));
+        parent::setUp();
+
+        $this->hseDept = Department::factory()->create(['name' => 'HSE', 'is_hse' => true]);
+        $this->nonHseDept = Department::factory()->create(['name' => 'Produksi', 'is_hse' => false]);
     }
 
-    private function fakePng(string $filename, int $sizeInKilobytes): UploadedFile
-    {
-        $png = base64_decode(
-            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGNgYAAAAAMAASsJTYQAAAAASUVORK5CYII='
-        );
+    // ── Helper ────────────────────────────────────────────────
 
-        return UploadedFile::fake()->createWithContent(
-            $filename,
-            str_pad($png, $sizeInKilobytes * 1024, "\0")
-        );
+    private function makeUser(string $role, ?Department $dept = null, string $name = 'User'): User
+    {
+        return User::factory()->create([
+            'name' => $name,
+            'role' => $role,
+            'department_id' => $dept?->id,
+            'is_active' => true,
+        ]);
     }
 
-    public function test_tc01_user_can_view_own_profile(): void
+    private function summary(User $user, int $hazard, int $inspection, int $talk, bool $hse, ?string $period = null): void
     {
-        $user = $this->makeUser(['name' => 'Karyawan Demo']);
+        SapMonthlySummary::create([
+            'user_id' => $user->id,
+            'department_id' => $user->department_id,
+            'period' => $period ?? now()->startOfMonth()->format('Y-m-01'),
+            'is_hse_snapshot' => $hse,
+            'hazard_count' => $hazard,
+            'inspection_count' => $inspection,
+            'safety_talk_count' => $talk,
+        ]);
+    }
 
-        $this->browse(function (Browser $browser) use ($user): void {
-            $browser->loginAs($user)
-                ->visit('/profile')
-                ->assertSee('Karyawan Demo')
-                ->assertInputValue('email', $user->email)
-                ->assertPresent('#avatarImagePreview');
+    private function rowCount(Browser $browser, string $tableId): int
+    {
+        return (int) $browser->script(
+            "return document.querySelectorAll('#{$tableId} tbody tr').length;"
+        )[0];
+    }
+
+    // ── Admin ─────────────────────────────────────────────────
+
+    public function test_admin_melihat_tabel_hse_dan_top3_non_hse(): void
+    {
+        $admin = $this->makeUser('admin');
+        $hse = $this->makeUser('employee', $this->hseDept, 'Hasan HSE');
+        $n1 = $this->makeUser('employee', $this->nonHseDept, 'Nina Satu');
+        $n2 = $this->makeUser('employee', $this->nonHseDept, 'Nono Dua');
+        $n3 = $this->makeUser('employee', $this->nonHseDept, 'Nita Tiga');
+        $n4 = $this->makeUser('employee', $this->nonHseDept, 'Nari Empat');
+
+        $this->summary($hse, 2, 1, 1, true);
+        $this->summary($n1, 5, 3, 2, false); // 10
+        $this->summary($n2, 4, 2, 1, false); // 7
+        $this->summary($n3, 3, 1, 1, false); // 5
+        $this->summary($n4, 1, 0, 0, false); // 1, di luar Top 3
+
+        $this->browse(function (Browser $browser) use ($admin) {
+            $browser->loginAs($admin)
+                ->visit(route('sap.index'))
+                ->assertSee('Pencapaian Karyawan HSE')
+                ->assertSeeIn('#hseAchievementTable', 'Hasan HSE')
+                ->assertSeeIn('#hseAchievementTable', '2 / 4')
+                ->assertSeeIn('#hseAchievementTable', '1 / 3')
+                ->assertSeeIn('#hseAchievementTable', '50.0%')
+                ->assertSeeIn('#top3NonHseTable', 'Nina Satu')
+                ->assertSeeIn('#top3NonHseTable', 'Nono Dua')
+                ->assertSeeIn('#top3NonHseTable', 'Nita Tiga')
+                ->assertDontSeeIn('#top3NonHseTable', 'Nari Empat')
+                ->assertSeeIn('#top3NonHseTable tr[data-rank="1"]', 'Nina Satu')
+                ->assertSeeIn('#top3NonHseTable tr[data-rank="1"]', '10');
+
+            $this->assertSame(3, $this->rowCount($browser, 'top3NonHseTable'));
         });
     }
 
-public function test_tc02_user_can_update_name(): void
-{
-    $user = $this->makeUser();
-
-    $this->browse(function (Browser $browser) use ($user): void {
-        $browser->loginAs($user)
-            ->visit('/profile')
-            ->clear('name')
-            ->type('name', 'Alya Rafidah')
-            ->press('#btnSaveProfile')
-            ->waitForText('Profil berhasil diperbarui.');
-    });
-
-    $this->assertSame('Alya Rafidah', $user->fresh()->name);
-}
-
-    public function test_tc03_user_can_update_email(): void
+    public function test_admin_tidak_melihat_fitur_pbi_23_dan_24(): void
     {
-        $user = $this->makeUser();
-        $newEmail = 'alya-' . Str::uuid() . '@safetrack.test';
+        $admin = $this->makeUser('admin');
 
-        $this->browse(function (Browser $browser) use ($user, $newEmail): void {
-            $browser->loginAs($user)
-                ->visit('/profile')
-                ->clear('email')
-                ->type('email', $newEmail)
-                ->press('#btnSaveProfile')
-                ->waitForText('Profil berhasil diperbarui.');
+        $this->browse(function (Browser $browser) use ($admin) {
+            $browser->loginAs($admin)
+                ->visit(route('sap.index'))
+                ->assertDontSee('Hitung Ulang')
+                ->assertDontSee('Refresh')
+                ->assertDontSee('Total Poin SAP')
+                ->assertDontSee('Status Konversi');
         });
-
-        $this->assertSame($newEmail, $user->fresh()->email);
     }
 
-    public function test_tc04_user_can_upload_a_500kb_png_photo(): void
+    public function test_admin_ganti_periode_ke_bulan_tanpa_data(): void
     {
-        Storage::fake('public');
+        $admin = $this->makeUser('admin');
+        $non = $this->makeUser('employee', $this->nonHseDept, 'Nina Satu');
+        $this->summary($non, 3, 1, 1, false); // bulan ini saja
 
-        $user = $this->makeUser();
-        $photo = $this->fakePng('profile.png', 500);
+        $lastMonth = now()->subMonthNoOverflow();
 
-        $this->browse(function (Browser $browser) use ($user, $photo): void {
-            $browser->loginAs($user)
-                ->visit('/profile')
-                ->attach('profile_photo', $photo->getRealPath())
-                ->press('#btnSaveProfile')
-                ->waitForText('Profil berhasil diperbarui.');
+        $this->browse(function (Browser $browser) use ($admin, $lastMonth) {
+            $browser->loginAs($admin)
+                ->visit(route('sap.index'))
+                ->assertSeeIn('#top3NonHseTable', 'Nina Satu')
+                ->select('#selectMonth', (string) $lastMonth->month)
+                ->select('#selectYear', (string) $lastMonth->year)
+                ->press('#btnFilterSubmit')
+                ->assertSee('Belum ada kontribusi Non-HSE')
+                ->assertSee('Belum terdapat data pencapaian HSE')
+                ->assertMissing('#top3NonHseTable');
         });
-
-        $photoPath = $user->fresh()->profile_photo_path;
-
-        $this->assertNotNull($photoPath);
-        Storage::disk('public')->assertExists($photoPath);
     }
 
-    public function test_tc05_user_can_change_password_and_login_again(): void
+    public function test_admin_pencarian_dan_reset(): void
     {
-        $user = $this->makeUser();
+        $admin = $this->makeUser('admin');
+        $a = $this->makeUser('employee', $this->nonHseDept, 'Budi Santoso');
+        $b = $this->makeUser('employee', $this->nonHseDept, 'Citra Dewi');
+        $this->summary($a, 3, 1, 1, false);
+        $this->summary($b, 4, 2, 1, false);
 
-        $this->browse(function (Browser $browser, Browser $freshBrowser) use ($user): void {
-            $browser->loginAs($user)
-                ->visit('/profile')
-                ->type('current_password', 'PasswordLama123')
-                ->type('password', 'Pass1234')
-                ->type('password_confirmation', 'Pass1234')
-                ->press('#btnSaveProfile')
-                ->waitForText('Profil berhasil diperbarui.');
-
-            $freshBrowser->visit('/login')
-                ->type('login', $user->username)
-                ->type('password', 'Pass1234')
-                ->press('#btnSubmitLogin')
-                ->waitForLocation('/dashboard')
-                ->assertPathIs('/dashboard');
+        $this->browse(function (Browser $browser) use ($admin) {
+            $browser->loginAs($admin)
+                ->visit(route('sap.index'))
+                ->type('#inputSearch', 'Budi')
+                ->press('#btnFilterSubmit')
+                ->assertSeeIn('#top3NonHseTable', 'Budi Santoso')
+                ->assertDontSeeIn('#top3NonHseTable', 'Citra Dewi')
+                ->clickLink('Reset')
+                ->assertSeeIn('#top3NonHseTable', 'Budi Santoso')
+                ->assertSeeIn('#top3NonHseTable', 'Citra Dewi')
+                ->assertInputValue('#inputSearch', '');
         });
-
-        $this->assertTrue(
-            Hash::check('Pass1234', $user->fresh()->password)
-        );
     }
 
-    public function test_tc06_name_is_required(): void
+    public function test_admin_pencarian_tanpa_hasil_menampilkan_pesan_kosong(): void
     {
-        $user = $this->makeUser();
+        $admin = $this->makeUser('admin');
+        $a = $this->makeUser('employee', $this->nonHseDept, 'Budi Santoso');
+        $this->summary($a, 3, 1, 1, false);
 
-        $this->browse(function (Browser $browser) use ($user): void {
-            $browser->loginAs($user)
-                ->visit('/profile')
-                ->clear('name')
-                ->press('#btnSaveProfile')
-                ->waitForText('Nama wajib diisi.');
+        $this->browse(function (Browser $browser) use ($admin) {
+            $browser->loginAs($admin)
+                ->visit(route('sap.index'))
+                ->type('#inputSearch', 'zzzzzz')
+                ->press('#btnFilterSubmit')
+                ->assertSee('Belum ada kontribusi Non-HSE')
+                ->assertMissing('#top3NonHseTable');
         });
-
-        $this->assertSame('Pengguna Profil', $user->fresh()->name);
     }
 
-    public function test_tc07_invalid_email_format_is_rejected(): void
+    public function test_tabel_hse_dipaginasi_15_per_halaman(): void
     {
-        $user = $this->makeUser();
+        $admin = $this->makeUser('admin');
 
-        $this->browse(function (Browser $browser) use ($user): void {
-            $browser->loginAs($user)
-                ->visit('/profile')
-                ->clear('email')
-                ->type('email', 'alya@')
-                ->press('#btnSaveProfile')
-                ->waitForText('Format alamat email tidak valid.');
+        for ($i = 1; $i <= 16; $i++) {
+            $hse = $this->makeUser('employee', $this->hseDept, "HSE {$i}");
+            $this->summary($hse, 1, 1, 0, true);
+        }
+
+        $this->browse(function (Browser $browser) use ($admin) {
+            $browser->loginAs($admin)->visit(route('sap.index'));
+            $this->assertSame(15, $this->rowCount($browser, 'hseAchievementTable'));
+
+            $browser->visit(route('sap.index', ['page' => 2]));
+            $this->assertSame(1, $this->rowCount($browser, 'hseAchievementTable'));
         });
-
-        $this->assertSame($user->email, $user->fresh()->email);
     }
 
-    public function test_tc08_duplicate_email_is_rejected(): void
+    // ── Karyawan HSE ──────────────────────────────────────────
+
+    public function test_karyawan_hse_melihat_target_miliknya(): void
     {
-        $user = $this->makeUser();
-        $other = $this->makeUser();
+        $hse = $this->makeUser('employee', $this->hseDept, 'Hasan HSE');
+        $other = $this->makeUser('employee', $this->hseDept, 'Rekan HSE');
+        $this->summary($hse, 2, 1, 1, true);
+        $this->summary($other, 4, 3, 0, true);
 
-        $this->browse(function (Browser $browser) use ($user, $other): void {
-            $browser->loginAs($user)
-                ->visit('/profile')
-                ->clear('email')
-                ->type('email', $other->email)
-                ->press('#btnSaveProfile')
-                ->waitForText('Email sudah digunakan.');
+        $this->browse(function (Browser $browser) use ($hse) {
+            $browser->loginAs($hse)
+                ->visit(route('sap.index'))
+                ->assertSee('Target Bulanan HSE')
+                ->assertSee('50.0%')
+                ->assertSee('33.3%')
+                ->assertSee('sisa 2')
+                ->assertMissing('#employeeSapEmpty')
+                ->assertDontSee('Rekan HSE')
+                ->assertMissing('#top3NonHseTable')
+                ->assertMissing('#hseAchievementTable');
         });
-
-        $this->assertSame($user->email, $user->fresh()->email);
     }
 
-    public function test_tc09_invalid_photo_format_is_rejected(): void
+    public function test_karyawan_hse_melebihi_target_tampil_maksimal_100_persen(): void
     {
-        Storage::fake('public');
+        $hse = $this->makeUser('employee', $this->hseDept, 'Hasan HSE');
+        $this->summary($hse, 5, 3, 0, true);
 
-        $user = $this->makeUser();
-        $oldPath = 'profile-photos/old.png';
-
-        Storage::disk('public')->put($oldPath, 'old-photo');
-
-        $user->forceFill([
-            'profile_photo_path' => $oldPath,
-        ])->save();
-
-        $pdf = UploadedFile::fake()->create(
-            'document.pdf',
-            500,
-            'application/pdf'
-        );
-
-        $this->browse(function (Browser $browser) use ($user, $pdf): void {
-            $browser->loginAs($user)
-                ->visit('/profile')
-                ->attach('profile_photo', $pdf->getRealPath())
-                ->press('#btnSaveProfile')
-                ->waitForText('Format foto profil harus JPG, JPEG, PNG, atau WebP.');
+        $this->browse(function (Browser $browser) use ($hse) {
+            $browser->loginAs($hse)
+                ->visit(route('sap.index'))
+                ->assertSee('100.0%')
+                ->assertSee('sisa 0')
+                ->assertDontSee('125.0%');
         });
-
-        $this->assertSame($oldPath, $user->fresh()->profile_photo_path);
     }
 
-    public function test_tc10_photo_over_2mb_is_rejected_by_browser(): void
+    public function test_karyawan_hse_tanpa_data_melihat_pesan_belum_ada(): void
     {
-        $user = $this->makeUser();
-        $photo = $this->fakePng('large.png', 5120);
+        $hse = $this->makeUser('employee', $this->hseDept, 'Hasan HSE');
 
-        $this->browse(function (Browser $browser) use ($user, $photo): void {
-            $browser->loginAs($user)
-                ->visit('/profile')
-                ->attach('profile_photo', $photo->getRealPath())
-                ->waitForDialog()
-                ->assertDialogOpened(
-                    'Ukuran file foto profil melebihi batas maksimal 2 MB.'
-                )
-                ->acceptDialog();
+        $this->browse(function (Browser $browser) use ($hse) {
+            $browser->loginAs($hse)
+                ->visit(route('sap.index'))
+                ->assertPresent('#employeeSapEmpty')
+                ->assertSee('Belum terdapat data pencapaian');
         });
-
-        $this->assertNull($user->fresh()->profile_photo_path);
     }
 
-    public function test_tc11_wrong_current_password_is_rejected(): void
+    // ── Karyawan Non-HSE ──────────────────────────────────────
+
+    public function test_karyawan_non_hse_melihat_total_kontribusi(): void
     {
-        $user = $this->makeUser();
+        $non = $this->makeUser('employee', $this->nonHseDept, 'Nina Satu');
+        $this->summary($non, 5, 3, 2, false);
 
-        $this->browse(function (Browser $browser) use ($user): void {
-            $browser->loginAs($user)
-                ->visit('/profile')
-                ->type('current_password', 'salah123')
-                ->type('password', 'Pass1234')
-                ->type('password_confirmation', 'Pass1234')
-                ->press('#btnSaveProfile')
-                ->waitForText('Password saat ini tidak sesuai.');
+        $this->browse(function (Browser $browser) use ($non) {
+            $browser->loginAs($non)
+                ->visit(route('sap.index'))
+                ->assertSee('Kontribusi Keselamatan')
+                ->assertSee('Total Kontribusi / Bulan')
+                ->assertDontSee('sisa')
+                ->assertDontSee('%')
+                ->assertMissing('#top3NonHseTable')
+                ->assertMissing('#hseAchievementTable');
         });
-
-        $this->assertTrue(
-            Hash::check('PasswordLama123', $user->fresh()->password)
-        );
     }
 
-    public function test_tc12_new_password_must_have_at_least_8_characters(): void
+    public function test_karyawan_non_hse_tanpa_kontribusi_menampilkan_nol(): void
     {
-        $user = $this->makeUser();
+        $non = $this->makeUser('employee', $this->nonHseDept, 'Nono Kosong');
 
-        $this->browse(function (Browser $browser) use ($user): void {
-            $browser->loginAs($user)
-                ->visit('/profile')
-                ->type('current_password', 'PasswordLama123')
-                ->type('password', 'abc')
-                ->type('password_confirmation', 'abc')
-                ->press('#btnSaveProfile')
-                ->waitForText('Password baru minimal terdiri dari 8 karakter.');
+        $this->browse(function (Browser $browser) use ($non) {
+            $browser->loginAs($non)
+                ->visit(route('sap.index'))
+                ->assertSee('Total Kontribusi / Bulan')
+                ->assertSeeIn('.employee-sap-grid', '0')
+                ->assertDontSee('Data pencapaian SAP tidak dapat ditampilkan');
         });
-
-        $this->assertTrue(
-            Hash::check('PasswordLama123', $user->fresh()->password)
-        );
     }
 
-    public function test_tc13_password_confirmation_must_match(): void
+    // ── Akses ─────────────────────────────────────────────────
+
+    public function test_guest_diarahkan_ke_halaman_login(): void
     {
-        $user = $this->makeUser();
-
-        $this->browse(function (Browser $browser) use ($user): void {
-            $browser->loginAs($user)
-                ->visit('/profile')
-                ->type('current_password', 'PasswordLama123')
-                ->type('password', 'Pass1234')
-                ->type('password_confirmation', 'Different1')
-                ->press('#btnSaveProfile')
-                ->waitForText('Konfirmasi password baru tidak cocok.');
-        });
-
-        $this->assertTrue(
-            Hash::check('PasswordLama123', $user->fresh()->password)
-        );
-    }
-
-    public function test_tc14_guest_is_redirected_to_login(): void
-    {
-        $this->browse(function (Browser $browser): void {
-            $browser->visit('/profile')
+        $this->browse(function (Browser $browser) {
+            $browser->visit(route('sap.index'))
                 ->assertPathIs('/login');
         });
     }
 
-    public function test_tc15_user_cannot_update_another_users_profile(): void
+    public function test_karyawan_tanpa_departemen_mendapat_403(): void
     {
-        $user = $this->makeUser();
-        $other = $this->makeUser([
-            'name' => 'Data Milik User Lain',
-        ]);
+        $user = $this->makeUser('employee', null, 'Tanpa Dept');
 
-        $this->browse(function (Browser $browser) use ($user, $other): void {
+        $this->browse(function (Browser $browser) use ($user) {
             $browser->loginAs($user)
-                ->visit('/profile');
-
-            $browser->script(
-                "const input = document.createElement('input');
-                input.type = 'hidden';
-                input.name = 'user_id';
-                input.value = '{$other->id}';
-                document.getElementById('name').form.append(input);"
-            );
-
-            $browser->clear('name')
-                ->type('name', 'Nama Pengguna Login')
-                ->press('#btnSaveProfile')
-                ->waitForText('Profil berhasil diperbarui.');
+                ->visit(route('sap.index'))
+                ->assertSee('403');
         });
-
-        $this->assertSame(
-            'Data Milik User Lain',
-            $other->fresh()->name
-        );
-
-        $this->assertSame(
-            'Nama Pengguna Login',
-            $user->fresh()->name
-        );
     }
 }
