@@ -4,10 +4,7 @@ namespace Tests\Browser;
 
 use App\Models\User;
 use Database\Seeders\DemoSeeder;
-<<<<<<< Updated upstream
-=======
 use Facebook\WebDriver\WebDriverBy;
->>>>>>> Stashed changes
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -17,14 +14,6 @@ use Tests\DuskTestCase;
 class RegistrationTest extends DuskTestCase
 {
     /**
-<<<<<<< Updated upstream
-     * Konfigurasi jeda Slow-Motion (dalam milidetik).
-     * Ubah nilai di bawah untuk mempercepat atau memperlambat jalannya test.
-     */
-    protected const SLOW_MO_FIELD_MS = 450;   // Jeda antar pengisian field
-    protected const SLOW_MO_SUBMIT_MS = 600;  // Jeda sebelum menekan tombol submit
-    protected const SLOW_MO_RESULT_MS = 1200; // Jeda setelah hasil/error muncul agar mudah diamati
-=======
      * Konfigurasi jeda Slow-Motion (~15 detik / 15.000 ms per Test Case).
      * Ubah nilai di bawah untuk mempercepat atau memperlambat jalannya test.
      */
@@ -35,17 +24,13 @@ class RegistrationTest extends DuskTestCase
     protected const SLOW_MO_RESULT_MS = 1200;      // Jeda minimal setelah hasil/error muncul
 
     protected float $tcStartedAt = 0.0;
->>>>>>> Stashed changes
 
     protected function setUp(): void
     {
         parent::setUp();
 
-<<<<<<< Updated upstream
-=======
         $this->tcStartedAt = microtime(true);
 
->>>>>>> Stashed changes
         // Bersihkan rate limiter (throttle:6,1) agar 12 test case beruntun tidak terkena HTTP 429
         Cache::flush();
 
@@ -54,11 +39,7 @@ class RegistrationTest extends DuskTestCase
     }
 
     /**
-<<<<<<< Updated upstream
-     * Memastikan data seed DemoSeeder dan NIK DEMO998 (belum punya akun) tersedia.
-=======
      * Memastikan data seed DemoSeeder dan NIK DEMO998 tersedia untuk registrasi.
->>>>>>> Stashed changes
      */
     protected function ensureDemoDataReady(): void
     {
@@ -90,10 +71,6 @@ class RegistrationTest extends DuskTestCase
             DB::table($nikTable)->where('id', $demo998Id)->update(['is_active' => true]);
         }
 
-<<<<<<< Updated upstream
-        // Pastikan DEMO998 belum terpakai oleh user dari eksekusi test sebelumnya
-        User::withTrashed()->where('employee_registry_id', $demo998Id)->forceDelete();
-=======
         // Hanya reset akun DEMO998 saat hendak menjalankan test_case_12 ulang
         if ($this->name() === 'test_case_12_registration_success_and_login_flow') {
             User::withTrashed()->where('employee_registry_id', $demo998Id)->forceDelete();
@@ -131,7 +108,6 @@ class RegistrationTest extends DuskTestCase
         if ($remainingMs > 0) {
             $browser->pause($remainingMs);
         }
->>>>>>> Stashed changes
     }
 
     /**
@@ -153,25 +129,6 @@ class RegistrationTest extends DuskTestCase
             ->clear('#password');
 
         if ($nik !== '') {
-<<<<<<< Updated upstream
-            $browser->type('#nik', $nik)
-                ->pause(self::SLOW_MO_FIELD_MS);
-        }
-
-        if ($username !== '') {
-            $browser->type('#username', $username)
-                ->pause(self::SLOW_MO_FIELD_MS);
-        }
-
-        if ($email !== '') {
-            $browser->type('#email', $email)
-                ->pause(self::SLOW_MO_FIELD_MS);
-        }
-
-        if ($password !== '') {
-            $browser->type('#password', $password)
-                ->pause(self::SLOW_MO_FIELD_MS);
-=======
             $this->typeSlowly($browser, '#nik', $nik);
         }
 
@@ -185,7 +142,6 @@ class RegistrationTest extends DuskTestCase
 
         if ($password !== '') {
             $this->typeSlowly($browser, '#password', $password);
->>>>>>> Stashed changes
         }
 
         $browser->pause(self::SLOW_MO_SUBMIT_MS)
@@ -221,14 +177,9 @@ class RegistrationTest extends DuskTestCase
                 ->assertAttribute('#password', 'autocomplete', 'new-password')
                 // Verifikasi tombol submit & link login
                 ->assertSeeIn('button[type="submit"]', 'Buat akun Karyawan')
-<<<<<<< Updated upstream
-                ->assertSeeLink('Masuk ke akun')
-                ->pause(self::SLOW_MO_RESULT_MS);
-=======
                 ->assertSeeLink('Masuk ke akun');
 
             $this->finishTestCasePace($browser);
->>>>>>> Stashed changes
         });
     }
 
@@ -251,11 +202,7 @@ class RegistrationTest extends DuskTestCase
                 $this->assertStringContainsString('has-error', $inputClass);
             }
 
-<<<<<<< Updated upstream
-            $browser->pause(self::SLOW_MO_RESULT_MS);
-=======
             $this->finishTestCasePace($browser);
->>>>>>> Stashed changes
         });
     }
 
@@ -280,11 +227,7 @@ class RegistrationTest extends DuskTestCase
                 $browser->assertMissing("#error-{$field}");
             }
 
-<<<<<<< Updated upstream
-            $browser->pause(self::SLOW_MO_RESULT_MS);
-=======
             $this->finishTestCasePace($browser);
->>>>>>> Stashed changes
         });
     }
 
@@ -305,11 +248,7 @@ class RegistrationTest extends DuskTestCase
             $errorMsg = $this->getFieldError($browser, 'nik');
             $this->assertSame('NIK tidak terdaftar pada daftar karyawan. Hubungi Admin/HSE.', $errorMsg);
 
-<<<<<<< Updated upstream
-            $browser->pause(self::SLOW_MO_RESULT_MS);
-=======
             $this->finishTestCasePace($browser);
->>>>>>> Stashed changes
         });
     }
 
@@ -330,11 +269,7 @@ class RegistrationTest extends DuskTestCase
             $errorMsg = $this->getFieldError($browser, 'nik');
             $this->assertSame('NIK sudah digunakan. Silakan masuk ke akun Anda.', $errorMsg);
 
-<<<<<<< Updated upstream
-            $browser->pause(self::SLOW_MO_RESULT_MS);
-=======
             $this->finishTestCasePace($browser);
->>>>>>> Stashed changes
         });
     }
 
@@ -355,11 +290,7 @@ class RegistrationTest extends DuskTestCase
             $errorMsg = $this->getFieldError($browser, 'username');
             $this->assertSame('Format username tidak valid.', $errorMsg);
 
-<<<<<<< Updated upstream
-            $browser->pause(self::SLOW_MO_RESULT_MS);
-=======
             $this->finishTestCasePace($browser);
->>>>>>> Stashed changes
         });
     }
 
@@ -371,7 +302,7 @@ class RegistrationTest extends DuskTestCase
         $this->browse(function (Browser $browser) {
             $this->fillAndSubmitForm(
                 $browser,
-                nik: '998',
+                nik: 'DEMO998',
                 username: 'ab',
                 email: 'user@safetrack.test',
                 password: 'Password123!'
@@ -380,11 +311,7 @@ class RegistrationTest extends DuskTestCase
             $errorMsg = $this->getFieldError($browser, 'username');
             $this->assertSame('Username minimal 3 karakter.', $errorMsg);
 
-<<<<<<< Updated upstream
-            $browser->pause(self::SLOW_MO_RESULT_MS);
-=======
             $this->finishTestCasePace($browser);
->>>>>>> Stashed changes
         });
     }
 
@@ -405,11 +332,7 @@ class RegistrationTest extends DuskTestCase
             $errorMsg = $this->getFieldError($browser, 'email');
             $this->assertSame('Format email tidak valid.', $errorMsg);
 
-<<<<<<< Updated upstream
-            $browser->pause(self::SLOW_MO_RESULT_MS);
-=======
             $this->finishTestCasePace($browser);
->>>>>>> Stashed changes
         });
     }
 
@@ -430,11 +353,7 @@ class RegistrationTest extends DuskTestCase
             $errorMsg = $this->getFieldError($browser, 'email');
             $this->assertSame('Email sudah digunakan.', $errorMsg);
 
-<<<<<<< Updated upstream
-            $browser->pause(self::SLOW_MO_RESULT_MS);
-=======
             $this->finishTestCasePace($browser);
->>>>>>> Stashed changes
         });
     }
 
@@ -455,11 +374,7 @@ class RegistrationTest extends DuskTestCase
             $errorMsg = $this->getFieldError($browser, 'password');
             $this->assertSame('Password minimal 8 karakter.', $errorMsg);
 
-<<<<<<< Updated upstream
-            $browser->pause(self::SLOW_MO_RESULT_MS);
-=======
             $this->finishTestCasePace($browser);
->>>>>>> Stashed changes
         });
     }
 
@@ -490,14 +405,9 @@ class RegistrationTest extends DuskTestCase
                 ->assertInputValue('#username', $testUser)
                 ->assertInputValue('#email', $testEmail)
                 // Password WAJIB kosong demi keamanan
-<<<<<<< Updated upstream
-                ->assertInputValue('#password', '')
-                ->pause(self::SLOW_MO_RESULT_MS);
-=======
                 ->assertInputValue('#password', '');
 
             $this->finishTestCasePace($browser);
->>>>>>> Stashed changes
         });
     }
 
@@ -528,14 +438,6 @@ class RegistrationTest extends DuskTestCase
                 ->assertSeeIn('.auth-alert.success', 'Registrasi Karyawan berhasil. Silakan masuk.');
 
             // 4. Uji login menggunakan akun yang baru saja dibuat (slow-mo)
-<<<<<<< Updated upstream
-            $browser->clear('#login')
-                ->type('#login', $usernameBaru)
-                ->pause(self::SLOW_MO_FIELD_MS)
-                ->clear('#password')
-                ->type('#password', $passwordBaru)
-                ->pause(self::SLOW_MO_SUBMIT_MS)
-=======
             $browser->clear('#login');
             $this->typeSlowly($browser, '#login', $usernameBaru);
 
@@ -543,19 +445,13 @@ class RegistrationTest extends DuskTestCase
             $this->typeSlowly($browser, '#password', $passwordBaru);
 
             $browser->pause(self::SLOW_MO_SUBMIT_MS)
->>>>>>> Stashed changes
                 ->click('#btnSubmitLogin');
 
             // 5. Memverifikasi berhasil masuk ke dashboard karyawan
             $browser->waitForLocation('/dashboard', 10)
-<<<<<<< Updated upstream
-                ->pause(self::SLOW_MO_RESULT_MS)
-                ->assertPathIs('/dashboard');
-=======
                 ->assertPathIs('/dashboard');
 
             $this->finishTestCasePace($browser);
->>>>>>> Stashed changes
         });
     }
 }
