@@ -6,7 +6,10 @@ use App\Http\Controllers\DepartmentController;
 use App\Http\Controllers\HazardPhotoController;
 use App\Http\Controllers\HazardReportController;
 use App\Http\Controllers\HazardResolutionController;
+use App\Http\Controllers\InspectionFindingController;
+use App\Http\Controllers\InspectionPhotoController;
 use App\Http\Controllers\InspectionQuestionController;
+use App\Http\Controllers\InspectionReviewController;
 use App\Http\Controllers\PasswordResetController;
 use App\Http\Controllers\PenggunaController;
 use App\Http\Controllers\ProfileController;
@@ -94,6 +97,18 @@ Route::middleware(['auth', 'active'])->group(function () {
     });
     Route::get('/work-areas/{workArea}/active-questions', [InspectionQuestionController::class, 'index'])
         ->name('work-areas.active-questions');
+
+    // Review dan tindak lanjut temuan inspeksi di menu Inspeksi Harian (PBI-25, UC-20 dan UC-21).
+    Route::get('/daily-inspections/{dailyInspection}', [InspectionReviewController::class, 'show'])
+        ->whereNumber('dailyInspection')->name('daily-inspections.show');
+    Route::patch('/daily-inspections/{dailyInspection}/review', [InspectionReviewController::class, 'update'])
+        ->whereNumber('dailyInspection')->middleware('admin')->name('daily-inspections.review.update');
+    Route::post('/daily-inspections/{dailyInspection}/findings/{finding}/follow-up', [InspectionFindingController::class, 'followUp'])
+        ->whereNumber(['dailyInspection', 'finding'])->name('daily-inspections.findings.follow-up');
+    Route::get('/daily-inspections/{dailyInspection}/foto/{photoId}', [InspectionPhotoController::class, 'finding'])
+        ->whereNumber(['dailyInspection', 'photoId'])->name('daily-inspections.photos.show');
+    Route::get('/daily-inspections/{dailyInspection}/findings/{finding}/foto/{photoId}', [InspectionPhotoController::class, 'resolution'])
+        ->whereNumber(['dailyInspection', 'finding', 'photoId'])->name('daily-inspections.findings.photos.show');
 
     // Laporan bahaya dan pengajuan penyelesaian.
     Route::get('/laporan-saya', [HazardReportController::class, 'mine'])->name('hazards.mine');

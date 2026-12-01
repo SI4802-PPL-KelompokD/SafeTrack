@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Http\Requests\StoreDailyInspectionRequest;
 use App\Models\DailyInspection;
 use App\Models\Department;
+use App\Models\InspectionFinding;
 use App\Models\InspectionQuestion;
 use App\Models\Shift;
 use App\Models\WorkArea;
@@ -180,10 +181,23 @@ class DailyInspectionController extends Controller
         LengthAwarePaginator $inspections,
         bool $openCreateModal
     ): View {
+        $user = $request->user();
+
         return view('daily-inspections.index', [
             'inspections' => $inspections,
+            // PBI-25: temuan yang ditugaskan ke departemen PIC karyawan (tidak berlaku untuk Admin).
+            'assignedFindings' => $user->can('manage-administration') || $user->department_id === null
+                ? null
+                : InspectionFinding::query()
+                    ->where('status', 'in_progress')
+                    ->whereHas('answer.dailyInspection', fn ($query) => $query->where('department_id', $user->department_id))
+                    ->with('answer.dailyInspection.workArea:id,name')
+                    ->orderBy('id')
+                    ->get(),
             'isAdmin' => (bool) $request->user()->can('manage-administration'),
-            'openCreateModal' => $openCreateModal || $request->session()->has('errors'),
+            // Error dari form tindak lanjut temuan (PBI-25) tidak boleh membuka modal Buat inspeksi.
+            'openCreateModal' => $openCreateModal
+                || ($request->session()->has('errors') && $request->old('_finding') === null),
             'workAreas' => WorkArea::query()
                 ->active()
                 ->orderBy('name')
