@@ -73,6 +73,18 @@ class DailyInspectionController extends Controller
             throw ValidationException::withMessages(['answers' => 'Daftar pertanyaan tidak sesuai dengan area kerja yang dipilih.']);
         }
 
+        // Pastikan departemen inspektor berstatus aktif (ON) sebelum digunakan oleh tabel child daily_inspection
+        $departmentActive = DB::table('departments')
+            ->where('id', $request->user()->department_id)
+            ->where('is_active', true)
+            ->exists();
+
+        if (! $departmentActive) {
+            throw ValidationException::withMessages([
+                'work_area_id' => 'Departemen Anda sedang nonaktif sehingga tidak dapat membuat inspeksi baru.',
+            ]);
+        }
+
         DB::transaction(function () use ($request, $validated, $questions): void {
             $inspection = DailyInspection::create([
                 'client_request_id' => Str::uuid(),
