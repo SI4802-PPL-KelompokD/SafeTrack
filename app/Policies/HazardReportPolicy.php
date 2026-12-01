@@ -13,6 +13,23 @@ class HazardReportPolicy
         return (bool) $user->is_active;
     }
 
+    public function updateStatus(User $user, HazardReport $report): Response
+    {
+        if ($report->trashed()) {
+            return Response::denyAsNotFound();
+        }
+
+        if ($user->trashed() || ! $user->can('manage-administration')) {
+            return Response::deny('Akses ditolak. Fitur ini hanya dapat diakses oleh Admin/HSE.');
+        }
+
+        if ($report->assigned_admin_id !== null && $report->assigned_admin_id !== $user->id) {
+            return Response::deny('Laporan sudah ditangani admin lain.');
+        }
+
+        return Response::allow();
+    }
+
     /**
      * Admin: semua (termasuk arsip).
      * Karyawan: laporan miliknya, atau laporan orang lain yang sudah terverifikasi (open/in_progress/closed).

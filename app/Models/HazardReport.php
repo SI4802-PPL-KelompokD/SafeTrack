@@ -17,9 +17,13 @@ class HazardReport extends Model
     use HasFactory, SoftDeletes;
 
     public const STATUS_PENDING = 'pending_verification';
+
     public const STATUS_REJECTED = 'rejected';
+
     public const STATUS_OPEN = 'open';
+
     public const STATUS_IN_PROGRESS = 'in_progress';
+
     public const STATUS_CLOSED = 'closed';
 
     /** Label tampilan (UI) untuk nilai enum database. */
@@ -28,7 +32,7 @@ class HazardReport extends Model
         self::STATUS_REJECTED => 'Ditolak',
         self::STATUS_OPEN => 'Open',
         self::STATUS_IN_PROGRESS => 'Proses',
-        self::STATUS_CLOSED => 'Close',
+        self::STATUS_CLOSED => 'Selesai',
     ];
 
     public const STATUS_BADGES = [
@@ -47,6 +51,7 @@ class HazardReport extends Model
     ];
 
     public const RISK_LABELS = ['low' => 'Rendah', 'medium' => 'Sedang', 'high' => 'Tinggi'];
+
     public const RISK_BADGES = ['low' => 'gray', 'medium' => 'amber', 'high' => 'red'];
 
     protected $table = 'hazard_reports';
@@ -132,6 +137,15 @@ class HazardReport extends Model
     public function statusLabel(): string
     {
         return self::STATUS_LABELS[$this->status] ?? (string) $this->status;
+    }
+
+    public function nextStatus(): ?string
+    {
+        return match ($this->status) {
+            self::STATUS_OPEN => self::STATUS_IN_PROGRESS,
+            self::STATUS_IN_PROGRESS => self::STATUS_CLOSED,
+            default => null,
+        };
     }
 
     public function statusBadge(): string

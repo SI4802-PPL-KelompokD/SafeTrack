@@ -94,6 +94,8 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::post('/laporan-bahaya', [HazardReportController::class, 'store'])->name('hazards.store');
     Route::get('/laporan-bahaya/{hazardReport}', [HazardReportController::class, 'show'])
         ->withTrashed()->name('hazards.show');
+    Route::patch('/laporan-bahaya/{hazardReport}/status', [HazardReportController::class, 'updateStatus'])
+        ->name('hazards.status.update');
     Route::get('/laporan-bahaya/{hazardReport}/foto/{photo}', [HazardPhotoController::class, 'hazard'])
         ->withTrashed()->name('hazards.photos.show');
     Route::get('/laporan-bahaya/{hazardReport}/bukti/{photo}', [HazardPhotoController::class, 'resolution'])

@@ -3,17 +3,19 @@
 namespace App\Http\Controllers;
 
 use App\Http\Requests\HazardReportFilterRequest;
-use App\Models\Department;
-use App\Models\HazardReport;
-use Illuminate\Contracts\View\View;
-use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Gate;
 use App\Http\Requests\StoreHazardReportRequest;
+use App\Http\Requests\UpdateHazardStatusRequest;
+use App\Models\Department;
 use App\Models\HazardCategory;
 use App\Models\HazardPhoto;
+use App\Models\HazardReport;
 use App\Services\AuditLogger;
+use App\Services\UpdateHazardStatus;
+use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
@@ -85,6 +87,22 @@ class HazardReportController extends Controller
             'isAdmin' => $request->user()->isAdmin(),
             'isOwner' => $hazardReport->reporter_id === $request->user()->id,
         ]);
+    }
+
+    public function updateStatus(
+        UpdateHazardStatusRequest $request,
+        HazardReport $hazardReport,
+        UpdateHazardStatus $updateHazardStatus,
+    ): RedirectResponse {
+        $updateHazardStatus->handle(
+            $hazardReport,
+            $request->user(),
+            $request->validated('status'),
+            $request->validated('reason'),
+        );
+
+        return redirect()->route('hazards.show', $hazardReport)
+            ->with('success', 'Status laporan berhasil diperbarui.');
     }
 
     private function baseQuery()
