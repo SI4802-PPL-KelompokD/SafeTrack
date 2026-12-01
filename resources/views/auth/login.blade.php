@@ -479,7 +479,9 @@
 
             <!-- Sublinks: Akun demonstrasi & Lupa password -->
             <div class="form-sublinks">
-                <span class="demo-hint-text">Akun demonstrasi</span>
+                @if (config('app.demo_login') === true)
+                    <span class="demo-hint-text">Akun demonstrasi</span>
+                @endif
                 <a href="{{ route('password.request') }}" class="link-forgot-pass">Lupa password?</a>
             </div>
 
@@ -490,6 +492,7 @@
             </button>
         </form>
 
+        @if (config('app.demo_login') === true)
         <!-- Demo Divider -->
         <div class="demo-divider">
             <span>atau jelajahi dengan akun demo</span>
@@ -510,6 +513,7 @@
                 <span>Admin / HSE</span>
             </button>
         </div>
+        @endif
 
         <!-- Footer Link -->
         <div class="register-footer-text">
@@ -519,6 +523,7 @@
 
 </div>
 
+@if (config('app.demo_login') === true)
 <script>
     function fillDemo(type) {
         var loginInput = document.getElementById('login');
@@ -534,6 +539,7 @@
         loginInput.focus();
     }
 </script>
+@endif
 
 </body>
 </html>

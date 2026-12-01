@@ -15,7 +15,6 @@ use App\Http\Controllers\ShiftController;
 use App\Http\Controllers\WorkAreaController;
 use App\Http\Middleware\RequireAdminActionIdentity;
 use App\Models\SapMonthlySummary;
-use App\Models\User;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Route;
 
@@ -34,17 +33,10 @@ Route::get('/', function () {
     return redirect()->route('dashboard');
 });
 
-// Shortcut Dev: Akses langsung sebagai Admin (Kelola Departemen) saat login dalam pengembangan
+// Shortcut administrasi mengikuti identitas dan izin akun yang sedang login.
 Route::get('/dev-login', function () {
-    $admin = User::where('username', 'admin')->first();
-    if ($admin) {
-        Auth::login($admin);
-
-        return redirect()->route('admin.departments.index');
-    }
-
-    return 'User admin belum ada. Jalankan: php artisan db:seed --class=DemoSeeder';
-})->name('dev.login');
+    return redirect()->route('admin.departments.index');
+})->middleware(['auth', 'active', 'admin'])->name('dev.login');
 
 // Guest Authentication Routes (UC-01 Registrasi, UC-02 Login)
 Route::middleware('guest')->group(function () {

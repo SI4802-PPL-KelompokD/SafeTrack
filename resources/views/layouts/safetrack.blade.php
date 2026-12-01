@@ -3,7 +3,7 @@
     $userName = $user->name ?? 'Pengguna';
     $userRole = $user->role ?? 'employee';
     $isAdmin = (bool) ($user && $user->can('manage-administration'));
-    $roleLabel = match($userRole) {
+    $roleLabel = $accessRoleLabel ?? match($userRole) {
         'super_admin' => 'Super Admin',
         'admin' => 'Admin',
         'hse' => 'HSE',
@@ -89,9 +89,10 @@
     @stack('styles')
     @include('partials.favicon')
 </head>
-<body>
+<body @class(['access-denied-page' => $accessDenied ?? false])>
 <div class="app-shell">
     <!-- Sidebar -->
+    @auth
     <aside class="sidebar" role="navigation" aria-label="Navigasi SafeTrack">
         <div class="brand">
             <div class="brand-mark">
@@ -137,9 +138,10 @@
             </form>
         </div>
     </aside>
+    @endauth
 
     <!-- Main Shell -->
-    <main class="main-shell">
+    <main class="main-shell" @guest style="margin-left:0" @endguest>
         <header class="topbar">
             <div>
                 <a href="{{ route('dashboard') }}" style="color:inherit;text-decoration:none;">Workspace</a>
@@ -147,6 +149,13 @@
                 <strong style="color:#0f172a;">{{ $pageTitle ?? 'Data Master' }}</strong>
             </div>
             <div class="user-inline">
+                @if ($accessDenied ?? false)
+                    @auth
+                        <span class="text-xs font-semibold text-[#0f2a4a]">{{ $roleLabel }}</span>
+                        <span class="text-xs text-slate-500">Halo, <strong>{{ $userName }}</strong></span>
+                        <a href="{{ route('profile.edit') }}" title="Kelola Profil" class="avatar profile-avatar-link">{{ $initials }}</a>
+                    @endauth
+                @else
                 <div class="filter-search" style="height:36px;width:240px;">
                     <span style="font-size:16px;">🔍</span>
                     <input type="text" placeholder="Cari laporan bahaya..." aria-label="Cari laporan" style="font-size:12px;">
@@ -161,6 +170,7 @@
                         {{ $initials }}
                     @endif
                 </a>
+                @endif
             </div>
         </header>
 

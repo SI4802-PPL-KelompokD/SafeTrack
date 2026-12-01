@@ -31,7 +31,9 @@
     <ul class="{{ $listClass }}" style="list-style:none;padding:0;">
         @foreach ($navigationItems as [$label, $routeName, $routePatterns, $iconPath])
             @php
-                $isCurrentPage = $routeName && request()->routeIs(...$routePatterns);
+                $isCurrentPage = ($accessDenied ?? false)
+                    ? $routeName === 'dashboard'
+                    : $routeName && request()->routeIs(...$routePatterns);
                 $unavailableReason = $label === 'Pencapaian SAP'
                     ? 'Pencapaian SAP saat ini tersedia untuk admin.'
                     : $label . ' belum tersedia.';
