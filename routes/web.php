@@ -114,7 +114,13 @@ Route::middleware(['auth', 'active'])->group(function () {
 
     // Admin & Super Admin Only Routes
     Route::middleware('admin')->group(function () {
-        Route::get('/data-master', [ShiftController::class, 'index'])->name('admin.data-master');
+        // PBI-16 Penghapusan dan pemulihan laporan bahaya.
+        Route::delete('/laporan-bahaya/{hazardReport}', [HazardReportController::class, 'destroy'])
+            ->name('hazards.destroy');
+        Route::patch('/laporan-bahaya/{hazardReport}/pulihkan', [HazardReportController::class, 'restore'])
+            ->withTrashed()
+            ->name('hazards.restore');
+            Route::get('/data-master', [ShiftController::class, 'index'])->name('admin.data-master');
         // Kelola Shift Kerja (PBI-02) di bawah prefix /admin; nama route shifts.* tetap.
         Route::prefix('admin')->group(function () {
             Route::get('shifts', [ShiftController::class, 'index'])->name('shifts.index');
