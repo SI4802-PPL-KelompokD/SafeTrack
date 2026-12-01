@@ -13,13 +13,22 @@ use RuntimeException;
 
 abstract class DuskTestCase extends BaseTestCase
 {
+    /** @var list<string> */
+    protected array $additionalBrowserArguments = [];
+
     /**
      * Prepare for Dusk test execution.
      */
     #[BeforeClass]
     public static function prepare(): void
     {
-        if (! static::runningInSail() && ! file_exists(__DIR__.'/../.env.dusk')) {
+        $driverUrl = getenv('DUSK_DRIVER_URL');
+
+        if (
+            ! static::runningInSail()
+            && ! file_exists(__DIR__.'/../.env.dusk')
+            && ($driverUrl === false || $driverUrl === '')
+        ) {
             static::startChromeDriver(['--port=9515']);
         }
     }
@@ -38,6 +47,7 @@ abstract class DuskTestCase extends BaseTestCase
             ! $app->environment('testing')
             || $app['config']->get('database.default') !== 'mysql'
             || $app['config']->get('database.connections.mysql.database') !== 'safetrack_dusk'
+            || filled($app['config']->get('database.connections.mysql.url'))
         )) {
             throw new RuntimeException('Dusk hanya boleh memakai MySQL safetrack_dusk dengan APP_ENV=testing. Jalankan php scripts/test-pbi9.php.');
         }
@@ -80,6 +90,7 @@ abstract class DuskTestCase extends BaseTestCase
             '--disable-smooth-scrolling',
             '--disable-gpu',
             '--no-sandbox',
+            ...$this->additionalBrowserArguments,
         ];
 
         $runHeadless = $usingCustomDuskEnv

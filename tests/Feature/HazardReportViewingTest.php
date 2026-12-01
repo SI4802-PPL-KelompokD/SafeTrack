@@ -12,6 +12,7 @@ use App\Support\IdFormat;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -24,7 +25,9 @@ class HazardReportViewingTest extends TestCase
     use RefreshDatabase;
 
     private User $admin;
+
     private User $alice;
+
     private User $bob;
 
     protected function setUp(): void
@@ -85,7 +88,7 @@ class HazardReportViewingTest extends TestCase
         $this->report($this->alice, 'pending', 'Alice Pending Terlihat');
         $this->report($this->bob, 'open', 'Bob Open Terlihat');
         $this->report($this->bob, 'inProgress', 'Bob Proses Terlihat');
-        $this->report($this->bob, 'closed', 'Bob Close Terlihat');
+        $this->report($this->bob, 'closed', 'Bob Selesai');
         $this->report($this->bob, 'pending', 'Bob Pending Tersembunyi');
         $this->report($this->bob, 'rejected', 'Bob Ditolak Tersembunyi');
 
@@ -94,7 +97,7 @@ class HazardReportViewingTest extends TestCase
             ->assertSee('Alice Pending Terlihat')
             ->assertSee('Bob Open Terlihat')
             ->assertSee('Bob Proses Terlihat')
-            ->assertSee('Bob Close Terlihat')
+            ->assertDontSee('Bob Selesai')
             ->assertDontSee('Bob Pending Tersembunyi')
             ->assertDontSee('Bob Ditolak Tersembunyi')
             ->assertDontSee('Arsip'); // tab arsip hanya untuk admin
@@ -135,7 +138,11 @@ class HazardReportViewingTest extends TestCase
         $today = Carbon::now('Asia/Jakarta')->setTime(12, 0)->utc();
 
         $a = $this->report($this->bob, 'open', 'Genangan oli di lantai', ['reported_at' => $today]);
-        $this->report($this->alice, 'closed', 'Pagar rusak', ['reported_at' => $today->copy()->subDays(10)]);
+        $otherDepartmentId = DB::table('departments')->insertGetId(['code' => 'MAINT', 'name' => 'Pemeliharaan']);
+        $this->report($this->alice, 'inProgress', 'Pagar rusak', [
+            'reporter_department_id' => $otherDepartmentId,
+            'reported_at' => $today->copy()->subDays(10),
+        ]);
 
         $viewer = $this->actingAs($this->alice);
 
@@ -152,7 +159,7 @@ class HazardReportViewingTest extends TestCase
             ->assertSee('Genangan oli di lantai')->assertDontSee('Pagar rusak');
 
         // status
-        $viewer->get(route('hazards.index', ['status' => 'closed']))
+        $viewer->get(route('hazards.index', ['status' => 'in_progress']))
             ->assertSee('Pagar rusak')->assertDontSee('Genangan oli di lantai');
 
         // departemen pelapor
@@ -165,7 +172,7 @@ class HazardReportViewingTest extends TestCase
             ->assertSee('Genangan oli di lantai')->assertDontSee('Pagar rusak');
 
         // kombinasi: status + pencarian yang tidak cocok => kosong
-        $viewer->get(route('hazards.index', ['q' => 'Genangan', 'status' => 'closed']))
+        $viewer->get(route('hazards.index', ['q' => 'Genangan', 'status' => 'in_progress']))
             ->assertDontSee('Genangan oli di lantai')->assertDontSee('Pagar rusak')
             ->assertSee('Belum ada laporan');
     }
@@ -272,7 +279,7 @@ class HazardReportViewingTest extends TestCase
             ->assertOk()
             ->assertSee($report->code())
             ->assertSee('Kabel terkelupas')
-            ->assertSee('Proses')
+            ->assertSee('dusk="report-resolution-status">Menunggu Verifikasi</span>', false)
             ->assertSee('Risiko Tinggi')
             ->assertSee('Workshop Utama')
             ->assertSee('Kabel panel terkelupas dan berbahaya.')
@@ -280,7 +287,7 @@ class HazardReportViewingTest extends TestCase
             ->assertSee('Foto temuan')
             ->assertSee('Bukti perbaikan')
             ->assertSee('Kabel sudah diisolasi dan dirapikan.')
-            ->assertSee('Menunggu verifikasi HSE')
+            ->assertSee('Menunggu Verifikasi')
             ->assertSee('Riwayat status')
             ->assertSee('Laporan dikirim')
             ->assertSee('Disetujui HSE')

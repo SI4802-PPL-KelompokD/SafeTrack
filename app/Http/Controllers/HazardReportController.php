@@ -3,18 +3,27 @@
 namespace App\Http\Controllers;
 
 use App\Http\Requests\HazardReportFilterRequest;
+use App\Http\Requests\StoreHazardReportRequest;
 use App\Models\Department;
+use App\Models\HazardCategory;
+use App\Models\HazardPhoto;
 use App\Models\HazardReport;
+use App\Models\HazardResolution;
+use App\Services\AuditLogger;
 use Illuminate\Contracts\View\View;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 
 /**
- * PBI-13 — Laporan Saya, Daftar Pelaporan, dan Detail Laporan (read-only).
+ * Laporan Saya, Daftar Pelaporan, dan Detail Laporan.
  */
 class HazardReportController extends Controller
 {
-    /** Daftar Pelaporan: admin = semua; karyawan = miliknya + laporan terverifikasi. */
+    /** Daftar Pelaporan: admin melihat semua, karyawan melihat laporan yang belum selesai sesuai izin. */
     public function index(HazardReportFilterRequest $request): View
     {
         Gate::authorize('viewAny', HazardReport::class);
@@ -24,6 +33,7 @@ class HazardReportController extends Controller
 
         $reports = $this->baseQuery()
             ->visibleTo($user)
+            ->when(! $user->isAdmin(), fn ($query) => $query->where('status', '!=', HazardReport::STATUS_CLOSED))
             ->when($archive, fn ($q) => $q->onlyTrashed())
             ->filter($request->validated())
             ->latest('reported_at')
@@ -69,13 +79,22 @@ class HazardReportController extends Controller
             'resolutions' => fn ($q) => $q->latest('submitted_at')->latest('id'),
             'resolutions.photos',
             'resolutions.submitter:id,name',
+            'resolutions.department:id,name',
             'resolutions.reviewer:id,name',
         ]);
+
+        $resolutionAccess = Gate::inspect('submitResolution', $hazardReport);
+        $canSubmitResolution = $resolutionAccess->allowed();
 
         return view('hazards.show', [
             'report' => $hazardReport,
             'isAdmin' => $request->user()->isAdmin(),
             'isOwner' => $hazardReport->reporter_id === $request->user()->id,
+            'canSubmitResolution' => $canSubmitResolution,
+            'openResolution' => $canSubmitResolution && $request->boolean('pengajuan'),
+            'resolutionDepartment' => $canSubmitResolution ? $request->user()->department : null,
+            'resolutionDenialMessage' => $resolutionAccess->message(),
+            'hasPendingResolution' => $hazardReport->resolutions->contains('status', HazardResolution::STATUS_PENDING),
         ]);
     }
 
@@ -85,7 +104,8 @@ class HazardReportController extends Controller
             'reporter:id,name',
             'reporterDepartment:id,name',
             'repairPic:id,name',
-        ]);
+            'repairDepartment:id,name',
+        ])->withCount('photos')->withExists('pendingResolutions as has_pending_resolution');
     }
 
     private function viewData(Request $request, $reports, string $mode, bool $archive): array
@@ -96,8 +116,125 @@ class HazardReportController extends Controller
             'archive' => $archive,
             'isAdmin' => $request->user()->isAdmin(),
             'filters' => $request->validated(),
-            'statuses' => HazardReport::STATUS_LABELS,
+            'statuses' => $mode === 'all' && ! $request->user()->isAdmin()
+                ? array_diff_key(HazardReport::STATUS_LABELS, [HazardReport::STATUS_CLOSED => true])
+                : HazardReport::STATUS_LABELS,
             'departments' => Department::query()->where('is_active', true)->orderBy('name')->get(['id', 'name']),
         ];
+    }
+
+    /** PBI-11 — Menampilkan form pembuatan laporan bahaya. */
+    public function create(): View
+    {
+        return view('hazards.create', [
+            'categories' => HazardCategory::query()
+                ->where('is_active', true)
+                ->orderBy('name')
+                ->get(['id', 'name']),
+
+            'departments' => Department::query()
+                ->where('is_active', true)
+                ->orderBy('name')
+                ->get(['id', 'name']),
+        ]);
+    }
+
+    /** PBI-11 — Menyimpan laporan bahaya baru. */
+    public function store(
+        StoreHazardReportRequest $request,
+        AuditLogger $auditLogger
+    ): RedirectResponse {
+        $validated = $request->validated();
+
+        // Gunakan UUID dari frontend atau buat UUID baru.
+        $clientRequestId = $validated['client_request_id']
+            ?? (string) Str::uuid();
+
+        $storedFiles = [];
+
+        try {
+            DB::transaction(function () use (
+                $validated,
+                $request,
+                $auditLogger,
+                $clientRequestId,
+                &$storedFiles
+            ) {
+                // Mencegah laporan ganda berdasarkan client_request_id.
+                $report = HazardReport::firstOrCreate(
+                    ['client_request_id' => $clientRequestId],
+                    [
+                        'reporter_id' => $request->user()->id,
+                        'title' => $validated['title'],
+                        'location' => $validated['location'],
+                        'description' => $validated['description'],
+                        'category_id' => $validated['category_id'],
+                        'reporter_department_id' => $validated['reporter_department_id'],
+                        'repair_department_id' => $validated['repair_department_id'],
+                        'immediate_action' => $validated['immediate_action'],
+
+                        // TODO: Menunggu keputusan tim mengenai risk_level.
+                        'risk_level' => 'medium',
+
+                        'status' => HazardReport::STATUS_OPEN,
+
+                        // Menggunakan waktu server.
+                        'reported_at' => now(),
+                    ]
+                );
+
+                // Jika UUID sudah pernah digunakan, tidak membuat data baru.
+                if (! $report->wasRecentlyCreated) {
+                    return;
+                }
+
+                // Menyimpan foto secara privat menggunakan disk local.
+                foreach ($request->file('photos', []) as $photo) {
+                    $path = $photo->store(
+                        'hazard-reports',
+                        'local'
+                    );
+
+                    if (! $path) {
+                        throw new \RuntimeException(
+                            'Foto bukti gagal disimpan.'
+                        );
+                    }
+
+                    $storedFiles[] = $path;
+
+                    // Menyimpan informasi foto ke tabel hazard_photos.
+                    HazardPhoto::create([
+                        'hazard_report_id' => $report->id,
+                        'uploaded_by' => $request->user()->id,
+                        'disk' => 'local',
+                        'path' => $path,
+                        'original_name' => $photo->getClientOriginalName(),
+                        'mime_type' => $photo->getMimeType(),
+                        'size_bytes' => $photo->getSize(),
+                    ]);
+                }
+
+                // Mencatat aktivitas pembuatan laporan ke audit log.
+                $auditLogger->log(
+                    $request->user(),
+                    'tambah',
+                    $report,
+                    null,
+                    $report->fresh()->toArray()
+                );
+            });
+        } catch (\Throwable $exception) {
+            // Menghapus file dari disk local jika transaksi gagal.
+            if (! empty($storedFiles)) {
+                Storage::disk('local')->delete($storedFiles);
+            }
+
+            throw $exception;
+        }
+
+        return redirect()
+            ->route('hazards.create')
+            ->with('success', 'Laporan bahaya berhasil dibuat.');
     }
 }

@@ -6,6 +6,7 @@ use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DepartmentController;
 use App\Http\Controllers\HazardPhotoController;
 use App\Http\Controllers\HazardReportController;
+use App\Http\Controllers\HazardResolutionController;
 use App\Http\Controllers\InspectionQuestionController;
 use App\Http\Controllers\PasswordResetController;
 use App\Http\Controllers\PenggunaController;
@@ -78,11 +79,18 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::get('/work-areas/{workArea}/active-questions', [InspectionQuestionController::class, 'index'])
         ->name('work-areas.active-questions');
 
-    // ---- PBI-13: Laporan Saya, Daftar Pelaporan, Detail Laporan (semua peran login) ----
+    // Laporan bahaya dan pengajuan penyelesaian.
     Route::get('/laporan-saya', [HazardReportController::class, 'mine'])->name('hazards.mine');
     Route::get('/laporan-bahaya', [HazardReportController::class, 'index'])->name('hazards.index');
+
+    Route::get('/laporan-bahaya/create', [HazardReportController::class, 'create'])->name('hazards.create');
+    Route::post('/laporan-bahaya', [HazardReportController::class, 'store'])->name('hazards.store');
     Route::get('/laporan-bahaya/{hazardReport}', [HazardReportController::class, 'show'])
         ->withTrashed()->name('hazards.show');
+    Route::get('/laporan-bahaya/{hazardReport}/penyelesaian', [HazardResolutionController::class, 'create'])
+        ->name('hazards.resolutions.create');
+    Route::post('/laporan-bahaya/{hazardReport}/penyelesaian', [HazardResolutionController::class, 'store'])
+        ->name('hazards.resolutions.store');
     Route::get('/laporan-bahaya/{hazardReport}/foto/{photo}', [HazardPhotoController::class, 'hazard'])
         ->withTrashed()->name('hazards.photos.show');
     Route::get('/laporan-bahaya/{hazardReport}/bukti/{photo}', [HazardPhotoController::class, 'resolution'])
