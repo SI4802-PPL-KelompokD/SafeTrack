@@ -2,15 +2,15 @@
 
 namespace Tests\Feature;
 
+use App\Models\AturanKonversiPoin;
 use App\Models\DailyInspection;
 use App\Models\Department;
 use App\Models\HazardCategory;
 use App\Models\HazardReport;
 use App\Models\HazardResolution;
-use App\Models\Reward;
+use App\Models\KonversiPoinSap;
 use App\Models\SafetyTalk;
 use App\Models\SapMonthlySummary;
-use App\Models\SapPointRule;
 use App\Models\Shift;
 use App\Models\User;
 use App\Models\WorkArea;
@@ -209,12 +209,10 @@ class SapCalculationTest extends TestCase
         $category = HazardCategory::first() ?? HazardCategory::create(['code' => 'GEN', 'name' => 'Umum', 'is_active' => true]);
         $area = WorkArea::first();
 
-        // Buat aturan konversi reward (UC-27): Sepeda (ambang 2 poin)
-        $reward = Reward::create([
-            'name' => 'Hadiah Sepeda',
-            'required_points' => 2,
-            'is_active' => true,
-        ]);
+        // Buat aturan konversi reward (UC-27 / PBI-24): Sepeda (ambang 2 poin)
+        $aturan = AturanKonversiPoin::factory()
+            ->nonHseReward(2, 'Hadiah Sepeda')
+            ->create();
 
         // Karyawan non-HSE memperoleh 2 hazard report (2 poin)
         for ($i = 1; $i <= 2; $i++) {
@@ -239,8 +237,14 @@ class SapCalculationTest extends TestCase
         $this->assertEquals(2, $summary->total_points);
         $this->assertFalse($summary->is_hse_snapshot);
         $this->assertTrue($summary->reward_eligible); // Tertandai berhak atas reward
-        $this->assertEquals($reward->id, $summary->eligible_reward_id);
         $this->assertNull($summary->target_met); // Non-HSE tidak dikonversi ke target KPI
+        $this->assertDatabaseHas('konversi_poin_sap', [
+            'rekap_sap_id' => $summary->id,
+            'aturan_konversi_id' => $aturan->id,
+            'poin_saat_konversi' => 2,
+            'ambang_saat_konversi' => 2,
+            'keterangan' => 'Hadiah Sepeda',
+        ]);
     }
 
     /**
@@ -253,11 +257,9 @@ class SapCalculationTest extends TestCase
         $area = WorkArea::first();
 
         // Aturan reward ambang 10 poin
-        Reward::create([
-            'name' => 'Hadiah Sepeda',
-            'required_points' => 10,
-            'is_active' => true,
-        ]);
+        AturanKonversiPoin::factory()
+            ->nonHseReward(10, 'Hadiah Sepeda')
+            ->create();
 
         // Karyawan hanya memiliki 1 poin
         HazardReport::create([
@@ -279,7 +281,7 @@ class SapCalculationTest extends TestCase
 
         $this->assertEquals(1, $summary->total_points);
         $this->assertFalse($summary->reward_eligible); // Belum mencapai ambang 10 poin
-        $this->assertNull($summary->eligible_reward_id);
+        $this->assertDatabaseCount('konversi_poin_sap', 0);
     }
 
     /**
@@ -291,7 +293,7 @@ class SapCalculationTest extends TestCase
         $category = HazardCategory::first() ?? HazardCategory::create(['code' => 'GEN', 'name' => 'Umum', 'is_active' => true]);
         $area = WorkArea::first();
 
-        // Karyawan memiliki 5 poin, tetapi tabel rewards kosong
+        // Karyawan memiliki 5 poin, tetapi tabel aturan_konversi_poin kosong
         for ($i = 1; $i <= 5; $i++) {
             HazardReport::create([
                 'client_request_id' => (string) Str::uuid(),
@@ -313,7 +315,7 @@ class SapCalculationTest extends TestCase
 
         $this->assertEquals(5, $summary->total_points);
         $this->assertFalse($summary->reward_eligible);
-        $this->assertNull($summary->eligible_reward_id);
+        $this->assertDatabaseCount('konversi_poin_sap', 0);
     }
 
     /**
@@ -322,18 +324,15 @@ class SapCalculationTest extends TestCase
     public function test_uc26_hse_employee_converted_to_target_met_when_points_reach_threshold(): void
     {
         $now = Carbon::now();
-        $periodDate = $now->copy()->startOfMonth()->format('Y-m-01');
         $hseUser = User::where('username', 'hse')->first();
         $hseDept = Department::where('code', 'HSE')->first();
         $category = HazardCategory::first() ?? HazardCategory::create(['code' => 'GEN', 'name' => 'Umum', 'is_active' => true]);
         $area = WorkArea::first();
 
-        // Aturan konversi HSE (UC-27 / PBI-23): target terpenuhi jika mencapai ambang 2 poin
-        SapPointRule::create([
-            'activity' => 'hse_target_threshold',
-            'points' => 2,
-            'effective_from' => '2026-01-01',
-        ]);
+        // Aturan konversi HSE (PBI-24): target terpenuhi jika mencapai ambang 2 poin
+        $aturanHse = AturanKonversiPoin::factory()
+            ->hseTarget(2)
+            ->create();
 
         // Karyawan HSE memperoleh 2 hazard report (2 poin)
         for ($i = 1; $i <= 2; $i++) {
@@ -359,6 +358,13 @@ class SapCalculationTest extends TestCase
         $this->assertTrue($summary->is_hse_snapshot);
         $this->assertTrue($summary->target_met); // Target KPI terpenuhi (2 >= 2)
         $this->assertFalse($summary->reward_eligible); // HSE tidak dikonversi ke reward barang
+        $this->assertDatabaseHas('konversi_poin_sap', [
+            'rekap_sap_id' => $summary->id,
+            'aturan_konversi_id' => $aturanHse->id,
+            'poin_saat_konversi' => 2,
+            'ambang_saat_konversi' => 2,
+            'keterangan' => 'Target bulanan terpenuhi',
+        ]);
     }
 
     /**
@@ -373,11 +379,9 @@ class SapCalculationTest extends TestCase
         $area = WorkArea::first();
 
         // Aturan konversi HSE membutuhkan 10 poin
-        SapPointRule::create([
-            'activity' => 'hse_target_threshold',
-            'points' => 10,
-            'effective_from' => '2026-01-01',
-        ]);
+        AturanKonversiPoin::factory()
+            ->hseTarget(10)
+            ->create();
 
         // Karyawan HSE hanya memperoleh 1 hazard report (1 poin)
         HazardReport::create([
@@ -400,6 +404,7 @@ class SapCalculationTest extends TestCase
         $this->assertEquals(1, $summary->total_points);
         $this->assertTrue($summary->is_hse_snapshot);
         $this->assertFalse($summary->target_met); // Target belum terpenuhi (1 < 10)
+        $this->assertDatabaseCount('konversi_poin_sap', 0);
     }
 
     /**
@@ -414,8 +419,9 @@ class SapCalculationTest extends TestCase
         $category = HazardCategory::first() ?? HazardCategory::create(['code' => 'GEN', 'name' => 'Umum', 'is_active' => true]);
         $area = WorkArea::first();
 
-        // Pastikan tidak ada aturan hse_target_threshold di database
-        SapPointRule::whereIn('activity', ['hse_target_threshold', 'hse_target', 'target_threshold'])->delete();
+        // Pastikan tidak ada aturan konversi HSE di database
+        KonversiPoinSap::query()->delete();
+        AturanKonversiPoin::where('kategori', AturanKonversiPoin::KATEGORI_HSE)->delete();
 
         // Karyawan HSE memperoleh 5 poin
         for ($i = 1; $i <= 5; $i++) {
@@ -440,6 +446,7 @@ class SapCalculationTest extends TestCase
         $this->assertEquals(5, $summary->total_points);
         $this->assertTrue($summary->is_hse_snapshot);
         $this->assertNull($summary->target_met); // Aturan belum ada, target_met tidak diubah jadi true
+        $this->assertDatabaseCount('konversi_poin_sap', 0);
     }
 
     /**

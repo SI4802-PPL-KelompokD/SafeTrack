@@ -72,7 +72,7 @@ Route::middleware(['auth', 'active'])->group(function () {
         $currentPeriod = now()->format('Y-m-01');
         $sapSummary = null;
         try {
-            $sapSummary = SapMonthlySummary::with('eligibleReward')
+            $sapSummary = SapMonthlySummary::with(['eligibleReward', 'conversions.aturanKonversi'])
                 ->where('user_id', $user->id)
                 ->where('period', $currentPeriod)
                 ->first();

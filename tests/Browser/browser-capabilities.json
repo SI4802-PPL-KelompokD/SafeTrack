@@ -1,16 +1,16 @@
 {
     "acceptInsecureCerts": false,
     "browserName": "chrome",
-    "browserVersion": "158.0.8127.38",
+    "browserVersion": "158.0.8127.91",
     "chrome": {
         "chromedriverVersion": "157.0.8103.78 (4b3d0dabb8250b6f152d2d85d79e7706e309d087-refs/branch-heads/8103@{#1573})",
-        "userDataDir": "/var/folders/xy/76ym90595qv0tgjdydw0h7t40000gn/T/org.chromium.Chromium.scoped_dir.4QyPrT"
+        "userDataDir": "/var/folders/xy/76ym90595qv0tgjdydw0h7t40000gn/T/org.chromium.Chromium.scoped_dir.OYFcpX"
     },
     "fedcm:accounts": true,
     "goog:chromeOptions": {
-        "debuggerAddress": "localhost:62362"
+        "debuggerAddress": "localhost:64393"
     },
-    "goog:processID": 47830,
+    "goog:processID": 24628,
     "networkConnectionEnabled": false,
     "pageLoadStrategy": "eager",
     "platformName": "mac",
@@ -31,6 +31,6 @@
     "webauthn:extension:prf": true,
     "webauthn:virtualAuthenticators": true,
     "platform": "mac",
-    "version": "158.0.8127.38",
+    "version": "158.0.8127.91",
     "acceptSslCerts": false
 }
