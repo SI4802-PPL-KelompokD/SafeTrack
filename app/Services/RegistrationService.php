@@ -39,6 +39,18 @@ class RegistrationService
                     ]);
                 }
 
+                // Pastikan departemen pada NIK berstatus aktif (ON) sebelum digunakan oleh tabel child users
+                $departmentActive = DB::table('departments')
+                    ->where('id', $employee->department_id)
+                    ->where('is_active', true)
+                    ->exists();
+
+                if (! $departmentActive) {
+                    throw ValidationException::withMessages([
+                        'nik' => 'Departemen pada NIK ini sedang nonaktif. Hubungi Admin/HSE.',
+                    ]);
+                }
+
                 // Cek apakah NIK sudah digunakan (termasuk user soft-deleted withTrashed)
                 $nikUsed = User::withTrashed()
                     ->where('employee_registry_id', $employee->id)

@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\DailyInspectionController;
+use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DepartmentController;
 use App\Http\Controllers\HazardPhotoController;
 use App\Http\Controllers\HazardReportController;
@@ -18,7 +19,6 @@ use App\Http\Controllers\SapController;
 use App\Http\Controllers\ShiftController;
 use App\Http\Controllers\WorkAreaController;
 use App\Http\Middleware\RequireAdminActionIdentity;
-use App\Models\SapMonthlySummary;
 use App\Models\User;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Route;
@@ -71,23 +71,7 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::put('/profile', [ProfileController::class, 'update'])->name('profile.update');
-    Route::get('/dashboard', function () {
-        $user = Auth::user();
-        $currentPeriod = now()->format('Y-m-01');
-        $sapSummary = null;
-        try {
-            $sapSummary = SapMonthlySummary::with('eligibleReward')
-                ->where('user_id', $user->id)
-                ->where('period', $currentPeriod)
-                ->first();
-        } catch (Throwable) {
-            // Fallback aman jika tabel atau kolom reward belum ter-migrasi penuh
-        }
-
-        return view('dashboard', [
-            'sapSummary' => $sapSummary,
-        ]);
-    })->name('dashboard');
+    Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
 
     // Daily Inspections
     Route::get('/daily-inspections', [DailyInspectionController::class, 'index'])->name('daily-inspections.index');
@@ -129,7 +113,13 @@ Route::middleware(['auth', 'active'])->group(function () {
 
     // Admin & Super Admin Only Routes
     Route::middleware('admin')->group(function () {
-        Route::get('/data-master', [ShiftController::class, 'index'])->name('admin.data-master');
+        // PBI-16 Penghapusan dan pemulihan laporan bahaya.
+        Route::delete('/laporan-bahaya/{hazardReport}', [HazardReportController::class, 'destroy'])
+            ->name('hazards.destroy');
+        Route::patch('/laporan-bahaya/{hazardReport}/pulihkan', [HazardReportController::class, 'restore'])
+            ->withTrashed()
+            ->name('hazards.restore');
+            Route::get('/data-master', [ShiftController::class, 'index'])->name('admin.data-master');
         // Kelola Shift Kerja (PBI-02) di bawah prefix /admin; nama route shifts.* tetap.
         Route::prefix('admin')->group(function () {
             Route::get('shifts', [ShiftController::class, 'index'])->name('shifts.index');
@@ -152,12 +142,15 @@ Route::middleware(['auth', 'active'])->group(function () {
             Route::put('pengguna/{pengguna}', [PenggunaController::class, 'update'])->name('pengguna.update');
             Route::delete('pengguna/{pengguna}', [PenggunaController::class, 'destroy'])->name('pengguna.destroy');
             Route::post('pengguna/{pengguna}/reset-password', [PenggunaController::class, 'resetPassword'])->name('pengguna.reset-password');
-
-            // Departments
-            Route::resource('departments', DepartmentController::class)->only(['index', 'store', 'update', 'destroy']);
         });
 
         Route::prefix('admin')->name('admin.')->middleware(RequireAdminActionIdentity::class)->group(function () {
+            // Departments (Data Master)
+            Route::resource('departments', DepartmentController::class)->only(['index', 'store', 'update']);
+            Route::patch('departments/{department}/toggle-status', [DepartmentController::class, 'toggleStatus'])
+                ->name('departments.toggle-status');
+
+            // Work Areas & Inspection Questions (Data Master)
             Route::resource('work-areas', WorkAreaController::class)->only(['index', 'store', 'show', 'update']);
             Route::patch('work-areas/{workArea}/toggle-status', [WorkAreaController::class, 'toggleStatus'])
                 ->name('work-areas.toggle-status');

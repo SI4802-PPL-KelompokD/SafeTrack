@@ -5,12 +5,12 @@ namespace App\Http\Controllers;
 use App\Models\Department;
 use App\Models\Shift;
 use App\Models\WorkArea;
-use Illuminate\Database\QueryException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 class DepartmentController extends Controller
@@ -26,6 +26,7 @@ class DepartmentController extends Controller
                       ->orWhere('code', 'like', $term);
                 });
             })
+            ->orderByDesc('is_active')
             ->orderBy('name')
             ->orderBy('id')
             ->paginate(10)
@@ -66,7 +67,7 @@ class DepartmentController extends Controller
     {
         $validated = $this->validateDepartment($request);
 
-        $department = DB::transaction(function () use ($request, $validated) {
+        DB::transaction(function () use ($request, $validated) {
             $department = Department::create([
                 'code' => $this->generateUniqueCode($validated['name']),
                 'name' => $validated['name'],
@@ -86,7 +87,7 @@ class DepartmentController extends Controller
     {
         $validated = $this->validateDepartment($request, $department);
 
-        // If department is referenced and user attempts to change name, reject
+        // Jika departemen sudah dirujuk dan user mencoba mengubah nama, tolak perubahan
         if ($department->isReferenced() && Str::lower(trim($validated['name'])) !== Str::lower(trim($department->name))) {
             return back()
                 ->withErrors(['name' => 'Nama tidak dapat diubah karena sudah digunakan.'])
@@ -106,27 +107,23 @@ class DepartmentController extends Controller
         return redirect()->route('admin.departments.index')->with('success', 'Data master berhasil disimpan.');
     }
 
-    public function destroy(Request $request, Department $department): RedirectResponse
+    public function toggleStatus(Request $request, Department $department): RedirectResponse
     {
-        if ($department->is_hse || $department->isReferenced()) {
-            return redirect()
-                ->route('admin.departments.index')
-                ->with('error', 'Tidak dapat dihapus: data ini masih dirujuk oleh pengguna atau aktivitas, termasuk arsip.');
-        }
+        $request->validate([
+            'is_active' => ['required', 'boolean'],
+        ]);
 
-        try {
-            DB::transaction(function () use ($request, $department) {
-                $before = $department->toArray();
-                $department->delete();
-                $this->audit($request, 'department.deleted', $department, $before, []);
-            });
-        } catch (QueryException $e) {
-            return redirect()
-                ->route('admin.departments.index')
-                ->with('error', 'Tidak dapat dihapus: data ini masih dirujuk oleh pengguna atau aktivitas, termasuk arsip.');
-        }
+        DB::transaction(function () use ($request, $department) {
+            $before = $department->toArray();
 
-        return redirect()->route('admin.departments.index')->with('success', 'Data master dihapus.');
+            $department->update([
+                'is_active' => $request->boolean('is_active'),
+            ]);
+
+            $this->audit($request, 'department.status_changed', $department, $before, $department->fresh()->toArray());
+        });
+
+        return back()->with('success', 'Status departemen berhasil diperbarui.');
     }
 
     private function validateDepartment(Request $request, ?Department $department = null): array
@@ -143,14 +140,14 @@ class DepartmentController extends Controller
             'name' => ['required', 'string', 'max:90'],
         ], $messages);
 
-        // Check case-insensitive unique name
+        // Cek keunikan nama secara case-insensitive
         $query = Department::whereRaw('LOWER(name) = ?', [Str::lower($name)]);
         if ($department) {
             $query->where('id', '!=', $department->id);
         }
 
         if ($query->exists()) {
-            throw \Illuminate\Validation\ValidationException::withMessages([
+            throw ValidationException::withMessages([
                 'name' => ['Nama wajib diisi dan tidak boleh sama dengan data yang ada.'],
             ]);
         }
@@ -183,7 +180,11 @@ class DepartmentController extends Controller
             'entity_type' => Department::class,
             'entity_id' => $department->id,
             'before_values' => $before ? json_encode($before) : null,
-            'after_values' => json_encode($after),
+            'after_values' => json_encode([
+                ...$after,
+                'admin_name' => $request->input('admin_name'),
+                'action_reason' => $request->input('action_reason'),
+            ]),
             'ip_address' => $request->ip(),
             'user_agent' => Str::limit((string) $request->userAgent(), 1000),
             'created_at' => now(),
