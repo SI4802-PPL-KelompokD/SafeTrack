@@ -10,9 +10,7 @@
 <header><h2 id="confirm-title">Konfirmasi simpan perubahan</h2><button type="button" data-close-dialog aria-label="Tutup">×</button></header>
 <form id="admin-confirm-form">
 <div class="wa-dialog-body">
-<label>Nama petugas Admin <span>*</span><input name="admin_name" required minlength="3" maxlength="100" autocomplete="name" placeholder="Ketik nama petugas Admin"></label>
-<label>Alasan perubahan <span>*</span><textarea name="action_reason" required minlength="10" maxlength="1000" rows="3" placeholder="Jelaskan alasan perubahan, minimal 10 karakter"></textarea></label>
-<p id="identity-error" class="field-error" role="alert"></p>
+<p>Perubahan akan dicatat atas nama akun Anda: <strong>{{ auth()->user()->name }}</strong>.</p>
 </div>
 <footer><button type="button" class="btn ghost" data-close-dialog>Batal</button><button class="btn primary" id="confirm-submit">Simpan perubahan</button></footer>
 </form></dialog>
