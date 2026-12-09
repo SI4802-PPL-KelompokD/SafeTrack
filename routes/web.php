@@ -119,7 +119,7 @@ Route::middleware(['auth', 'active'])->group(function () {
         Route::patch('/laporan-bahaya/{hazardReport}/pulihkan', [HazardReportController::class, 'restore'])
             ->withTrashed()
             ->name('hazards.restore');
-            Route::get('/data-master', [ShiftController::class, 'index'])->name('admin.data-master');
+        Route::get('/data-master', [ShiftController::class, 'index'])->name('admin.data-master');
         // Kelola Shift Kerja (PBI-02) di bawah prefix /admin; nama route shifts.* tetap.
         Route::prefix('admin')->group(function () {
             Route::get('shifts', [ShiftController::class, 'index'])->name('shifts.index');
@@ -150,7 +150,10 @@ Route::middleware(['auth', 'active'])->group(function () {
             Route::patch('departments/{department}/toggle-status', [DepartmentController::class, 'toggleStatus'])
                 ->name('departments.toggle-status');
 
-            // Work Areas & Inspection Questions (Data Master)
+        });
+
+        // Area Kerja & Pertanyaan Inspeksi: konfirmasi tanpa isian, audit memakai akun Admin yang login.
+        Route::prefix('admin')->name('admin.')->group(function () {
             Route::resource('work-areas', WorkAreaController::class)->only(['index', 'store', 'show', 'update']);
             Route::patch('work-areas/{workArea}/toggle-status', [WorkAreaController::class, 'toggleStatus'])
                 ->name('work-areas.toggle-status');
