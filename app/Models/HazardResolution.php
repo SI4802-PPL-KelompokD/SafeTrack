@@ -8,16 +8,20 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class HazardResolution extends Model
 {
+    public const STATUS_PENDING = 'pending';
+
+    public const STATUS_REJECTED = 'rejected';
+
     public const STATUS_LABELS = [
-        'pending' => 'Menunggu verifikasi HSE',
+        self::STATUS_PENDING => 'Menunggu Verifikasi',
         'accepted' => 'Diterima',
-        'rejected' => 'Ditolak',
+        self::STATUS_REJECTED => 'Ditolak',
     ];
 
     public const STATUS_BADGES = [
-        'pending' => 'amber',
+        self::STATUS_PENDING => 'amber',
         'accepted' => 'green',
-        'rejected' => 'red',
+        self::STATUS_REJECTED => 'red',
     ];
 
     protected $table = 'penyelesaian';
@@ -45,6 +49,11 @@ class HazardResolution extends Model
     public function reviewer(): BelongsTo
     {
         return $this->belongsTo(User::class, 'reviewed_by')->withTrashed();
+    }
+
+    public function department(): BelongsTo
+    {
+        return $this->belongsTo(Department::class);
     }
 
     public function photos(): HasMany

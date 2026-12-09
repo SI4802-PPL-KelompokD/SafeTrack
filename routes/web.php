@@ -2,10 +2,15 @@
 
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\DailyInspectionController;
+use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DepartmentController;
 use App\Http\Controllers\HazardPhotoController;
 use App\Http\Controllers\HazardReportController;
+use App\Http\Controllers\HazardResolutionController;
+use App\Http\Controllers\InspectionFindingController;
+use App\Http\Controllers\InspectionPhotoController;
 use App\Http\Controllers\InspectionQuestionController;
+use App\Http\Controllers\InspectionReviewController;
 use App\Http\Controllers\PasswordResetController;
 use App\Http\Controllers\PenggunaController;
 use App\Http\Controllers\ProfileController;
@@ -14,7 +19,6 @@ use App\Http\Controllers\SapController;
 use App\Http\Controllers\ShiftController;
 use App\Http\Controllers\WorkAreaController;
 use App\Http\Middleware\RequireAdminActionIdentity;
-use App\Models\SapMonthlySummary;
 use App\Models\User;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Route;
@@ -67,23 +71,7 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::put('/profile', [ProfileController::class, 'update'])->name('profile.update');
-    Route::get('/dashboard', function () {
-        $user = Auth::user();
-        $currentPeriod = now()->format('Y-m-01');
-        $sapSummary = null;
-        try {
-            $sapSummary = SapMonthlySummary::query()
-                ->where('user_id', $user->id)
-                ->where('period', $currentPeriod)
-                ->first();
-        } catch (Throwable) {
-            // Fallback aman jika tabel atau kolom reward belum ter-migrasi penuh
-        }
-
-        return view('dashboard', [
-            'sapSummary' => $sapSummary,
-        ]);
-    })->name('dashboard');
+    Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
 
     // Daily Inspections
     Route::get('/daily-inspections', [DailyInspectionController::class, 'index'])->name('daily-inspections.index');
@@ -94,7 +82,19 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::get('/work-areas/{workArea}/active-questions', [InspectionQuestionController::class, 'index'])
         ->name('work-areas.active-questions');
 
-    // ---- PBI-13: Laporan Saya, Daftar Pelaporan, Detail Laporan (semua peran login) ----
+    // Review dan tindak lanjut temuan inspeksi di menu Inspeksi Harian (PBI-25, UC-20 dan UC-21).
+    Route::get('/daily-inspections/{dailyInspection}', [InspectionReviewController::class, 'show'])
+        ->whereNumber('dailyInspection')->name('daily-inspections.show');
+    Route::patch('/daily-inspections/{dailyInspection}/review', [InspectionReviewController::class, 'update'])
+        ->whereNumber('dailyInspection')->middleware('admin')->name('daily-inspections.review.update');
+    Route::post('/daily-inspections/{dailyInspection}/findings/{finding}/follow-up', [InspectionFindingController::class, 'followUp'])
+        ->whereNumber(['dailyInspection', 'finding'])->name('daily-inspections.findings.follow-up');
+    Route::get('/daily-inspections/{dailyInspection}/foto/{photoId}', [InspectionPhotoController::class, 'finding'])
+        ->whereNumber(['dailyInspection', 'photoId'])->name('daily-inspections.photos.show');
+    Route::get('/daily-inspections/{dailyInspection}/findings/{finding}/foto/{photoId}', [InspectionPhotoController::class, 'resolution'])
+        ->whereNumber(['dailyInspection', 'finding', 'photoId'])->name('daily-inspections.findings.photos.show');
+
+    // Laporan bahaya dan pengajuan penyelesaian.
     Route::get('/laporan-saya', [HazardReportController::class, 'mine'])->name('hazards.mine');
     Route::get('/laporan-bahaya', [HazardReportController::class, 'index'])->name('hazards.index');
 
@@ -102,17 +102,29 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::post('/laporan-bahaya', [HazardReportController::class, 'store'])->name('hazards.store');
     Route::get('/laporan-bahaya/{hazardReport}', [HazardReportController::class, 'show'])
         ->withTrashed()->name('hazards.show');
+    Route::get('/laporan-bahaya/{hazardReport}/penyelesaian', [HazardResolutionController::class, 'create'])
+        ->name('hazards.resolutions.create');
+    Route::post('/laporan-bahaya/{hazardReport}/penyelesaian', [HazardResolutionController::class, 'store'])
+        ->name('hazards.resolutions.store');
     Route::get('/laporan-bahaya/{hazardReport}/foto/{photo}', [HazardPhotoController::class, 'hazard'])
         ->withTrashed()->name('hazards.photos.show');
     Route::get('/laporan-bahaya/{hazardReport}/bukti/{photo}', [HazardPhotoController::class, 'resolution'])
         ->withTrashed()->name('hazards.resolution-photos.show');
 
-    // SAP: Monitoring Admin dan Pencapaian SAP Karyawan
-    Route::get('/sap', [SapController::class, 'index'])->name('sap.index');
 
     // Admin & Super Admin Only Routes
     Route::middleware('admin')->group(function () {
-        Route::get('/data-master', [ShiftController::class, 'index'])->name('admin.data-master');
+        Route::get('/sap', [SapController::class, 'index'])->name('sap.index');
+        // PBI-23: Perhitungan ulang SAP khusus admin
+        Route::post('/sap/recalculate', [SapController::class, 'recalculate'])
+            ->name('sap.recalculate');
+        // PBI-16 Penghapusan dan pemulihan laporan bahaya.
+        Route::delete('/laporan-bahaya/{hazardReport}', [HazardReportController::class, 'destroy'])
+            ->name('hazards.destroy');
+        Route::patch('/laporan-bahaya/{hazardReport}/pulihkan', [HazardReportController::class, 'restore'])
+            ->withTrashed()
+            ->name('hazards.restore');
+            Route::get('/data-master', [ShiftController::class, 'index'])->name('admin.data-master');
         // Kelola Shift Kerja (PBI-02) di bawah prefix /admin; nama route shifts.* tetap.
         Route::prefix('admin')->group(function () {
             Route::get('shifts', [ShiftController::class, 'index'])->name('shifts.index');
@@ -131,12 +143,15 @@ Route::middleware(['auth', 'active'])->group(function () {
             Route::put('pengguna/{pengguna}', [PenggunaController::class, 'update'])->name('pengguna.update');
             Route::delete('pengguna/{pengguna}', [PenggunaController::class, 'destroy'])->name('pengguna.destroy');
             Route::post('pengguna/{pengguna}/reset-password', [PenggunaController::class, 'resetPassword'])->name('pengguna.reset-password');
-
-            // Departments
-            Route::resource('departments', DepartmentController::class)->only(['index', 'store', 'update', 'destroy']);
         });
 
         Route::prefix('admin')->name('admin.')->middleware(RequireAdminActionIdentity::class)->group(function () {
+            // Departments (Data Master)
+            Route::resource('departments', DepartmentController::class)->only(['index', 'store', 'update']);
+            Route::patch('departments/{department}/toggle-status', [DepartmentController::class, 'toggleStatus'])
+                ->name('departments.toggle-status');
+
+            // Work Areas & Inspection Questions (Data Master)
             Route::resource('work-areas', WorkAreaController::class)->only(['index', 'store', 'show', 'update']);
             Route::patch('work-areas/{workArea}/toggle-status', [WorkAreaController::class, 'toggleStatus'])
                 ->name('work-areas.toggle-status');

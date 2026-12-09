@@ -4,15 +4,22 @@
     $labelClass = $labelClass ?? 'nav-section-title';
     $listClass = $listClass ?? 'sidebar-menu';
     $activeClass = $activeClass ?? 'active';
+
+    $mainItems = [
+        ['Ringkasan', 'dashboard', ['dashboard'], 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z'],
+        ['Laporan Bahaya', 'hazards.index', ['hazards.*'], 'M12 3 2 21h20L12 3Z M12 9v4 M12 17h.01'],
+        ['Inspeksi Harian', 'daily-inspections.index', ['daily-inspections.*'], 'M9 5H5v16h14V5h-4 M9 3h6v4H9z M9 12h6 M9 16h6'],
+        ['Safety Talk', null, [], 'M4 4h16v12h-6l-4 4v-4H4V4Z M8 8h8 M8 12h4'],
+    ];
+
+    if ($navigationIsAdmin) {
+        $mainItems[] = ['Pencapaian SAP', 'sap.index', ['sap.*'], 'm12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9L12 3Z'];
+    }
+
+    $mainItems[] = ['Notifikasi', null, [], 'M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9 M10 21h4'];
+
     $navigationGroups = [
-        'Utama' => [
-            ['Ringkasan', 'dashboard', ['dashboard'], 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z'],
-            ['Laporan Bahaya', 'hazards.index', ['hazards.*'], 'M12 3 2 21h20L12 3Z M12 9v4 M12 17h.01'],
-            ['Inspeksi Harian', 'daily-inspections.index', ['daily-inspections.*'], 'M9 5H5v16h14V5h-4 M9 3h6v4H9z M9 12h6 M9 16h6'],
-            ['Safety Talk', null, [], 'M4 4h16v12h-6l-4 4v-4H4V4Z M8 8h8 M8 12h4'],
-            ['Pencapaian SAP', 'sap.index', ['sap.*'], 'm12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9L12 3Z'],
-            ['Notifikasi', null, [], 'M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9 M10 21h4'],
-        ],
+        'Utama' => $mainItems,
     ];
 
     if ($navigationIsAdmin) {
@@ -25,16 +32,14 @@
     }
 @endphp
 
-<!-- ADMINISTRASI mengikuti hak akses akun yang sedang login. -->
+{{-- Menu navigasi mengikuti hak akses akun yang sedang login. --}}
 @foreach ($navigationGroups as $groupLabel => $navigationItems)
     <p class="{{ $labelClass }}">{{ $groupLabel }}</p>
     <ul class="{{ $listClass }}" style="list-style:none;padding:0;">
         @foreach ($navigationItems as [$label, $routeName, $routePatterns, $iconPath])
             @php
                 $isCurrentPage = $routeName && request()->routeIs(...$routePatterns);
-                $unavailableReason = $label === 'Pencapaian SAP'
-                    ? 'Pencapaian SAP saat ini tersedia untuk admin.'
-                    : $label . ' belum tersedia.';
+                $unavailableReason = $label . ' belum tersedia.';
             @endphp
             <li>
                 <a @if ($routeName) href="{{ route($routeName) }}" @else aria-disabled="true" title="{{ $unavailableReason }}" @endif
@@ -45,9 +50,6 @@
                         <path stroke-linecap="round" stroke-linejoin="round" d="{{ $iconPath }}" />
                     </svg>
                     <span>{{ $label }}</span>
-                    @if (! $routeName && $label === 'Pencapaian SAP')
-                        <small style="margin-left:auto;font-size:9px;line-height:1.3;text-align:right;max-width:55px;">Khusus admin</small>
-                    @endif
                 </a>
             </li>
         @endforeach
