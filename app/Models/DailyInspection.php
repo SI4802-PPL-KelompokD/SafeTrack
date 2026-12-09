@@ -34,6 +34,7 @@ class DailyInspection extends Model
     protected function casts(): array
     {
         return [
+            'inspection_date' => 'date',
             'reviewed_at' => 'datetime',
         ];
     }
@@ -56,11 +57,5 @@ class DailyInspection extends Model
     public function shift()
     {
         return $this->belongsTo(Shift::class, 'shift_id');
-    }
-
-    
-    public function department() {
-        return $this->belongsTo(Department::class); }
-    public function reviewer()   { return $this->belongsTo(User::class, 'reviewed_by'); 
     }
 }
