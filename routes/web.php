@@ -72,6 +72,7 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::put('/profile', [ProfileController::class, 'update'])->name('profile.update');
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
+    Route::get('/pencapaian-sap', [SapController::class, 'mine'])->name('sap.mine');
 
     // Daily Inspections
     Route::get('/daily-inspections', [DailyInspectionController::class, 'index'])->name('daily-inspections.index');

@@ -8,6 +8,7 @@ use App\Models\SapMonthlySummary;
 use App\Models\SapTarget;
 use App\Services\SapCalculationService;
 use Carbon\Carbon;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
@@ -17,6 +18,10 @@ use Throwable;
 
 class SapController extends Controller
 {
+    public const TARGET_HAZARD = 4;
+
+    public const TARGET_INSPECTION = 3;
+
     protected SapCalculationService $sapService;
 
     public function __construct(SapCalculationService $sapService)
@@ -26,7 +31,7 @@ class SapController extends Controller
 
     /**
      * Tampilkan halaman Monitoring Pencapaian SAP Bulanan.
-     * Khusus Admin.
+     * Khusus Admin (UC-24 langkah 3 & UC-28).
      */
     public function index(Request $request): View
     {
@@ -54,6 +59,7 @@ class SapController extends Controller
         $conversionRecords = collect();
         $hasTargetData = false;
         $dataError = false;
+        $lastUpdatedAt = null;
 
         $totalPoints = 0;
         $participatingEmployees = 0;
@@ -87,7 +93,7 @@ class SapController extends Controller
 
             /*
              * TOP 3 KARYAWAN NON-HSE
-             * Hanya menampilkan tiga karyawan dengan poin tertinggi.
+             * Hanya menampilkan tiga karyawan aktif berkontribusi dengan poin tertinggi.
              */
             $summaries = SapMonthlySummary::query()
                 ->with([
@@ -98,6 +104,10 @@ class SapController extends Controller
                 ])
                 ->where('period', $periodDate)
                 ->where('is_hse_snapshot', false)
+                ->where(function ($query): void {
+                    $query->where('total_points', '>', 0)
+                        ->orWhereRaw('(hazard_count + inspection_count + safety_talk_count) > 0');
+                })
                 ->whereHas('user', function ($query) use ($searchUsers): void {
                     $query->where('role', 'employee')
                         ->whereHas('department', fn ($departmentQuery) => $departmentQuery->where('is_hse', false)
@@ -106,6 +116,7 @@ class SapController extends Controller
                     $searchUsers($query);
                 })
                 ->orderByDesc('total_points')
+                ->orderByRaw('(hazard_count + inspection_count + safety_talk_count) desc')
                 ->orderBy('user_id')
                 ->limit(3)
                 ->get();
@@ -121,16 +132,20 @@ class SapController extends Controller
                     fn (Collection $targets): Collection => $targets->keyBy('activity')
                 );
 
-            $hasTargetData = $targetRecords->isNotEmpty();
-
             $activityTargets = [
                 'hazard' => SapCalculationService::ACTIVITY_HAZARD,
                 'inspection' => SapCalculationService::ACTIVITY_INSPECTION,
                 'safety_talk' => SapCalculationService::ACTIVITY_SAFETY_TALK,
             ];
 
+            $defaultTargets = [
+                'hazard' => self::TARGET_HAZARD,
+                'inspection' => self::TARGET_INSPECTION,
+                'safety_talk' => null,
+            ];
+
             /*
-             * DATA PENCAPAIAN KARYAWAN HSE
+             * DATA PENCAPAIAN KARYAWAN HSE (termasuk Admin HSE sesuai Tabel 1 laporan)
              */
             $hseSummaries = SapMonthlySummary::query()
                 ->with([
@@ -141,9 +156,7 @@ class SapController extends Controller
                 ->where('period', $periodDate)
                 ->where('is_hse_snapshot', true)
                 ->whereHas('user', function ($query) use ($searchUsers): void {
-                    $query->where('role', 'employee')
-                        ->whereHas('department', fn ($departmentQuery) => $departmentQuery->where('is_hse', true)
-                        );
+                    $query->whereHas('department', fn ($departmentQuery) => $departmentQuery->where('is_hse', true));
 
                     $searchUsers($query);
                 })
@@ -151,12 +164,15 @@ class SapController extends Controller
                 ->paginate(15)
                 ->withQueryString();
 
+            $hasTargetData = $targetRecords->isNotEmpty() || $hseSummaries->isNotEmpty();
+
             /*
              * Ubah setiap data HSE menjadi format yang dibutuhkan Blade.
              */
             $hseRows = $hseSummaries->through(
                 function (SapMonthlySummary $summary) use (
                     $activityTargets,
+                    $defaultTargets,
                     $targetRecords
                 ): array {
                     $userTargets = $targetRecords->get(
@@ -167,7 +183,8 @@ class SapController extends Controller
                     $activities = [];
 
                     foreach ($activityTargets as $key => $activity) {
-                        $target = $userTargets->get($activity)?->target_count;
+                        $configuredTarget = $userTargets->get($activity)?->target_count;
+                        $target = $configuredTarget ?? $defaultTargets[$key];
 
                         $actual = (int) $summary->{match ($key) {
                             'hazard' => 'hazard_count',
@@ -179,8 +196,9 @@ class SapController extends Controller
                             'actual' => $actual,
                             'target' => $target,
                             'percentage' => $target !== null && $target > 0
-                                ? round(($actual / $target) * 100, 1)
+                                ? min(100.0, round(($actual / $target) * 100, 1))
                                 : null,
+                            'remaining' => $target !== null ? max($target - $actual, 0) : null,
                         ];
                     }
 
@@ -370,5 +388,142 @@ class SapController extends Controller
                     'Rekap pencapaian SAP gagal diperbarui. Data tidak berubah, silakan coba lagi.'
                 );
         }
+    }
+
+    /**
+     * Tampilkan pencapaian SAP pribadi karyawan (UC-24 langkah 4-5 & UC-29).
+     * - Karyawan HSE: realisasi terhadap target bulanan, persentase, sisa target, status target, riwayat.
+     * - Karyawan Non-HSE: akumulasi poin/kontribusi dan reward (tanpa target wajib), riwayat.
+     */
+    public function mine(Request $request): View|RedirectResponse
+    {
+        $user = $request->user();
+        $user->loadMissing('department');
+
+        if ($user->isAdmin()) {
+            return redirect()->route('sap.index', $request->only(['month', 'year']));
+        }
+
+        abort_unless($user->role === 'employee' && $user->department !== null, 403);
+
+        $validated = $request->validate([
+            'month' => ['sometimes', 'required', 'integer', 'between:1,12'],
+            'year' => ['sometimes', 'required', 'integer', 'between:2000,2050'],
+        ]);
+
+        $selectedYear = (int) ($validated['year'] ?? Carbon::now()->year);
+        $selectedMonth = (int) ($validated['month'] ?? Carbon::now()->month);
+
+        $periodCarbon = Carbon::createFromDate($selectedYear, $selectedMonth, 1)->startOfMonth();
+        $periodDate = $periodCarbon->format('Y-m-01');
+        $isHse = (bool) $user->department->is_hse;
+
+        $dataError = false;
+        $historySummaries = collect();
+        $conversions = collect();
+
+        $employeeSap = [
+            'hazard' => $this->progress(0, $isHse ? self::TARGET_HAZARD : null),
+            'inspection' => $this->progress(0, $isHse ? self::TARGET_INSPECTION : null),
+            'safety_talk' => 0,
+            'resolution' => 0,
+            'total_contribution' => 0,
+            'total_points' => 0,
+            'target_met' => null,
+            'reward_eligible' => false,
+            'has_data' => false,
+            'has_target' => $isHse,
+        ];
+
+        try {
+            $summary = SapMonthlySummary::query()
+                ->with(['eligibleReward', 'conversions.aturanKonversi'])
+                ->where('user_id', $user->id)
+                ->where('period', $periodDate)
+                ->first();
+
+            $targetRecords = $isHse
+                ? SapTarget::query()
+                    ->where('user_id', $user->id)
+                    ->where('period', $periodDate)
+                    ->get()
+                    ->keyBy('activity')
+                : collect();
+
+            $hazardTarget = $isHse
+                ? ($targetRecords->get(SapCalculationService::ACTIVITY_HAZARD)?->target_count ?? self::TARGET_HAZARD)
+                : null;
+            $inspectionTarget = $isHse
+                ? ($targetRecords->get(SapCalculationService::ACTIVITY_INSPECTION)?->target_count ?? self::TARGET_INSPECTION)
+                : null;
+
+            if ($summary) {
+                $hazard = (int) $summary->hazard_count;
+                $inspection = (int) $summary->inspection_count;
+                $safetyTalk = (int) $summary->safety_talk_count;
+                $resolution = (int) $summary->resolution_count;
+                $contribution = $hazard + $inspection + $safetyTalk;
+
+                $employeeSap['hazard'] = $this->progress($hazard, $hazardTarget);
+                $employeeSap['inspection'] = $this->progress($inspection, $inspectionTarget);
+                $employeeSap['safety_talk'] = $safetyTalk;
+                $employeeSap['resolution'] = $resolution;
+                $employeeSap['total_contribution'] = $contribution;
+                $employeeSap['total_points'] = (int) $summary->total_points;
+                $employeeSap['target_met'] = $summary->target_met;
+                $employeeSap['reward_eligible'] = (bool) $summary->reward_eligible;
+                $employeeSap['has_data'] = $contribution > 0 || (int) $summary->total_points > 0;
+
+                $conversions = $summary->conversions ?? collect();
+            } elseif ($isHse) {
+                $employeeSap['hazard'] = $this->progress(0, $hazardTarget);
+                $employeeSap['inspection'] = $this->progress(0, $inspectionTarget);
+            }
+
+            $historySummaries = SapMonthlySummary::query()
+                ->with(['conversions.aturanKonversi', 'eligibleReward'])
+                ->where('user_id', $user->id)
+                ->where('period', '<', $periodDate)
+                ->orderByDesc('period')
+                ->limit(12)
+                ->get();
+        } catch (Throwable $e) {
+            Log::error('Gagal memuat pencapaian SAP pribadi karyawan.', [
+                'user_id' => $user->id,
+                'period' => $periodDate,
+                'exception' => $e,
+            ]);
+            $dataError = true;
+        }
+
+        return view('sap.mine', [
+            'user' => $user,
+            'userIsHse' => $isHse,
+            'selectedYear' => $selectedYear,
+            'selectedMonth' => $selectedMonth,
+            'periodCarbon' => $periodCarbon,
+            'periodDate' => $periodDate,
+            'employeeSap' => $employeeSap,
+            'conversions' => $conversions,
+            'historySummaries' => $historySummaries,
+            'dataError' => $dataError,
+        ]);
+    }
+
+    /**
+     * Hitung realisasi, persentase, dan sisa target untuk tampilan karyawan.
+     *
+     * @return array{actual: int, target: int|null, percentage: float|null, remaining: int|null}
+     */
+    protected function progress(int $actual, ?int $target): array
+    {
+        return [
+            'actual' => $actual,
+            'target' => $target,
+            'percentage' => $target !== null && $target > 0
+                ? min(100.0, round(($actual / $target) * 100, 1))
+                : null,
+            'remaining' => $target !== null ? max($target - $actual, 0) : null,
+        ];
     }
 }

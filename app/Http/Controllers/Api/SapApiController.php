@@ -19,6 +19,11 @@ class SapApiController extends Controller
      */
     public function summary(Request $request): JsonResponse
     {
+        $validated = $request->validate([
+            'year' => 'nullable|integer|min:2024|max:2100',
+            'month' => 'nullable|integer|min:1|max:12',
+        ]);
+
         $user = $request->user()->load('department');
 
         $selectedYear = (int) $request->input('year', Carbon::now()->year);
