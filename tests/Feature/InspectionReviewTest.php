@@ -52,6 +52,26 @@ class InspectionReviewTest extends TestCase
             ->assertSee('Jalur evakuasi di area front loading tertutup tumpukan material.');
     }
 
+    public function test_detail_page_survives_soft_deleted_work_area(): void
+    {
+        $inspection = $this->pitInspection();
+        $inspection->workArea()->delete();
+
+        $this->actingAs($this->userByUsername('admin'))
+            ->get(route('daily-inspections.show', $inspection))
+            ->assertOk();
+    }
+
+    public function test_missing_photo_file_returns_404_instead_of_server_error(): void
+    {
+        $inspection = $this->createInspection('PIT/Front Loading', $this->operationalDepartmentId(), ['yes', 'no', 'no'], ['withPhotos' => true]);
+        $photoId = (int) DB::table('inspection_photos')->value('id');
+
+        $this->actingAs($this->userByUsername('admin'))
+            ->get(route('daily-inspections.photos.show', [$inspection, $photoId]))
+            ->assertNotFound();
+    }
+
     public function test_inspector_can_view_detail_without_review_button(): void
     {
         $inspection = $this->pitInspection();
