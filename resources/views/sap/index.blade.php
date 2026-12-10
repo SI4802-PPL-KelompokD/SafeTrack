@@ -208,8 +208,6 @@
         .sidebar-link:hover svg {
             color: var(--text-heading);
         }
-
-        /* Active Sidebar Link (Navy Blue styling identical to user specification) */
         .sidebar-link.active {
             background-color: #0f2a4a;
             color: #ffffff;
@@ -625,28 +623,20 @@
             padding: 48px 24px;
             text-align: center;
         }
-        .empty-state svg {
-            width: 48px;
-            height: 48px;
-            color: #cbd5e1;
-            margin-bottom: 12px;
-        }
         .empty-title {
             font-size: 16px;
             font-weight: 700;
             color: var(--text-heading);
             margin-bottom: 6px;
         }
-        .empty-desc {
-            font-size: 13.5px;
-            color: var(--text-muted);
-            max-width: 420px;
-            margin: 0 auto 16px;
-        }
 
-        .pagination-container {
-            padding: 16px 20px;
+        .pager {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 14px 20px;
             border-top: 1px solid var(--border-light);
+            font-size: 13px;
         }
 
         @keyframes fadeIn {
@@ -743,7 +733,7 @@
             @endif
 
             @if ($dataError)
-                <div class="alert-box error" role="alert">Data pencapaian SAP gagal dimuat. Coba lagi.</div>
+                <div class="alert-box error" role="alert">Data pencapaian SAP tidak dapat ditampilkan. Silakan coba lagi nanti.</div>
             @endif
 
             <!-- Page Header -->
@@ -783,12 +773,12 @@
                         @endfor
                     </select>
 
-                    <input type="text" name="search" value="{{ request('search') }}" placeholder="Cari nama atau NIK..." class="filter-search-input" id="inputSearch">
+                    <input type="text" name="search" value="{{ $search }}" placeholder="Cari nama atau NIK..." class="filter-search-input" id="inputSearch">
 
                     <button type="submit" class="btn-filter" id="btnFilterSubmit">
                         Tampilkan
                     </button>
-                    @if (request('search'))
+                    @if ($search !== '')
                         <a href="{{ route('sap.index', ['month' => $selectedMonth, 'year' => $selectedYear]) }}" class="btn-filter" style="text-decoration:none;">Reset</a>
                     @endif
                 </form>
@@ -858,7 +848,7 @@
                 </div>
             </div>
 
-            <!-- Table Card -->
+            <!-- Top 3 Non-HSE Table Card -->
             <div class="table-card">
                 <div class="table-header-bar">
                     <div>
@@ -877,7 +867,7 @@
                     </div>
                 @else
                     <div style="overflow-x:auto;">
-                        <table class="data-table">
+                        <table class="data-table" id="top3NonHseTable">
                             <thead>
                                 <tr>
                                     <th style="text-align:center;">Peringkat</th>
@@ -935,7 +925,6 @@
                                                 $summaryConversions = $summary->conversions ?? collect();
                                             @endphp
                                             @if ($summary->is_hse_snapshot)
-                                                {{-- Karyawan Departemen HSE: Konversi Target Bulanan (KPI) --}}
                                                 @if ($summaryConversions->isNotEmpty())
                                                     <div style="display:flex;flex-wrap:wrap;justify-content:center;gap:6px;">
                                                         @foreach ($summaryConversions as $conversion)
@@ -950,7 +939,6 @@
                                                     <span class="badge-target none" title="Aturan konversi target HSE belum ditetapkan">-</span>
                                                 @endif
                                             @else
-                                                {{-- Karyawan Non-HSE: Konversi Reward --}}
                                                 @if ($summaryConversions->isNotEmpty())
                                                     <div style="display:flex;flex-wrap:wrap;justify-content:center;gap:6px;">
                                                         @foreach ($summaryConversions as $conversion)
@@ -972,15 +960,15 @@
                             </tbody>
                         </table>
                     </div>
-
                 @endif
             </div>
 
+            <!-- Pencapaian HSE Table Card -->
             <div class="table-card" style="margin-top:24px;">
                 <div class="table-header-bar">
                     <div>
                         <div class="table-title">Pencapaian HSE: {{ $periodCarbon->translatedFormat('F Y') }}</div>
-                        <div class="table-subtitle">Jumlah aktivitas dibandingkan dengan target per karyawan HSE</div>
+                        <div class="table-subtitle">Jumlah aktivitas dibandingkan dengan target per karyawan Departemen HSE</div>
                     </div>
                 </div>
 
@@ -1011,16 +999,19 @@
                             <tbody>
                                 @foreach ($hseRows as $row)
                                     <tr data-hse-name="{{ $row['name'] }}">
-                                        <td>{{ $row['name'] }}</td>
-                                        <td>{{ $row['department'] }}</td>
+                                        <td><strong>{{ $row['name'] }}</strong></td>
+                                        <td><span class="badge-dept">{{ $row['department'] }}</span></td>
                                         @foreach (['hazard', 'inspection', 'safety_talk'] as $activity)
-                                            <td style="text-align:center;">
+                                            <td style="text-align:center;" data-col="{{ $activity }}">
                                                 <strong>{{ $row[$activity]['actual'] }} / {{ $row[$activity]['target'] ?? '-' }}</strong>
                                                 <div style="font-size:12px;color:var(--text-muted);">
                                                     @if ($row[$activity]['percentage'] === null)
                                                         -
                                                     @else
                                                         {{ number_format($row[$activity]['percentage'], 1) }}%
+                                                        @if ($row[$activity]['remaining'] !== null)
+                                                            &middot; sisa {{ $row[$activity]['remaining'] }}
+                                                        @endif
                                                     @endif
                                                 </div>
                                             </td>
@@ -1051,6 +1042,9 @@
                             </tbody>
                         </table>
                     </div>
+                    @if ($hseRows instanceof \Illuminate\Contracts\Pagination\Paginator)
+                        @include('partials.pager', ['paginator' => $hseRows])
+                    @endif
                 @endif
             </div>
 

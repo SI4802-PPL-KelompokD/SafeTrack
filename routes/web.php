@@ -81,6 +81,9 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::patch('/notifikasi/{notification}/baca', [NotificationController::class, 'markAsRead'])
         ->name('notifications.read');
 
+
+    Route::get('/pencapaian-sap', [SapController::class, 'mine'])->name('sap.mine');
+
     // Daily Inspections
     Route::get('/daily-inspections', [DailyInspectionController::class, 'index'])->name('daily-inspections.index');
     Route::middleware('inspection-user')->group(function () {
@@ -119,8 +122,13 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::get('/laporan-bahaya/{hazardReport}/bukti/{photo}', [HazardPhotoController::class, 'resolution'])
         ->withTrashed()->name('hazards.resolution-photos.show');
 
+
     // Admin & Super Admin Only Routes
     Route::middleware('admin')->group(function () {
+        Route::get('/sap', [SapController::class, 'index'])->name('sap.index');
+        // PBI-23: Perhitungan ulang SAP khusus admin
+        Route::post('/sap/recalculate', [SapController::class, 'recalculate'])
+            ->name('sap.recalculate');
         // PBI-16 Penghapusan dan pemulihan laporan bahaya.
         Route::delete('/laporan-bahaya/{hazardReport}', [HazardReportController::class, 'destroy'])
             ->name('hazards.destroy');
@@ -139,10 +147,6 @@ Route::middleware(['auth', 'active'])->group(function () {
                     ->name('shifts.toggle-status');
             });
         });
-
-        // SAP (Pencapaian SAP UC-28)
-        Route::get('/sap', [SapController::class, 'index'])->name('sap.index');
-        Route::post('/sap/recalculate', [SapController::class, 'recalculate'])->name('sap.recalculate');
 
         Route::prefix('admin')->name('admin.')->group(function () {
             // Pengguna Management

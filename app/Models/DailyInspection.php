@@ -34,6 +34,7 @@ class DailyInspection extends Model
     protected function casts(): array
     {
         return [
+            'inspection_date' => 'date',
             'reviewed_at' => 'datetime',
         ];
     }

@@ -15,22 +15,23 @@
 </header>
 
 <!-- Stats Overview Cards -->
-<section class="stats" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-bottom:24px;">
-    <div style="background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:18px 20px;">
-        <span style="font-size:12px;color:#64748b;display:block;">Total inspeksi</span>
-        <strong style="font-size:24px;color:#0f172a;display:block;margin:4px 0;">{{ $inspections->total() }}</strong>
-        <small style="color:#94a3b8;font-size:11px;">Checklist terdokumentasi</small>
-    </div>
-    <div style="background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:18px 20px;">
-        <span style="font-size:12px;color:#64748b;display:block;">Menunggu review</span>
-        <strong style="font-size:24px;color:#0f172a;display:block;margin:4px 0;">{{ collect($inspections->items())->where('status', 'submitted')->count() }}</strong>
-        <small style="color:#94a3b8;font-size:11px;">Perlu pemeriksaan Admin</small>
-    </div>
-    <div style="background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:18px 20px;">
-        <span style="font-size:12px;color:#64748b;display:block;">Selesai</span>
-        <strong style="font-size:24px;color:#0f172a;display:block;margin:4px 0;">{{ collect($inspections->items())->where('status', 'closed')->count() }}</strong>
-        <small style="color:#94a3b8;font-size:11px;">Inspeksi ditutup</small>
-    </div>
+@php
+    $cards = [
+        ['Total inspeksi', $summary['total'], 'Checklist terdokumentasi'],
+        ['Menunggu review', $summary['submitted'], 'Perlu pemeriksaan HSE'],
+        ['Direview', $summary['reviewed'], 'Temuan ditangani PIC'],
+        ['Selesai', $summary['closed'], 'Seluruh temuan ditutup'],
+    ];
+    $hasFilter = collect($filters)->filter()->isNotEmpty();
+@endphp
+<section class="stats" id="summary-cards" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:16px;margin-bottom:24px;">
+    @foreach($cards as [$label, $value, $hint])
+        <div style="background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:18px 20px;">
+            <span style="font-size:12px;color:#64748b;display:block;">{{ $label }}</span>
+            <strong style="font-size:24px;color:#0f172a;display:block;margin:4px 0;">{{ $value }}</strong>
+            <small style="color:#94a3b8;font-size:11px;">{{ $hint }}</small>
+        </div>
+    @endforeach
 </section>
 
 @if($assignedFindings !== null)
@@ -63,10 +64,56 @@
     <div class="panel-head">
         <div>
             <h2>Daftar inspeksi</h2>
-            <p>{{ $isAdmin ? 'Seluruh inspeksi di lingkungan kerja.' : 'Riwayat inspeksi yang Anda kirim.' }}</p>
+            <p>{{ $isAdmin ? 'Riwayat seluruh inspeksi.' : 'Riwayat inspeksi yang Anda kirim.' }}</p>
         </div>
         <span class="badge">{{ $inspections->total() }} inspeksi</span>
     </div>
+
+
+    <form method="GET" action="{{ route('daily-inspections.index') }}" id="inspection-filter"
+      style="display:flex;flex-wrap:wrap;gap:12px;align-items:end;padding:0 24px 16px;">
+    <label style="display:flex;flex-direction:column;gap:6px;font-size:12px;font-weight:600;color:#475569;">
+        Area kerja
+        <select name="work_area_id" style="padding:9px 12px;border:1px solid #cbd5e1;border-radius:7px;background:#fff;">
+            <option value="">Semua area</option>
+            @foreach($filterAreas as $area)
+                <option value="{{ $area->id }}" @selected((string) request('work_area_id') === (string) $area->id)>{{ $area->name }}</option>
+            @endforeach
+        </select>
+    </label>
+    <label style="display:flex;flex-direction:column;gap:6px;font-size:12px;font-weight:600;color:#475569;">
+        Shift
+        <select name="shift_id" style="padding:9px 12px;border:1px solid #cbd5e1;border-radius:7px;background:#fff;">
+            <option value="">Semua shift</option>
+            @foreach($filterShifts as $shift)
+                <option value="{{ $shift->id }}" @selected((string) request('shift_id') === (string) $shift->id)>{{ $shift->name }}</option>
+            @endforeach
+        </select>
+    </label>
+    <label style="display:flex;flex-direction:column;gap:6px;font-size:12px;font-weight:600;color:#475569;">
+        Status
+        <select name="status" style="padding:9px 12px;border:1px solid #cbd5e1;border-radius:7px;background:#fff;">
+            <option value="">Semua status</option>
+            @foreach(['submitted' => 'Menunggu Review', 'reviewed' => 'Dalam Tindak Lanjut', 'closed' => 'Selesai'] as $value => $text)
+                <option value="{{ $value }}" @selected(request('status') === $value)>{{ $text }}</option>
+            @endforeach
+        </select>
+    </label>
+    <label style="display:flex;flex-direction:column;gap:6px;font-size:12px;font-weight:600;color:#475569;">
+        Dari tanggal
+        <input type="date" name="date_from" value="{{ request('date_from') }}" style="padding:9px 12px;border:1px solid #cbd5e1;border-radius:7px;">
+    </label>
+    <label style="display:flex;flex-direction:column;gap:6px;font-size:12px;font-weight:600;color:#475569;">
+        Sampai tanggal
+        <input type="date" name="date_to" value="{{ request('date_to') }}" style="padding:9px 12px;border:1px solid #cbd5e1;border-radius:7px;">
+    </label>
+    <button type="submit" class="btn">Terapkan</button>
+    <a href="{{ route('daily-inspections.index') }}" class="btn ghost" style="text-decoration:none;">Reset</a>
+</form>
+@if($filterError)
+    <p role="alert" style="margin:0 24px 16px;color:#b42318;font-size:13px;">{{ $filterError }}</p>
+@endif
+
 
     <div class="table-wrap">
         <table>
@@ -76,6 +123,7 @@
                     <th>Pelaksana</th>
                     <th>Shift</th>
                     <th>Tanggal</th>
+                    <th>Temuan</th>
                     <th>Status</th>
                     <th></th>
                 </tr>
@@ -90,6 +138,7 @@
                         <td>{{ $inspection->inspector?->name ?? '-' }}</td>
                         <td>{{ $inspection->shift?->name ?? '-' }}</td>
                         <td>{{ $inspection->inspection_date ? \Carbon\Carbon::parse($inspection->inspection_date)->translatedFormat('d M Y') : '-' }}</td>
+                        <td>{{ $inspection->findings_count }}</td>
                         <td>
                             @php
                                 $statusMap = [
@@ -109,8 +158,8 @@
                     </tr>
                 @empty
                     <tr>
-                        <td colspan="6">
-                            <div class="empty">Belum ada inspeksi yang dikirim.</div>
+                        <td colspan="7">
+                            <div class="empty">{{ $hasFilter ? 'Data tidak ditemukan.' : 'Belum ada inspeksi yang dikirim.' }}</div>
                         </td>
                     </tr>
                 @endforelse
