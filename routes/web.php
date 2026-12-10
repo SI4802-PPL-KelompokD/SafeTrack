@@ -11,6 +11,7 @@ use App\Http\Controllers\InspectionFindingController;
 use App\Http\Controllers\InspectionPhotoController;
 use App\Http\Controllers\InspectionQuestionController;
 use App\Http\Controllers\InspectionReviewController;
+use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\PasswordResetController;
 use App\Http\Controllers\PenggunaController;
 use App\Http\Controllers\ProfileController;
@@ -72,6 +73,15 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::put('/profile', [ProfileController::class, 'update'])->name('profile.update');
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
+        // PBI-27 Kelola Notifikasi
+    Route::get('/notifikasi', [NotificationController::class, 'index'])
+        ->name('notifications.index');
+    Route::patch('/notifikasi/baca-semua', [NotificationController::class, 'markAllAsRead'])
+        ->name('notifications.read-all');
+    Route::patch('/notifikasi/{notification}/baca', [NotificationController::class, 'markAsRead'])
+        ->name('notifications.read');
+
+
     Route::get('/pencapaian-sap', [SapController::class, 'mine'])->name('sap.mine');
 
     // Daily Inspections
@@ -125,7 +135,7 @@ Route::middleware(['auth', 'active'])->group(function () {
         Route::patch('/laporan-bahaya/{hazardReport}/pulihkan', [HazardReportController::class, 'restore'])
             ->withTrashed()
             ->name('hazards.restore');
-            Route::get('/data-master', [ShiftController::class, 'index'])->name('admin.data-master');
+        Route::get('/data-master', [ShiftController::class, 'index'])->name('admin.data-master');
         // Kelola Shift Kerja (PBI-02) di bawah prefix /admin; nama route shifts.* tetap.
         Route::prefix('admin')->group(function () {
             Route::get('shifts', [ShiftController::class, 'index'])->name('shifts.index');
@@ -152,7 +162,10 @@ Route::middleware(['auth', 'active'])->group(function () {
             Route::patch('departments/{department}/toggle-status', [DepartmentController::class, 'toggleStatus'])
                 ->name('departments.toggle-status');
 
-            // Work Areas & Inspection Questions (Data Master)
+        });
+
+        // Area Kerja & Pertanyaan Inspeksi: konfirmasi tanpa isian, audit memakai akun Admin yang login.
+        Route::prefix('admin')->name('admin.')->group(function () {
             Route::resource('work-areas', WorkAreaController::class)->only(['index', 'store', 'show', 'update']);
             Route::patch('work-areas/{workArea}/toggle-status', [WorkAreaController::class, 'toggleStatus'])
                 ->name('work-areas.toggle-status');

@@ -30,7 +30,7 @@ class WorkAreaManagementTest extends TestCase
     {
         $area = WorkArea::firstOrFail();
         $this->actingAs($this->admin())->get(route('admin.work-areas.index'))->assertOk()->assertViewIs('work-areas.index')->assertSee('role="switch"', false)->assertDontSee('Hapus');
-        $this->get(route('admin.work-areas.show', $area))->assertOk()->assertViewIs('work-areas.show')->assertSee('Alasan perubahan')->assertDontSee('Hapus');
+        $this->get(route('admin.work-areas.show', $area))->assertOk()->assertViewIs('work-areas.show')->assertSee('Perubahan akan dicatat atas nama akun Anda')->assertSee($this->admin()->name)->assertDontSee('name="action_reason"', false)->assertDontSee('name="admin_name"', false)->assertDontSee('Hapus');
     }
 
     public function test_employee_roles_cannot_access_or_change_master_data(): void
@@ -69,14 +69,12 @@ class WorkAreaManagementTest extends TestCase
         $this->assertAudit('work_area.updated', $area->id);
     }
 
-    public function test_missing_or_short_operator_and_reason_leave_data_unchanged(): void
+    public function test_update_without_name_or_reason_still_saves_and_audits_logged_in_admin(): void
     {
         $area = WorkArea::firstOrFail();
-        foreach ([['admin_name' => '', 'action_reason' => 'Alasan lengkap perubahan.'], ['admin_name' => '  ', 'action_reason' => 'Alasan lengkap perubahan.'], ['admin_name' => 'Admin Test', 'action_reason' => ''], ['admin_name' => 'Admin Test', 'action_reason' => 'pendek']] as $identity) {
-            $this->actingAs($this->admin())->put(route('admin.work-areas.update', $area), [...$identity, 'name' => 'Tidak Tersimpan'])->assertSessionHasErrors();
-        }
-        $this->assertDatabaseMissing('area_kerja', ['name' => 'Tidak Tersimpan']);
-        $this->assertDatabaseMissing('audit_logs', ['action' => 'work_area.updated']);
+        $this->actingAs($this->admin())->put(route('admin.work-areas.update', $area), ['name' => 'Tanpa Alasan', 'admin_name' => 'Nama Palsu Di Form'])->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('area_kerja', ['id' => $area->id, 'name' => 'Tanpa Alasan']);
+        $this->assertAudit('work_area.updated', $area->id);
     }
 
     public function test_used_area_can_be_disabled_and_enabled_with_history_intact(): void
