@@ -11,6 +11,7 @@ use App\Http\Controllers\InspectionFindingController;
 use App\Http\Controllers\InspectionPhotoController;
 use App\Http\Controllers\InspectionQuestionController;
 use App\Http\Controllers\InspectionReviewController;
+use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\PasswordResetController;
 use App\Http\Controllers\PenggunaController;
 use App\Http\Controllers\ProfileController;
@@ -72,6 +73,13 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::put('/profile', [ProfileController::class, 'update'])->name('profile.update');
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
+        // PBI-27 Kelola Notifikasi
+    Route::get('/notifikasi', [NotificationController::class, 'index'])
+        ->name('notifications.index');
+    Route::patch('/notifikasi/baca-semua', [NotificationController::class, 'markAllAsRead'])
+        ->name('notifications.read-all');
+    Route::patch('/notifikasi/{notification}/baca', [NotificationController::class, 'markAsRead'])
+        ->name('notifications.read');
 
     // Daily Inspections
     Route::get('/daily-inspections', [DailyInspectionController::class, 'index'])->name('daily-inspections.index');
