@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\KonversiPoinSap;
 use App\Models\SapCalculationLog;
 use App\Models\SapMonthlySummary;
 use App\Models\SapTarget;
@@ -50,6 +51,7 @@ class SapController extends Controller
 
         $summaries = collect();
         $hseRows = collect();
+        $conversionRecords = collect();
         $hasTargetData = false;
         $dataError = false;
 
@@ -92,6 +94,7 @@ class SapController extends Controller
                     'user.employeeRegistry',
                     'department',
                     'eligibleReward',
+                    'conversions.aturanKonversi',
                 ])
                 ->where('period', $periodDate)
                 ->where('is_hse_snapshot', false)
@@ -133,6 +136,7 @@ class SapController extends Controller
                 ->with([
                     'user.employeeRegistry',
                     'department',
+                    'conversions.aturanKonversi',
                 ])
                 ->where('period', $periodDate)
                 ->where('is_hse_snapshot', true)
@@ -186,9 +190,31 @@ class SapController extends Controller
                         'hazard' => $activities['hazard'],
                         'inspection' => $activities['inspection'],
                         'safety_talk' => $activities['safety_talk'],
+                        'total_points' => (int) $summary->total_points,
+                        'target_met' => $summary->target_met,
+                        'conversions' => $summary->conversions,
                     ];
                 }
             );
+
+            /*
+             * DAFTAR HASIL KONVERSI POIN SAP (UC-26)
+             */
+            $conversionRecords = KonversiPoinSap::query()
+                ->with([
+                    'rekapSap.user.employeeRegistry',
+                    'rekapSap.department',
+                    'aturanKonversi',
+                ])
+                ->whereHas('rekapSap', function ($rekapQuery) use ($periodDate, $searchUsers): void {
+                    $rekapQuery->where('period', $periodDate)
+                        ->whereHas('user', function ($userQuery) use ($searchUsers): void {
+                            $searchUsers($userQuery);
+                        });
+                })
+                ->orderByDesc('dikonversi_at')
+                ->orderByDesc('id')
+                ->get();
 
             /*
              * STATISTIK REKAP SAP BULANAN
@@ -207,11 +233,23 @@ class SapController extends Controller
                 ->count();
 
             $targetMetCount = (int) (clone $baseStatsQuery)
-                ->where('target_met', true)
+                ->where(function ($query): void {
+                    $query->where('target_met', true)
+                        ->orWhere(function ($subQuery): void {
+                            $subQuery->where('is_hse_snapshot', true)
+                                ->whereHas('conversions');
+                        });
+                })
                 ->count();
 
             $rewardEligibleCount = (int) (clone $baseStatsQuery)
-                ->where('reward_eligible', true)
+                ->where(function ($query): void {
+                    $query->where('reward_eligible', true)
+                        ->orWhere(function ($subQuery): void {
+                            $subQuery->where('is_hse_snapshot', false)
+                                ->whereHas('conversions');
+                        });
+                })
                 ->count();
 
             $averagePoints = $totalEmployeesRecapped > 0
@@ -231,6 +269,7 @@ class SapController extends Controller
 
             $summaries = collect();
             $hseRows = collect();
+            $conversionRecords = collect();
             $hasTargetData = false;
             $dataError = true;
             $lastUpdatedAt = null;
@@ -256,6 +295,7 @@ class SapController extends Controller
             'rewardEligibleCount' => $rewardEligibleCount,
             'averagePoints' => $averagePoints,
             'hseRows' => $hseRows,
+            'conversionRecords' => $conversionRecords,
             'hasTargetData' => $hasTargetData,
             'dataError' => $dataError,
             'search' => $search,

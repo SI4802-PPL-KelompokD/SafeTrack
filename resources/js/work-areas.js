@@ -59,27 +59,15 @@ document.addEventListener('submit', event => {
     pendingForm = form;
     submitter = event.submitter;
     identityForm.reset();
-    document.getElementById('identity-error').textContent = '';
     document.getElementById('confirm-title').textContent = form.dataset.confirmTitle || 'Konfirmasi simpan perubahan';
     document.getElementById('confirm-submit').textContent = form.dataset.confirmLabel || 'Simpan perubahan';
     confirmDialog.showModal();
-    identityForm.elements.namedItem('admin_name').focus();
+    document.getElementById('confirm-submit').focus();
 });
 
 identityForm?.addEventListener('submit', event => {
     event.preventDefault();
-    if (!pendingForm || !identityForm.reportValidity()) return;
-    const name = identityForm.elements.namedItem('admin_name').value.trim();
-    const reason = identityForm.elements.namedItem('action_reason').value.trim();
-    if (name.length < 3 || reason.length < 10) {
-        document.getElementById('identity-error').textContent = 'Isi nama Admin minimal 3 karakter dan alasan minimal 10 karakter.';
-        return;
-    }
-    for (const [key, value] of Object.entries({ admin_name: name, action_reason: reason })) {
-        let input = pendingForm.querySelector(`[name="${key}"]`);
-        if (!input) { input = document.createElement('input'); input.type = 'hidden'; input.name = key; input.dataset.identityValue = ''; pendingForm.append(input); }
-        input.value = value;
-    }
+    if (!pendingForm) return;
     document.getElementById('confirm-submit').disabled = true;
     if (submitter) submitter.disabled = true;
     HTMLFormElement.prototype.submit.call(pendingForm);

@@ -5,6 +5,7 @@ namespace App\Http\Requests;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Validation\Rule;
 
 class UpdatePenggunaRequest extends FormRequest
 {
@@ -27,7 +28,11 @@ class UpdatePenggunaRequest extends FormRequest
         $statusTable = Schema::hasTable('status_karyawan') ? 'status_karyawan' : 'employment_statuses';
 
         return [
-            'department_id' => ['required', 'integer', 'exists:departments,id'],
+            'department_id' => [
+                'required',
+                'integer',
+                Rule::exists('departments', 'id')->where('is_active', true),
+            ],
             'employment_status_id' => ['required', 'integer', "exists:{$statusTable},id"],
             'is_active' => ['required', 'boolean'],
         ];
@@ -42,7 +47,7 @@ class UpdatePenggunaRequest extends FormRequest
     {
         return [
             'department_id.required' => 'Departemen wajib dipilih.',
-            'department_id.exists' => 'Departemen yang dipilih tidak valid atau tidak ditemukan.',
+            'department_id.exists' => 'Departemen yang dipilih tidak aktif, tidak valid, atau tidak ditemukan.',
             'employment_status_id.required' => 'Status kepegawaian wajib dipilih.',
             'employment_status_id.exists' => 'Status kepegawaian yang dipilih tidak valid.',
             'is_active.required' => 'Status akun wajib ditentukan.',
