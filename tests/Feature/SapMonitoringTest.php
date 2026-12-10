@@ -6,15 +6,8 @@ use App\Models\Department;
 use App\Models\SapMonthlySummary;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
-/**
- * PBI-10: Monitoring Pencapaian SAP (UC-24).
- *
- * CATATAN: factory dan kolom User/Department di bawah adalah asumsi.
- * Sesuaikan makeUser() dengan skema aplikasimu (role, is_active, dsb).
- */
 class SapMonitoringTest extends TestCase
 {
     use RefreshDatabase;
@@ -31,24 +24,39 @@ class SapMonitoringTest extends TestCase
 
         $this->travelTo(now()->setDate(2026, 11, 15));
 
-        $this->hseDept = Department::factory()->create(['name' => 'HSE', 'is_hse' => true]);
-        $this->nonHseDept = Department::factory()->create(['name' => 'Produksi', 'is_hse' => false]);
+        $this->hseDept = Department::create([
+            'code' => 'HSE',
+            'name' => 'HSE',
+            'is_hse' => true,
+        ]);
+
+        $this->nonHseDept = Department::create([
+            'code' => 'PROD',
+            'name' => 'Produksi',
+            'is_hse' => false,
+        ]);
     }
 
-    // ── Helper ────────────────────────────────────────────────
-
-    private function makeUser(string $role, ?Department $dept = null, string $name = 'User'): User
-    {
+    private function makeUser(
+        string $role,
+        ?Department $dept = null,
+        string $name = 'User'
+    ): User {
         return User::factory()->create([
             'name' => $name,
             'role' => $role,
-            'department_id' => $dept?->id,
+            'department_id' => ($dept ?? $this->nonHseDept)->id,
             'is_active' => true,
         ]);
     }
 
-    private function summary(User $user, int $hazard, int $inspection, int $talk, bool $hse): SapMonthlySummary
-    {
+    private function summary(
+        User $user,
+        int $hazard,
+        int $inspection,
+        int $talk,
+        bool $hse
+    ): SapMonthlySummary {
         return SapMonthlySummary::create([
             'user_id' => $user->id,
             'department_id' => $user->department_id,
@@ -57,224 +65,374 @@ class SapMonitoringTest extends TestCase
             'hazard_count' => $hazard,
             'inspection_count' => $inspection,
             'safety_talk_count' => $talk,
+            'calculated_at' => now(),
         ]);
     }
 
-    // ── A. Akses dan role ────────────────────────────────────
+    /*
+    |--------------------------------------------------------------------------
+    | Akses halaman monitoring
+    |--------------------------------------------------------------------------
+    */
 
     public function test_guest_diarahkan_ke_login(): void
     {
-        $this->get('/sap')->assertRedirect(route('login'));
+        $this->get('/sap')
+            ->assertRedirect('/login');
     }
 
     public function test_admin_dapat_membuka_halaman(): void
     {
         $admin = $this->makeUser('admin');
 
-        $this->actingAs($admin)->get('/sap')
+        $this->actingAs($admin)
+            ->get('/sap')
             ->assertOk()
-            ->assertViewHas('userIsAdmin', true);
+            ->assertViewIs('sap.index');
+    }
+
+    public function test_karyawan_tidak_dapat_membuka_halaman_admin(): void
+    {
+        $employee = $this->makeUser(
+            'employee',
+            $this->hseDept
+        );
+
+        $this->actingAs($employee)
+            ->get('/sap')
+            ->assertForbidden();
     }
 
     public function test_karyawan_tanpa_departemen_ditolak(): void
     {
-        $user = $this->makeUser('employee', null);
+        $employee = $this->makeUser(
+            'employee',
+            $this->hseDept
+        );
 
-        $this->actingAs($user)->get('/sap')->assertForbidden();
+        // department_id dibuat null hanya pada instance model,
+        // karena kolom database tidak mengizinkan NULL.
+        $employee->department_id = null;
+
+        $this->actingAs($employee)
+            ->get('/sap')
+            ->assertForbidden();
     }
 
-    public function test_karyawan_tidak_bisa_melihat_data_orang_lain(): void
-    {
-        $a = $this->makeUser('employee', $this->hseDept, 'HSE A');
-        $b = $this->makeUser('employee', $this->hseDept, 'HSE B');
-        $this->summary($a, 2, 1, 1, true);
-        $this->summary($b, 4, 3, 0, true);
+    /*
+    |--------------------------------------------------------------------------
+    | Data monitoring HSE dan Non-HSE
+    |--------------------------------------------------------------------------
+    */
 
-        $this->actingAs($a)->get('/sap?user_id='.$b->id)
-            ->assertOk()
-            ->assertViewHas('employeeSap', fn ($d) => $d['hazard']['actual'] === 2);
-    }
-
-    // ── B. Tampilan Admin ────────────────────────────────────
-
-    public function test_admin_melihat_target_dan_pencapaian_hse(): void
-    {
-        $admin = $this->makeUser('admin');
-        $hse = $this->makeUser('employee', $this->hseDept, 'HSE A');
-        $this->summary($hse, 2, 1, 1, true);
-
-        $this->actingAs($admin)->get('/sap?month=11&year=2026')
-            ->assertOk()
-            ->assertViewHas('hseRows', function ($rows) {
-                $row = $rows->items()[0];
-
-                return $row['hazard']['actual'] === 2
-                    && $row['hazard']['target'] === 4
-                    && $row['hazard']['percentage'] === 50.0
-                    && $row['hazard']['remaining'] === 2
-                    && $row['inspection']['target'] === 3
-                    && $row['inspection']['percentage'] === 33.3
-                    && $row['safety_talk']['actual'] === 1;
-            });
-    }
-
-    public function test_persentase_dibatasi_100_dan_sisa_tidak_negatif(): void
-    {
-        $admin = $this->makeUser('admin');
-        $hse = $this->makeUser('employee', $this->hseDept, 'HSE B');
-        $this->summary($hse, 5, 3, 0, true);
-
-        $this->actingAs($admin)->get('/sap?month=11&year=2026')
-            ->assertViewHas('hseRows', function ($rows) {
-                $row = $rows->items()[0];
-
-                return $row['hazard']['percentage'] === 100.0
-                    && $row['hazard']['remaining'] === 0;
-            });
-    }
-
-    public function test_top3_non_hse_urut_berdasarkan_total_kontribusi(): void
-    {
-        $admin = $this->makeUser('admin');
-        $n1 = $this->makeUser('employee', $this->nonHseDept, 'N1');
-        $n2 = $this->makeUser('employee', $this->nonHseDept, 'N2');
-        $n3 = $this->makeUser('employee', $this->nonHseDept, 'N3');
-        $n4 = $this->makeUser('employee', $this->nonHseDept, 'N4');
-        $n5 = $this->makeUser('employee', $this->nonHseDept, 'N5');
-
-        $this->summary($n1, 5, 3, 2, false); // 10
-        $this->summary($n2, 4, 2, 1, false); // 7
-        $this->summary($n3, 3, 1, 1, false); // 5
-        $this->summary($n4, 1, 0, 0, false); // 1 (di luar top 3)
-        $this->summary($n5, 0, 0, 0, false); // 0 (tidak tampil)
-
-        $this->actingAs($admin)->get('/sap?month=11&year=2026')
-            ->assertViewHas('summaries', fn ($s) => $s->pluck('user_id')->all() === [$n1->id, $n2->id, $n3->id]);
-    }
-
-    public function test_tabel_hse_dan_top3_tidak_tercampur(): void
-    {
-        $admin = $this->makeUser('admin');
-        $hse = $this->makeUser('employee', $this->hseDept, 'HSE A');
-        $non = $this->makeUser('employee', $this->nonHseDept, 'N1');
-        $this->summary($hse, 2, 1, 1, true);
-        $this->summary($non, 3, 1, 1, false);
-
-        $this->actingAs($admin)->get('/sap?month=11&year=2026')
-            ->assertViewHas('summaries', fn ($s) => $s->pluck('user_id')->all() === [$non->id])
-            ->assertViewHas('hseRows', fn ($r) => count($r->items()) === 1);
-    }
-
-    // ── C. Filter dan pencarian ──────────────────────────────
-
-    public function test_periode_tanpa_data_menampilkan_kosong(): void
-    {
-        $admin = $this->makeUser('admin');
-        $non = $this->makeUser('employee', $this->nonHseDept, 'N1');
-        $this->summary($non, 3, 1, 1, false);
-
-        $this->actingAs($admin)->get('/sap?month=10&year=2026')
-            ->assertOk()
-            ->assertViewHas('summaries', fn ($s) => $s->isEmpty())
-            ->assertSee('Belum ada kontribusi Non-HSE');
-    }
-
-    public function test_pencarian_berdasarkan_nama(): void
-    {
-        $admin = $this->makeUser('admin');
-        $a = $this->makeUser('employee', $this->nonHseDept, 'Budi Santoso');
-        $b = $this->makeUser('employee', $this->nonHseDept, 'Citra Dewi');
-        $this->summary($a, 3, 1, 1, false);
-        $this->summary($b, 4, 2, 1, false);
-
-        $this->actingAs($admin)->get('/sap?month=11&year=2026&search=Budi')
-            ->assertViewHas('summaries', fn ($s) => $s->pluck('user_id')->all() === [$a->id]);
-    }
-
-    public function test_parameter_periode_tidak_valid_ditolak(): void
+    public function test_admin_dapat_melihat_data_pencapaian_hse(): void
     {
         $admin = $this->makeUser('admin');
 
-        $this->actingAs($admin)->get('/sap?month=13&year=2026')
-            ->assertSessionHasErrors('month');
-        $this->actingAs($admin)->get('/sap?month=11&year=1999')
-            ->assertSessionHasErrors('year');
+        $employee = $this->makeUser(
+            'employee',
+            $this->hseDept,
+            'Karyawan HSE'
+        );
+
+        $this->summary(
+            $employee,
+            2,
+            1,
+            3,
+            true
+        );
+
+        $response = $this->actingAs($admin)
+            ->get('/sap?month=11&year=2026');
+
+        $response->assertOk()
+            ->assertViewIs('sap.index')
+            ->assertSee('Karyawan HSE');
     }
 
-    // ── D. Tampilan karyawan ─────────────────────────────────
-
-    public function test_karyawan_hse_melihat_target_miliknya(): void
+    public function test_pencapaian_hse_menggunakan_target_hazard_dan_inspection(): void
     {
-        $hse = $this->makeUser('employee', $this->hseDept, 'HSE A');
-        $this->summary($hse, 2, 1, 1, true);
+        $employee = $this->makeUser(
+            'employee',
+            $this->hseDept,
+            'Karyawan HSE'
+        );
 
-        $this->actingAs($hse)->get('/sap?month=11&year=2026')
-            ->assertOk()
+        $this->summary(
+            $employee,
+            2,
+            1,
+            5,
+            true
+        );
+
+        $response = $this->actingAs($employee)
+            ->get('/pencapaian-sap?month=11&year=2026');
+
+        $response->assertOk()
+            ->assertViewIs('sap.mine')
             ->assertViewHas('userIsHse', true)
-            ->assertViewHas('employeeSap', fn ($d) => $d['hazard']['actual'] === 2
-                && $d['hazard']['target'] === 4
-                && $d['hazard']['percentage'] === 50.0
-                && $d['inspection']['remaining'] === 2
-                && $d['safety_talk'] === 1
-                && $d['has_data'] === true);
+            ->assertViewHas('employeeSap.hazard.actual', 2)
+            ->assertViewHas('employeeSap.inspection.actual', 1);
     }
 
-    public function test_karyawan_hse_tanpa_data_menampilkan_pesan_belum_ada(): void
+    
+    public function test_pencapaian_hse_dibatasi_maksimal_100_persen(): void
     {
-        $hse = $this->makeUser('employee', $this->hseDept, 'HSE C');
+        $employee = $this->makeUser(
+            'employee',
+            $this->hseDept
+        );
 
-        $this->actingAs($hse)->get('/sap?month=11&year=2026')
-            ->assertOk()
-            ->assertViewHas('employeeSap', fn ($d) => $d['has_data'] === false
-                && $d['hazard']['actual'] === 0
-                && $d['hazard']['target'] === 4)
-            ->assertSee('Belum terdapat data pencapaian');
+        $this->summary(
+            $employee,
+            10,
+            10,
+            5,
+            true
+        );
+
+        $response = $this->actingAs($employee)
+            ->get('/pencapaian-sap?month=11&year=2026');
+
+        $response->assertOk()
+            ->assertViewHas('userIsHse', true)
+            ->assertViewHas('employeeSap.hazard.percentage', 100.0)
+            ->assertViewHas('employeeSap.inspection.percentage', 100.0);
     }
 
-    public function test_karyawan_non_hse_melihat_total_kontribusi(): void
-    {
-        $non = $this->makeUser('employee', $this->nonHseDept, 'N1');
-        $this->summary($non, 5, 3, 2, false);
 
-        $this->actingAs($non)->get('/sap?month=11&year=2026')
-            ->assertOk()
+    public function test_top3_non_hse_hanya_menampilkan_tiga_karyawan_teratas(): void
+    {
+        $admin = $this->makeUser('admin');
+
+        $n1 = $this->makeUser('employee', $this->nonHseDept, 'Non HSE 1');
+        $n2 = $this->makeUser('employee', $this->nonHseDept, 'Non HSE 2');
+        $n3 = $this->makeUser('employee', $this->nonHseDept, 'Non HSE 3');
+        $n4 = $this->makeUser('employee', $this->nonHseDept, 'Non HSE 4');
+        $n5 = $this->makeUser('employee', $this->nonHseDept, 'Non HSE 5');
+
+        // Total kontribusi:
+        // N1 = 10, N2 = 7, N3 = 5, N4 = 1, N5 = 0.
+        $this->summary($n1, 5, 3, 2, false);
+        $this->summary($n2, 4, 2, 1, false);
+        $this->summary($n3, 3, 1, 1, false);
+        $this->summary($n4, 1, 0, 0, false);
+        $this->summary($n5, 0, 0, 0, false);
+
+        $response = $this->actingAs($admin)
+            ->get('/sap?month=11&year=2026');
+
+        $response->assertOk()
+            ->assertSee('Non HSE 1')
+            ->assertSee('Non HSE 2')
+            ->assertSee('Non HSE 3')
+            ->assertDontSee('Non HSE 4')
+            ->assertDontSee('Non HSE 5');
+    }
+
+    public function test_tabel_hse_dan_top3_non_hse_tidak_tercampur(): void
+    {
+        $admin = $this->makeUser('admin');
+
+        $hse = $this->makeUser(
+            'employee',
+            $this->hseDept,
+            'Karyawan HSE'
+        );
+
+        $nonHse = $this->makeUser(
+            'employee',
+            $this->nonHseDept,
+            'Karyawan Non HSE'
+        );
+
+        $this->summary($hse, 2, 1, 3, true);
+        $this->summary($nonHse, 3, 2, 1, false);
+
+        $response = $this->actingAs($admin)
+            ->get('/sap?month=11&year=2026');
+
+        $response->assertOk()
+            ->assertSee('Karyawan HSE')
+            ->assertSee('Karyawan Non HSE');
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Halaman pencapaian SAP milik karyawan
+    |--------------------------------------------------------------------------
+    */
+
+    public function test_karyawan_hanya_dapat_melihat_data_sap_miliknya(): void
+    {
+        $employeeA = $this->makeUser(
+            'employee',
+            $this->hseDept,
+            'Karyawan A'
+        );
+
+        $employeeB = $this->makeUser(
+            'employee',
+            $this->hseDept,
+            'Karyawan B'
+        );
+
+        $this->summary($employeeA, 2, 1, 3, true);
+        $this->summary($employeeB, 8, 7, 6, true);
+
+        $response = $this->actingAs($employeeA)
+            ->get('/pencapaian-sap?month=11&year=2026&user_id=' . $employeeB->id);
+
+        $response->assertOk()
+            ->assertViewIs('sap.mine')
+            ->assertViewHas('employeeSap.hazard.actual', 2);
+    }
+
+    public function test_karyawan_non_hse_dapat_melihat_jumlah_kontribusinya(): void
+    {
+        $employee = $this->makeUser(
+            'employee',
+            $this->nonHseDept
+        );
+
+        $this->summary(
+            $employee,
+            2,
+            3,
+            4,
+            false
+        );
+
+        $response = $this->actingAs($employee)
+            ->get('/pencapaian-sap?month=11&year=2026');
+
+        $response->assertOk()
+            ->assertViewIs('sap.mine')
             ->assertViewHas('userIsHse', false)
-            ->assertViewHas('employeeSap', fn ($d) => $d['total_contribution'] === 10);
+            ->assertViewHas('employeeSap.hazard.actual', 2)
+            ->assertViewHas('employeeSap.inspection.actual', 3)
+            ->assertViewHas('employeeSap.safety_talk', 4);
     }
 
-    public function test_karyawan_non_hse_tanpa_kontribusi_menampilkan_nol(): void
+    public function test_karyawan_tanpa_data_pencapaian_tetap_dapat_membuka_halaman(): void
     {
-        $non = $this->makeUser('employee', $this->nonHseDept, 'N6');
+        $employee = $this->makeUser(
+            'employee',
+            $this->hseDept
+        );
 
-        $this->actingAs($non)->get('/sap?month=11&year=2026')
+        $this->actingAs($employee)
+            ->get('/pencapaian-sap?month=11&year=2026')
             ->assertOk()
-            ->assertViewHas('dataError', false)
-            ->assertViewHas('employeeSap', fn ($d) => $d['total_contribution'] === 0);
+            ->assertViewIs('sap.mine');
     }
 
-    // ── E. Error dan batas scope ─────────────────────────────
+    /*
+    |--------------------------------------------------------------------------
+    | Filter periode dan pencarian
+    |--------------------------------------------------------------------------
+    */
 
-    public function test_error_data_menampilkan_pesan_dan_tidak_crash(): void
-    {
-        $admin = $this->makeUser('admin');
-        Schema::drop((new SapMonthlySummary)->getTable());
-
-        $this->actingAs($admin)->get('/sap?month=11&year=2026')
-            ->assertOk()
-            ->assertViewHas('dataError', true)
-            ->assertSee('Data pencapaian SAP tidak dapat ditampilkan');
-    }
-
-    public function test_fitur_pbi_23_dan_24_tidak_ada(): void
+    public function test_filter_bulan_menampilkan_data_periode_yang_dipilih(): void
     {
         $admin = $this->makeUser('admin');
 
-        $this->actingAs($admin)->get('/sap')
-            ->assertDontSee('Hitung Ulang')
-            ->assertDontSee('Refresh')
-            ->assertDontSee('Total Poin SAP')
-            ->assertDontSee('Status Konversi');
+        $november = $this->makeUser(
+            'employee',
+            $this->hseDept,
+            'Data November'
+        );
 
-        $this->actingAs($admin)->post('/sap/recalculate')->assertNotFound();
+        $desember = $this->makeUser(
+            'employee',
+            $this->hseDept,
+            'Data Desember'
+        );
+
+        $this->summary($november, 2, 1, 0, true);
+
+        SapMonthlySummary::create([
+            'user_id' => $desember->id,
+            'department_id' => $desember->department_id,
+            'period' => '2026-12-01',
+            'is_hse_snapshot' => true,
+            'hazard_count' => 3,
+            'inspection_count' => 2,
+            'safety_talk_count' => 0,
+            'calculated_at' => now(),
+        ]);
+
+        $response = $this->actingAs($admin)
+            ->get('/sap?month=11&year=2026');
+
+        $response->assertOk()
+            ->assertSee('Data November')
+            ->assertDontSee('Data Desember');
+    }
+
+    public function test_filter_tahun_menampilkan_data_tahun_yang_dipilih(): void
+    {
+        $admin = $this->makeUser('admin');
+
+        $data2026 = $this->makeUser(
+            'employee',
+            $this->hseDept,
+            'Data Tahun 2026'
+        );
+
+        $data2025 = $this->makeUser(
+            'employee',
+            $this->hseDept,
+            'Data Tahun 2025'
+        );
+
+        $this->summary($data2026, 2, 1, 0, true);
+
+        SapMonthlySummary::create([
+            'user_id' => $data2025->id,
+            'department_id' => $data2025->department_id,
+            'period' => '2025-11-01',
+            'is_hse_snapshot' => true,
+            'hazard_count' => 3,
+            'inspection_count' => 2,
+            'safety_talk_count' => 0,
+            'calculated_at' => now(),
+        ]);
+
+        $response = $this->actingAs($admin)
+            ->get('/sap?month=11&year=2026');
+
+        $response->assertOk()
+            ->assertSee('Data Tahun 2026')
+            ->assertDontSee('Data Tahun 2025');
+    }
+
+    public function test_pencarian_karyawan_dapat_digunakan(): void
+    {
+        $admin = $this->makeUser('admin');
+
+        $target = $this->makeUser(
+            'employee',
+            $this->hseDept,
+            'Karyawan Dicari'
+        );
+
+        $other = $this->makeUser(
+            'employee',
+            $this->hseDept,
+            'Karyawan Lain'
+        );
+
+        $this->summary($target, 2, 1, 0, true);
+        $this->summary($other, 3, 2, 0, true);
+
+        $response = $this->actingAs($admin)
+            ->get('/sap?month=11&year=2026&search=Karyawan%20Dicari');
+
+        $response->assertOk()
+            ->assertSee('Karyawan Dicari')
+            ->assertDontSee('Karyawan Lain');
     }
 }

@@ -19,7 +19,7 @@
     $cards = [
         ['Total inspeksi', $summary['total'], 'Checklist terdokumentasi'],
         ['Menunggu review', $summary['submitted'], 'Perlu pemeriksaan HSE'],
-        ['Dalam tindak lanjut', $summary['reviewed'], 'Temuan ditangani PIC'],
+        ['Direview', $summary['reviewed'], 'Temuan ditangani PIC'],
         ['Selesai', $summary['closed'], 'Seluruh temuan ditutup'],
     ];
     $hasFilter = collect($filters)->filter()->isNotEmpty();
@@ -64,7 +64,7 @@
     <div class="panel-head">
         <div>
             <h2>Daftar inspeksi</h2>
-            <p>{{ $isAdmin ? 'Seluruh inspeksi di lingkungan kerja.' : 'Riwayat inspeksi yang Anda kirim.' }}</p>
+            <p>{{ $isAdmin ? 'Riwayat seluruh inspeksi.' : 'Riwayat inspeksi yang Anda kirim.' }}</p>
         </div>
         <span class="badge">{{ $inspections->total() }} inspeksi</span>
     </div>

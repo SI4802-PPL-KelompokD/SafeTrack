@@ -4,7 +4,7 @@
 @php
     $statusBadge = ['submitted' => 'badge', 'reviewed' => 'badge green', 'closed' => 'badge gray'];
     $findingBadge = ['open' => 'badge', 'in_progress' => 'badge green', 'closed' => 'badge gray'];
-    $answerLabel = ['yes' => 'Ya', 'no' => 'Tidak', 'na' => 'N/A'];
+    $answerLabel = ['yes' => 'Ya', 'no' => 'Tidak', 'na' => 'Tidak Berlaku'];
     $canReview = $isAdmin && $inspection->status !== 'closed';
 @endphp
 <header class="page-head">
@@ -56,8 +56,18 @@
             <tbody>
                 @forelse($inspection->answers as $answer)
                     <tr>
-                        <td>{{ $loop->iteration }}. {{ $answer->question_snapshot }}</td>
-                        <td><strong>{{ $answerLabel[$answer->answer] ?? $answer->answer }}</strong></td>
+                        <td>
+                            {{ $loop->iteration }}. {{ $answer->question_snapshot }}
+
+                            @if($answer->notes)
+                                <p style="margin:6px 0 0;color:#64748b;font-size:12px;">
+                                    Catatan: {{ $answer->notes }}
+                                </p>
+                            @endif
+                        </td>
+                        <td>
+                            <strong>{{ $answerLabel[$answer->answer] ?? $answer->answer }}</strong>
+                        </td>
                     </tr>
                 @empty
                     <tr><td colspan="2"><div class="empty">Inspeksi ini belum memiliki jawaban.</div></td></tr>
@@ -67,6 +77,14 @@
     </div>
 </section>
 
+@php
+    $findingAnswers = $inspection->answers->filter(
+        fn ($answer) => $answer->findings->isNotEmpty()
+    );
+@endphp
+
+@if($findingAnswers->isNotEmpty())
+
 <section class="panel" id="inspection-findings">
     <div class="panel-head">
         <div>
@@ -74,8 +92,7 @@
             <p>PIC: {{ $inspection->department?->name ?? 'Belum ditetapkan' }}</p>
         </div>
     </div>
-    @php($findingAnswers = $inspection->answers->filter(fn ($answer) => $answer->findings->isNotEmpty()))
-    @forelse($findingAnswers as $answer)
+    @foreach($findingAnswers as $answer)
         @foreach($answer->findings as $finding)
             <div class="notice" data-finding-id="{{ $finding->id }}" style="margin:0 22px 16px;background:#fff;border-color:#e2e8f0;color:#334155;">
                 <div style="display:flex;justify-content:space-between;gap:12px;align-items:center;">
@@ -106,10 +123,9 @@
                 @endif
             </div>
         @endforeach
-    @empty
-        <p style="padding:0 22px 22px;color:#64748b;">Tidak ditemukan kondisi tidak aman pada inspeksi ini.</p>
-    @endforelse
+    @endforeach
 </section>
+@endif
 
 @if($inspection->review_notes)
 <section class="panel" id="review-result">

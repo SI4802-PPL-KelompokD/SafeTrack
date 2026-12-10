@@ -104,10 +104,7 @@ class SapController extends Controller
                 ])
                 ->where('period', $periodDate)
                 ->where('is_hse_snapshot', false)
-                ->where(function ($query): void {
-                    $query->where('total_points', '>', 0)
-                        ->orWhereRaw('(hazard_count + inspection_count + safety_talk_count) > 0');
-                })
+                ->whereRaw('(hazard_count + inspection_count + safety_talk_count) > 0')
                 ->whereHas('user', function ($query) use ($searchUsers): void {
                     $query->where('role', 'employee')
                         ->whereHas('department', fn ($departmentQuery) => $departmentQuery->where('is_hse', false)
@@ -115,8 +112,7 @@ class SapController extends Controller
 
                     $searchUsers($query);
                 })
-                ->orderByDesc('total_points')
-                ->orderByRaw('(hazard_count + inspection_count + safety_talk_count) desc')
+                ->orderByRaw('(hazard_count + inspection_count + safety_talk_count) DESC')
                 ->orderBy('user_id')
                 ->limit(3)
                 ->get();
