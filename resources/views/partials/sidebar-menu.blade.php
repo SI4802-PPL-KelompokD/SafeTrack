@@ -1,9 +1,12 @@
+
 @php
     $navigationIsAdmin = auth()->user()?->can('manage-administration') ?? false;
     $linkClass = $linkClass ?? 'sidebar-link';
     $labelClass = $labelClass ?? 'nav-section-title';
     $listClass = $listClass ?? 'sidebar-menu';
     $activeClass = $activeClass ?? 'active';
+
+    $unreadNotificationCount = auth()->user()?->unreadNotifications()->count() ?? 0;
 
     $mainItems = [
         ['Ringkasan', 'dashboard', ['dashboard'], 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z'],
@@ -16,7 +19,7 @@
         $mainItems[] = ['Pencapaian SAP', 'sap.index', ['sap.*'], 'm12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9L12 3Z'];
     }
 
-    $mainItems[] = ['Notifikasi', null, [], 'M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9 M10 21h4'];
+    $mainItems[] = ['Notifikasi', 'notifications.index', ['notifications.*'], 'M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9 M10 21h4'];
 
     $navigationGroups = [
         'Utama' => $mainItems,
@@ -49,9 +52,17 @@
                     <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7">
                         <path stroke-linecap="round" stroke-linejoin="round" d="{{ $iconPath }}" />
                     </svg>
+
                     <span>{{ $label }}</span>
+
+                    @if ($label === 'Notifikasi' && $unreadNotificationCount > 0)
+                        <span class="badge" dusk="notification-count">
+                            {{ $unreadNotificationCount }}
+                        </span>
+                    @endif
                 </a>
             </li>
         @endforeach
     </ul>
 @endforeach
+
