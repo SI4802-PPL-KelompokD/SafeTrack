@@ -26,6 +26,8 @@ class HazardReport extends Model
 
     public const STATUS_CLOSED = 'closed';
 
+    private const RESOLVABLE_STATUSES = [self::STATUS_OPEN, self::STATUS_IN_PROGRESS];
+
     /** Label tampilan (UI) untuk nilai enum database. */
     public const STATUS_LABELS = [
         self::STATUS_PENDING => 'Menunggu Verifikasi',
@@ -38,7 +40,7 @@ class HazardReport extends Model
     public const STATUS_BADGES = [
         self::STATUS_PENDING => 'amber',
         self::STATUS_REJECTED => 'red',
-        self::STATUS_OPEN => 'slate',
+        self::STATUS_OPEN => 'teal',
         self::STATUS_IN_PROGRESS => 'blue',
         self::STATUS_CLOSED => 'green',
     ];
@@ -119,6 +121,11 @@ class HazardReport extends Model
         return $this->hasMany(HazardResolution::class);
     }
 
+    public function pendingResolutions(): HasMany
+    {
+        return $this->resolutions()->where('status', HazardResolution::STATUS_PENDING);
+    }
+
     public function histories(): HasMany
     {
         return $this->hasMany(HazardStatusHistory::class)->orderBy('created_at')->orderBy('id');
@@ -134,23 +141,26 @@ class HazardReport extends Model
         return sprintf('HZ-%s-%04d', $year, $this->id);
     }
 
-    public function statusLabel(): string
+    public function statusLabel(bool $hasPendingResolution = false): string
     {
-        return self::STATUS_LABELS[$this->status] ?? (string) $this->status;
+        $status = $this->statusForDisplay($hasPendingResolution);
+
+        return self::STATUS_LABELS[$status] ?? $status;
     }
 
-    public function nextStatus(): ?string
+    public function isOpenForResolution(): bool
     {
-        return match ($this->status) {
-            self::STATUS_OPEN => self::STATUS_IN_PROGRESS,
-            self::STATUS_IN_PROGRESS => self::STATUS_CLOSED,
-            default => null,
-        };
+        return ! $this->trashed() && in_array($this->status, self::RESOLVABLE_STATUSES, true);
     }
 
-    public function statusBadge(): string
+    public function statusBadge(bool $hasPendingResolution = false): string
     {
-        return self::STATUS_BADGES[$this->status] ?? 'gray';
+        return self::STATUS_BADGES[$this->statusForDisplay($hasPendingResolution)] ?? 'gray';
+    }
+
+    private function statusForDisplay(bool $hasPendingResolution): string
+    {
+        return $hasPendingResolution && $this->isOpenForResolution() ? self::STATUS_PENDING : (string) $this->status;
     }
 
     public function riskLabel(): string
@@ -199,9 +209,27 @@ class HazardReport extends Model
                     }
                 });
             })
-            ->when($filters['status'] ?? null, fn (Builder $q, string $v) => $q->where('status', $v))
+            ->when($filters['status'] ?? null, fn (Builder $q, string $status) => $this->filterDisplayStatus($q, $status))
             ->when($filters['department_id'] ?? null, fn (Builder $q, $v) => $q->where('reporter_department_id', $v))
             ->when($filters['from'] ?? null, fn (Builder $q, string $v) => $q->where('reported_at', '>=', IdFormat::startOfDayUtc($v)))
             ->when($filters['to'] ?? null, fn (Builder $q, string $v) => $q->where('reported_at', '<=', IdFormat::endOfDayUtc($v)));
+    }
+
+    private function filterDisplayStatus(Builder $query, string $status): Builder
+    {
+        if ($status === self::STATUS_PENDING) {
+            return $query->where(fn (Builder $reports) => $reports->where('status', self::STATUS_PENDING)
+                ->orWhere(fn (Builder $awaitingReview) => $awaitingReview
+                    ->whereIn('status', self::RESOLVABLE_STATUSES)
+                    ->whereNull('deleted_at')
+                    ->whereHas('pendingResolutions')));
+        }
+
+        $query->where('status', $status);
+
+        return $query->when(in_array($status, self::RESOLVABLE_STATUSES, true), fn (Builder $reports) => $reports
+            ->where(fn (Builder $matchingStatus) => $matchingStatus
+                ->whereNotNull('deleted_at')
+                ->orWhereDoesntHave('pendingResolutions')));
     }
 }

@@ -13,13 +13,22 @@ use RuntimeException;
 
 abstract class DuskTestCase extends BaseTestCase
 {
+    /** @var list<string> */
+    protected array $additionalBrowserArguments = [];
+
     /**
      * Prepare for Dusk test execution.
      */
     #[BeforeClass]
     public static function prepare(): void
     {
-        if (! static::runningInSail()) {
+        $driverUrl = getenv('DUSK_DRIVER_URL');
+
+        if (
+            ! static::runningInSail()
+            && ! file_exists(__DIR__.'/../.env.dusk')
+            && ($driverUrl === false || $driverUrl === '')
+        ) {
             static::startChromeDriver(['--port=9515']);
         }
     }
@@ -27,15 +36,18 @@ abstract class DuskTestCase extends BaseTestCase
     public function createApplication(): Application
     {
         $app = require __DIR__.'/../bootstrap/app.php';
-        if (file_exists(base_path('.env.dusk'))) {
+        $hasDuskEnv = file_exists(__DIR__.'/../.env.dusk');
+
+        if ($hasDuskEnv) {
             $app->loadEnvironmentFrom('.env.dusk');
         }
         $app->make(Kernel::class)->bootstrap();
 
-        if (file_exists(base_path('.env.dusk')) && (
+        if ($hasDuskEnv && (
             ! $app->environment('testing')
             || $app['config']->get('database.default') !== 'mysql'
             || $app['config']->get('database.connections.mysql.database') !== 'safetrack_dusk'
+            || filled($app['config']->get('database.connections.mysql.url'))
         )) {
             throw new RuntimeException('Dusk hanya boleh memakai MySQL safetrack_dusk dengan APP_ENV=testing. Jalankan php scripts/test-pbi9.php.');
         }
@@ -61,12 +73,16 @@ abstract class DuskTestCase extends BaseTestCase
 
     protected function tearDown(): void
     {
-        static::closeAll();
+        if (file_exists(__DIR__.'/../.env.dusk')) {
+            static::closeAll();
+        }
         parent::tearDown();
     }
 
     protected function driver(): RemoteWebDriver
     {
+        $usingCustomDuskEnv = file_exists(__DIR__.'/../.env.dusk');
+
         $arguments = [
             '--start-maximized',
             '--window-size=1440,1000',
@@ -74,22 +90,29 @@ abstract class DuskTestCase extends BaseTestCase
             '--disable-smooth-scrolling',
             '--disable-gpu',
             '--no-sandbox',
+            ...$this->additionalBrowserArguments,
         ];
 
-        $runHeadless = config('dusk.headless', filter_var($_ENV['DUSK_HEADLESS'] ?? env('DUSK_HEADLESS', false), FILTER_VALIDATE_BOOL));
+        $runHeadless = $usingCustomDuskEnv
+            ? (bool) config('dusk.headless', true)
+            : filter_var($_ENV['DUSK_HEADLESS'] ?? env('DUSK_HEADLESS', false), FILTER_VALIDATE_BOOL);
+
         if ($runHeadless) {
             $arguments[] = '--headless=new';
         }
 
-        $edge = config('dusk.browser') === 'edge';
+        $edge = $usingCustomDuskEnv && config('dusk.browser') === 'edge';
         $capabilities = $edge ? DesiredCapabilities::microsoftEdge() : DesiredCapabilities::chrome();
         $capabilities->setCapability($edge ? 'ms:edgeOptions' : 'goog:chromeOptions', ['args' => $arguments]);
         $capabilities->setCapability('pageLoadStrategy', 'eager');
 
-        $driverUrl = config('dusk.driver_url') ?? $_ENV['DUSK_DRIVER_URL'] ?? env('DUSK_DRIVER_URL', 'http://localhost:9515');
-        $driver = RemoteWebDriver::create($driverUrl, $capabilities, 30000, 60000);
+        $driverUrl = $usingCustomDuskEnv
+            ? config('dusk.driver_url', 'http://127.0.0.1:4445')
+            : ($_ENV['DUSK_DRIVER_URL'] ?? env('DUSK_DRIVER_URL', 'http://localhost:9515'));
 
-        $artifactsPath = config('dusk.artifacts');
+        $driver = RemoteWebDriver::create($driverUrl, $capabilities, 120000, 180000);
+
+        $artifactsPath = config('dusk.artifacts', 'storage/app/dusk-artifacts');
         if ($artifactsPath) {
             $dir = base_path($artifactsPath);
             if (! is_dir($dir)) {

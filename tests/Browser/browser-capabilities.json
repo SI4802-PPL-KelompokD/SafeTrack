@@ -1,19 +1,19 @@
 {
     "acceptInsecureCerts": false,
     "browserName": "chrome",
-    "browserVersion": "157.0.8103.79",
+    "browserVersion": "157.0.8103.80",
     "chrome": {
         "chromedriverVersion": "157.0.8103.78 (4b3d0dabb8250b6f152d2d85d79e7706e309d087-refs/branch-heads/8103@{#1573})",
-        "userDataDir": "/var/folders/xy/76ym90595qv0tgjdydw0h7t40000gn/T/org.chromium.Chromium.scoped_dir.SJy20I"
+        "userDataDir": "C:\\Users\\ALYARA~1\\AppData\\Local\\Temp\\scoped_dir24844_1822556694"
     },
     "fedcm:accounts": true,
     "goog:chromeOptions": {
-        "debuggerAddress": "localhost:50708"
+        "debuggerAddress": "localhost:51435"
     },
-    "goog:processID": 34768,
+    "goog:processID": 25392,
     "networkConnectionEnabled": false,
     "pageLoadStrategy": "eager",
-    "platformName": "mac",
+    "platformName": "windows",
     "proxy": [],
     "setWindowRect": true,
     "strictFileInteractability": false,
@@ -23,14 +23,14 @@
         "script": 30000
     },
     "unhandledPromptBehavior": "dismiss and notify",
-    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36",
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36",
     "webauthn:extension:cmtgKey": true,
     "webauthn:extension:credBlob": true,
     "webauthn:extension:largeBlob": true,
     "webauthn:extension:minPinLength": true,
     "webauthn:extension:prf": true,
     "webauthn:virtualAuthenticators": true,
-    "platform": "mac",
-    "version": "157.0.8103.79",
+    "platform": "windows",
+    "version": "157.0.8103.80",
     "acceptSslCerts": false
 }

@@ -15,6 +15,8 @@ class Department extends Model
     protected $fillable = [
         'code',
         'name',
+        'is_hse',
+        'is_active',
     ];
 
     protected function casts(): array
@@ -35,6 +37,11 @@ class Department extends Model
     public function users(): HasMany
     {
         return $this->hasMany(User::class, 'department_id');
+    }
+
+    public function scopeActive(Builder $query): Builder
+    {
+        return $query->where('is_active', true);
     }
 
     /**

@@ -15,33 +15,105 @@
 </header>
 
 <!-- Stats Overview Cards -->
-<section class="stats" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-bottom:24px;">
-    <div style="background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:18px 20px;">
-        <span style="font-size:12px;color:#64748b;display:block;">Total inspeksi</span>
-        <strong style="font-size:24px;color:#0f172a;display:block;margin:4px 0;">{{ $inspections->total() }}</strong>
-        <small style="color:#94a3b8;font-size:11px;">Checklist terdokumentasi</small>
-    </div>
-    <div style="background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:18px 20px;">
-        <span style="font-size:12px;color:#64748b;display:block;">Menunggu review</span>
-        <strong style="font-size:24px;color:#0f172a;display:block;margin:4px 0;">{{ collect($inspections->items())->where('status', 'submitted')->count() }}</strong>
-        <small style="color:#94a3b8;font-size:11px;">Perlu pemeriksaan Admin</small>
-    </div>
-    <div style="background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:18px 20px;">
-        <span style="font-size:12px;color:#64748b;display:block;">Selesai</span>
-        <strong style="font-size:24px;color:#0f172a;display:block;margin:4px 0;">{{ collect($inspections->items())->where('status', 'closed')->count() }}</strong>
-        <small style="color:#94a3b8;font-size:11px;">Inspeksi ditutup</small>
-    </div>
+@php
+    $cards = [
+        ['Total inspeksi', $summary['total'], 'Checklist terdokumentasi'],
+        ['Menunggu review', $summary['submitted'], 'Perlu pemeriksaan HSE'],
+        ['Direview', $summary['reviewed'], 'Temuan ditangani PIC'],
+        ['Selesai', $summary['closed'], 'Seluruh temuan ditutup'],
+    ];
+    $hasFilter = collect($filters)->filter()->isNotEmpty();
+@endphp
+<section class="stats" id="summary-cards" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:16px;margin-bottom:24px;">
+    @foreach($cards as [$label, $value, $hint])
+        <div style="background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:18px 20px;">
+            <span style="font-size:12px;color:#64748b;display:block;">{{ $label }}</span>
+            <strong style="font-size:24px;color:#0f172a;display:block;margin:4px 0;">{{ $value }}</strong>
+            <small style="color:#94a3b8;font-size:11px;">{{ $hint }}</small>
+        </div>
+    @endforeach
 </section>
+
+@if($assignedFindings !== null)
+<!-- Tindak lanjut temuan untuk PIC departemen (PBI-25, UC-21) -->
+<section class="panel" id="assigned-findings">
+    <div class="panel-head">
+        <div>
+            <h2>Tindak lanjut untuk saya <span class="badge">{{ $assignedFindings->count() }}</span></h2>
+            <p>Temuan yang ditugaskan kepada departemen Anda sebagai PIC.</p>
+        </div>
+    </div>
+    @forelse($assignedFindings as $finding)
+        <div class="notice" data-finding-id="{{ $finding->id }}" style="margin:0 24px 16px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;">
+                <div>
+                    <strong>{{ $finding->answer?->question_snapshot }}</strong>
+                    <p>{{ $finding->answer?->dailyInspection?->workArea?->name ?? 'Area dihapus' }} · {{ $finding->description }}</p>
+                </div>
+                <button type="button" class="btn primary" data-open-finding="{{ $finding->id }}" onclick="openFindingModal({{ $finding->id }})">Tindak lanjuti</button>
+            </div>
+        </div>
+    @empty
+        <p id="assigned-findings-empty" style="padding:0 24px 24px;color:#64748b;">Tidak ada temuan yang menunggu tindakan Anda.</p>
+    @endforelse
+</section>
+@endif
 
 <!-- Inspection List Panel -->
 <section class="panel">
     <div class="panel-head">
         <div>
             <h2>Daftar inspeksi</h2>
-            <p>{{ $isAdmin ? 'Seluruh inspeksi di lingkungan kerja.' : 'Riwayat inspeksi yang Anda kirim.' }}</p>
+            <p>{{ $isAdmin ? 'Riwayat seluruh inspeksi.' : 'Riwayat inspeksi yang Anda kirim.' }}</p>
         </div>
         <span class="badge">{{ $inspections->total() }} inspeksi</span>
     </div>
+
+
+    <form method="GET" action="{{ route('daily-inspections.index') }}" id="inspection-filter"
+      style="display:flex;flex-wrap:wrap;gap:12px;align-items:end;padding:0 24px 16px;">
+    <label style="display:flex;flex-direction:column;gap:6px;font-size:12px;font-weight:600;color:#475569;">
+        Area kerja
+        <select name="work_area_id" style="padding:9px 12px;border:1px solid #cbd5e1;border-radius:7px;background:#fff;">
+            <option value="">Semua area</option>
+            @foreach($filterAreas as $area)
+                <option value="{{ $area->id }}" @selected((string) request('work_area_id') === (string) $area->id)>{{ $area->name }}</option>
+            @endforeach
+        </select>
+    </label>
+    <label style="display:flex;flex-direction:column;gap:6px;font-size:12px;font-weight:600;color:#475569;">
+        Shift
+        <select name="shift_id" style="padding:9px 12px;border:1px solid #cbd5e1;border-radius:7px;background:#fff;">
+            <option value="">Semua shift</option>
+            @foreach($filterShifts as $shift)
+                <option value="{{ $shift->id }}" @selected((string) request('shift_id') === (string) $shift->id)>{{ $shift->name }}</option>
+            @endforeach
+        </select>
+    </label>
+    <label style="display:flex;flex-direction:column;gap:6px;font-size:12px;font-weight:600;color:#475569;">
+        Status
+        <select name="status" style="padding:9px 12px;border:1px solid #cbd5e1;border-radius:7px;background:#fff;">
+            <option value="">Semua status</option>
+            @foreach(['submitted' => 'Menunggu Review', 'reviewed' => 'Dalam Tindak Lanjut', 'closed' => 'Selesai'] as $value => $text)
+                <option value="{{ $value }}" @selected(request('status') === $value)>{{ $text }}</option>
+            @endforeach
+        </select>
+    </label>
+    <label style="display:flex;flex-direction:column;gap:6px;font-size:12px;font-weight:600;color:#475569;">
+        Dari tanggal
+        <input type="date" name="date_from" value="{{ request('date_from') }}" style="padding:9px 12px;border:1px solid #cbd5e1;border-radius:7px;">
+    </label>
+    <label style="display:flex;flex-direction:column;gap:6px;font-size:12px;font-weight:600;color:#475569;">
+        Sampai tanggal
+        <input type="date" name="date_to" value="{{ request('date_to') }}" style="padding:9px 12px;border:1px solid #cbd5e1;border-radius:7px;">
+    </label>
+    <button type="submit" class="btn">Terapkan</button>
+    <a href="{{ route('daily-inspections.index') }}" class="btn ghost" style="text-decoration:none;">Reset</a>
+</form>
+@if($filterError)
+    <p role="alert" style="margin:0 24px 16px;color:#b42318;font-size:13px;">{{ $filterError }}</p>
+@endif
+
 
     <div class="table-wrap">
         <table>
@@ -51,7 +123,9 @@
                     <th>Pelaksana</th>
                     <th>Shift</th>
                     <th>Tanggal</th>
+                    <th>Temuan</th>
                     <th>Status</th>
+                    <th></th>
                 </tr>
             </thead>
             <tbody>
@@ -64,6 +138,7 @@
                         <td>{{ $inspection->inspector?->name ?? '-' }}</td>
                         <td>{{ $inspection->shift?->name ?? '-' }}</td>
                         <td>{{ $inspection->inspection_date ? \Carbon\Carbon::parse($inspection->inspection_date)->translatedFormat('d M Y') : '-' }}</td>
+                        <td>{{ $inspection->findings_count }}</td>
                         <td>
                             @php
                                 $statusMap = [
@@ -75,11 +150,16 @@
                             @endphp
                             <span class="{{ $badgeClass }}">{{ $label }}</span>
                         </td>
+                        <td>
+                            @if($isAdmin || (int) $inspection->inspector_id === (int) auth()->id())
+                                <a class="text-link" href="{{ route('daily-inspections.show', $inspection) }}">Lihat detail →</a>
+                            @endif
+                        </td>
                     </tr>
                 @empty
                     <tr>
-                        <td colspan="5">
-                            <div class="empty">Belum ada inspeksi yang dikirim.</div>
+                        <td colspan="7">
+                            <div class="empty">{{ $hasFilter ? 'Data tidak ditemukan.' : 'Belum ada inspeksi yang dikirim.' }}</div>
                         </td>
                     </tr>
                 @endforelse
@@ -94,6 +174,65 @@
     @endif
 </section>
 @endsection
+
+@if($assignedFindings !== null && $assignedFindings->isNotEmpty())
+@push('modals')
+@foreach($assignedFindings as $finding)
+<div id="findingModal{{ $finding->id }}" class="modal-layer" role="presentation" style="display:none;" onclick="if(event.target === this) closeFindingModal({{ $finding->id }})">
+    <section class="modal" role="dialog" aria-modal="true" aria-labelledby="finding-title-{{ $finding->id }}" style="max-width:600px;width:95vw;">
+        <header>
+            <h2 id="finding-title-{{ $finding->id }}">Selesaikan temuan inspeksi</h2>
+            <button type="button" aria-label="Tutup" onclick="closeFindingModal({{ $finding->id }})">✕</button>
+        </header>
+        <div class="modal-body">
+            <div class="notice">
+                <strong>{{ $finding->answer?->question_snapshot }}</strong>
+                <p>{{ $finding->description }}</p>
+            </div>
+            <form method="POST" action="{{ route('daily-inspections.findings.follow-up', [$finding->answer->daily_inspection_id, $finding]) }}" enctype="multipart/form-data" class="finding-follow-up-form" novalidate>
+                @csrf
+                <input type="hidden" name="_finding" value="{{ $finding->id }}">
+                @php($hasOwnErrors = (int) old('_finding') === $finding->id)
+                <div class="form-grid" style="margin-top:16px;">
+                    <label class="full">
+                        Foto bukti penyelesaian *
+                        <input type="file" name="photo" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp">
+                        <small style="color:#94a3b8;">JPG, PNG, atau WebP. Maksimal 2 MB.</small>
+                        @if($hasOwnErrors && $errors->has('photo'))<small class="field-error">{{ $errors->first('photo') }}</small>@endif
+                    </label>
+                    <label class="full">
+                        Keterangan perbaikan *
+                        <textarea name="corrective_action" rows="4" placeholder="Jelaskan perbaikan yang sudah dilakukan dan hasil pengecekannya (minimal 10 karakter)">{{ $hasOwnErrors ? old('corrective_action') : '' }}</textarea>
+                        @if($hasOwnErrors && $errors->has('corrective_action'))<small class="field-error">{{ $errors->first('corrective_action') }}</small>@endif
+                    </label>
+                </div>
+                <div class="form-actions">
+                    <button type="button" class="btn ghost" onclick="closeFindingModal({{ $finding->id }})">Batal</button>
+                    <button type="submit" class="btn primary">Tandai temuan selesai</button>
+                </div>
+            </form>
+        </div>
+    </section>
+</div>
+@endforeach
+@endpush
+
+@push('scripts')
+<script>
+    function openFindingModal(id) {
+        const modal = document.getElementById('findingModal' + id);
+        if (modal) modal.style.display = 'flex';
+    }
+    function closeFindingModal(id) {
+        const modal = document.getElementById('findingModal' + id);
+        if (modal) modal.style.display = 'none';
+    }
+    @if(old('_finding') && $errors->any())
+        window.addEventListener('DOMContentLoaded', () => openFindingModal({{ (int) old('_finding') }}));
+    @endif
+</script>
+@endpush
+@endif
 
 @unless($isAdmin)
 @push('modals')
@@ -118,6 +257,14 @@
             <form id="inspectionForm" method="POST" action="{{ route('daily-inspections.store') }}" enctype="multipart/form-data">
                 @csrf
 
+                <input type="hidden" name="client_request_id" value="{{ old('client_request_id', (string) \Illuminate\Support\Str::uuid()) }}">
+
+                @if($errors->has('answers') || $errors->has('answers.*'))
+                    <div class="alert error" style="margin-bottom:16px;">
+                        {{ $errors->first('answers') ?: $errors->first('answers.*') }}
+                    </div>
+                @endif
+
                 <!-- Step 1: Area & Shift Context -->
                 <div id="inspStep1">
                     <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;">
@@ -141,6 +288,17 @@
                                 @endforeach
                             </select>
                             @error('shift_id')<small class="field-error" style="color:#b42318;font-size:11px;">{{ $message }}</small>@enderror
+                        </label>
+
+                        <label style="display:flex;flex-direction:column;gap:7px;color:#475569;font-size:12px;font-weight:600;">
+                            Departemen PIC *
+                            <select id="inspDepartment" name="pic_department_id" required style="width:100%;padding:11px 12px;border:1px solid #cbd5e1;border-radius:7px;color:#334155;background:#fff;">
+                                <option value="">Pilih departemen PIC</option>
+                                @foreach($departments as $department)
+                                    <option value="{{ $department->id }}" @selected(old('pic_department_id') == $department->id)>{{ $department->name }}</option>
+                                @endforeach
+                            </select>
+                            @error('pic_department_id')<small class="field-error" style="color:#b42318;font-size:11px;">{{ $message }}</small>@enderror
                         </label>
 
                         <label style="display:flex;flex-direction:column;gap:7px;color:#475569;font-size:12px;font-weight:600;">
@@ -212,6 +370,7 @@
     const ind3 = document.getElementById('inspStep3Ind');
     const areaSelect = document.getElementById('inspWorkArea');
     const shiftSelect = document.getElementById('inspShift');
+    const departmentSelect = document.getElementById('inspDepartment');
     const questionsContainer = document.getElementById('questionsContainer');
     const errorBox = document.getElementById('loadErrorMsg');
     let loadedQuestions = [];
@@ -240,14 +399,22 @@
 
     async function loadQuestionsAndProceed() {
         errorBox.style.display = 'none';
+
         if (!areaSelect.value) {
             areaSelect.focus();
             areaSelect.reportValidity();
             return;
         }
+
         if (!shiftSelect.value) {
             shiftSelect.focus();
             shiftSelect.reportValidity();
+            return;
+        }
+
+        if (!departmentSelect.value) {
+            departmentSelect.focus();
+            departmentSelect.reportValidity();
             return;
         }
 
@@ -331,6 +498,7 @@
         // Render summary
         const areaName = areaSelect.selectedOptions[0]?.text || '';
         const shiftName = shiftSelect.selectedOptions[0]?.text || '';
+        const departmentName = departmentSelect.selectedOptions[0]?.text || '';
         let yesCount = 0;
         let noCount = 0;
         for (let i = 0; i < loadedQuestions.length; i++) {
@@ -342,6 +510,7 @@
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">
                 <div><strong>Area:</strong> ${escapeHtml(areaName)}</div>
                 <div><strong>Shift:</strong> ${escapeHtml(shiftName)}</div>
+                <div><strong>Departemen PIC:</strong> ${escapeHtml(departmentName)}</div>
                 <div><strong>Total Pertanyaan:</strong> ${loadedQuestions.length}</div>
                 <div><strong>Temuan:</strong> <span style="color:${noCount > 0 ? '#b42318' : '#15803d'};font-weight:700;">${noCount} Temuan (${yesCount} Sesuai)</span></div>
             </div>

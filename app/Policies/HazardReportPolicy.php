@@ -3,6 +3,7 @@
 namespace App\Policies;
 
 use App\Models\HazardReport;
+use App\Models\HazardResolution;
 use App\Models\User;
 use Illuminate\Auth\Access\Response;
 
@@ -13,21 +14,35 @@ class HazardReportPolicy
         return (bool) $user->is_active;
     }
 
-    public function updateStatus(User $user, HazardReport $report): Response
+    public function submitResolution(User $user, HazardReport $report, ?string $clientRequestId = null): Response
     {
-        if ($report->trashed()) {
-            return Response::denyAsNotFound();
+        $visibility = $this->view($user, $report);
+
+        if ($visibility->denied()) {
+            return $visibility;
         }
 
-        if ($user->trashed() || ! $user->can('manage-administration')) {
-            return Response::deny('Akses ditolak. Fitur ini hanya dapat diakses oleh Admin/HSE.');
+        if ($report->reporter_id === $user->id) {
+            return Response::deny('Pelapor tidak dapat menyelesaikan laporannya sendiri.');
         }
 
-        if ($report->assigned_admin_id !== null && $report->assigned_admin_id !== $user->id) {
-            return Response::deny('Laporan sudah ditangani admin lain.');
+        if (! $user->is_active || $user->role !== 'employee' || ! $report->isOpenForResolution()) {
+            return Response::deny('Laporan ini tidak dapat diajukan untuk penyelesaian.');
         }
 
-        return Response::allow();
+        if (! $user->loadMissing('department')->department?->is_active) {
+            return Response::deny('Departemen pada akun Anda tidak tersedia atau tidak aktif.');
+        }
+
+        $hasBlockingSubmission = $report->resolutions()
+            ->where('submitted_by', $user->id)
+            ->where('status', '!=', HazardResolution::STATUS_REJECTED)
+            ->when($clientRequestId !== null, fn ($submissions) => $submissions->where('client_request_id', '!=', $clientRequestId))
+            ->exists();
+
+        return $hasBlockingSubmission
+            ? Response::deny('Anda sudah mengajukan penyelesaian. Pengajuan ulang hanya tersedia setelah pengajuan Anda ditolak.')
+            : Response::allow();
     }
 
     /**
