@@ -2,8 +2,10 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\CalculateSapForUserJob;
 use App\Models\HazardReport;
 use App\Models\User;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\Process\Process;
 use Tests\TestCase;
@@ -12,6 +14,7 @@ class Pbi14HazardConcurrencyTest extends TestCase
 {
     public function test_ts14_05_tc14_12_only_one_admin_claims_with_concurrent_patch_requests(): void
     {
+        Bus::fake([CalculateSapForUserJob::class]);
         $admins = User::factory()->count(2)->create(['role' => 'admin']);
         $report = HazardReport::factory()->open()->create();
         $users = $admins->push($report->reporter);
@@ -25,9 +28,9 @@ class Pbi14HazardConcurrencyTest extends TestCase
             if (!$app->environment('testing') || config('database.connections.mysql.database') !== 'safetrack_test') {
                 throw new \RuntimeException('Expected safetrack_test.');
             }
+            \Illuminate\Support\Facades\Bus::fake([\App\Jobs\CalculateSapForUserJob::class]);
             $request = \Illuminate\Http\Request::create('/laporan-bahaya/'.$argv[2].'/status', 'PATCH', [
                 'status' => 'in_progress',
-                'reason' => 'Perbaikan dimulai.',
             ], [], [], ['HTTP_ACCEPT' => 'application/json']);
             $app->instance('request', $request);
             \Illuminate\Support\Facades\Auth::setUser(\App\Models\User::findOrFail($argv[1]));

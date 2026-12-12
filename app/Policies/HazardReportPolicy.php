@@ -14,6 +14,23 @@ class HazardReportPolicy
         return (bool) $user->is_active;
     }
 
+    public function updateStatus(User $user, HazardReport $report): Response
+    {
+        if ($report->trashed()) {
+            return Response::denyAsNotFound();
+        }
+
+        if ($user->trashed() || ! $user->is_active || $user->role !== 'admin') {
+            return Response::deny('Akses ditolak. Fitur ini hanya dapat diakses oleh akun dengan role Admin.');
+        }
+
+        if ($report->assigned_admin_id !== null && $report->assigned_admin_id !== $user->id) {
+            return Response::deny('Laporan sudah ditangani admin lain.');
+        }
+
+        return Response::allow();
+    }
+
     public function submitResolution(User $user, HazardReport $report, ?string $clientRequestId = null): Response
     {
         $visibility = $this->view($user, $report);

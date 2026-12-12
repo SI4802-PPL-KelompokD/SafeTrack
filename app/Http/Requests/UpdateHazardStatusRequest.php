@@ -15,15 +15,6 @@ class UpdateHazardStatusRequest extends FormRequest
         return Gate::authorize('updateStatus', $this->route('hazardReport'));
     }
 
-    protected function prepareForValidation(): void
-    {
-        $reason = $this->input('reason');
-
-        if (is_string($reason)) {
-            $this->merge(['reason' => str($reason)->trim()->toString()]);
-        }
-    }
-
     /**
      * @return array<string, array<int, mixed>>
      */
@@ -35,7 +26,6 @@ class UpdateHazardStatusRequest extends FormRequest
                 HazardReport::STATUS_IN_PROGRESS,
                 HazardReport::STATUS_CLOSED,
             ])],
-            'reason' => ['required', 'string', 'max:10000'],
         ];
     }
 
@@ -47,8 +37,6 @@ class UpdateHazardStatusRequest extends FormRequest
         return [
             'status.required' => 'Pilih status baru.',
             'status.in' => 'Status laporan tidak valid.',
-            'reason.required' => 'Alasan perubahan status wajib diisi.',
-            'reason.max' => 'Alasan perubahan status maksimal 10.000 karakter.',
         ];
     }
 }

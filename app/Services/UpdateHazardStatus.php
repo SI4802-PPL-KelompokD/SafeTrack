@@ -20,14 +20,14 @@ class UpdateHazardStatus
         private AuditLogger $auditLogger,
     ) {}
 
-    public function handle(HazardReport $report, User $actor, string $status, string $reason): void
+    public function handle(HazardReport $report, User $actor, string $status): void
     {
-        DB::transaction(function () use ($report, $actor, $status, $reason): void {
+        DB::transaction(function () use ($report, $actor, $status): void {
             $report = HazardReport::query()->lockForUpdate()->findOrFail($report->id);
             Gate::forUser($actor)->authorize('updateStatus', $report);
 
             $fromStatus = $report->status;
-            if ($status !== $report->nextStatus()) {
+            if (! in_array($status, $report->nextStatuses(), true)) {
                 throw ValidationException::withMessages(['status' => 'Perubahan status ini tidak diizinkan.']);
             }
 
@@ -49,7 +49,6 @@ class UpdateHazardStatus
                 'from_status' => $fromStatus,
                 'to_status' => $status,
                 'actor_id' => $actor->id,
-                'reason' => $reason,
                 'created_at' => $changedAt,
             ]);
 
@@ -60,7 +59,6 @@ class UpdateHazardStatus
             $this->auditLogger->log($actor, 'update_status', $report, $before, [
                 ...$report->only(['status', 'assigned_admin_id', 'closed_at']),
                 'history_id' => $history->id,
-                'reason' => $reason,
             ]);
 
             event(new HazardStatusUpdated($report->id, $history->id, $report->reporter_id, $fromStatus, $status));

@@ -18,9 +18,9 @@ use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\RegisterController;
 use App\Http\Controllers\SapController;
 use App\Http\Controllers\ShiftController;
+use App\Http\Controllers\UserRoleController;
 use App\Http\Controllers\WorkAreaController;
 use App\Http\Middleware\RequireAdminActionIdentity;
-use App\Models\User;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Route;
 
@@ -66,14 +66,13 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::put('/profile', [ProfileController::class, 'update'])->name('profile.update');
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
-        // PBI-27 Kelola Notifikasi
+    // PBI-27 Kelola Notifikasi
     Route::get('/notifikasi', [NotificationController::class, 'index'])
         ->name('notifications.index');
     Route::patch('/notifikasi/baca-semua', [NotificationController::class, 'markAllAsRead'])
         ->name('notifications.read-all');
     Route::patch('/notifikasi/{notification}/baca', [NotificationController::class, 'markAsRead'])
         ->name('notifications.read');
-
 
     Route::get('/pencapaian-sap', [SapController::class, 'mine'])->name('sap.mine');
 
@@ -106,6 +105,8 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::post('/laporan-bahaya', [HazardReportController::class, 'store'])->name('hazards.store');
     Route::get('/laporan-bahaya/{hazardReport}', [HazardReportController::class, 'show'])
         ->withTrashed()->name('hazards.show');
+    Route::patch('/laporan-bahaya/{hazardReport}/status', [HazardReportController::class, 'updateStatus'])
+        ->name('hazards.status.update');
     Route::get('/laporan-bahaya/{hazardReport}/penyelesaian', [HazardResolutionController::class, 'create'])
         ->name('hazards.resolutions.create');
     Route::post('/laporan-bahaya/{hazardReport}/penyelesaian', [HazardResolutionController::class, 'store'])
@@ -114,7 +115,6 @@ Route::middleware(['auth', 'active'])->group(function () {
         ->withTrashed()->name('hazards.photos.show');
     Route::get('/laporan-bahaya/{hazardReport}/bukti/{photo}', [HazardPhotoController::class, 'resolution'])
         ->withTrashed()->name('hazards.resolution-photos.show');
-
 
     // Admin & Super Admin Only Routes
     Route::middleware('admin')->group(function () {
@@ -142,6 +142,11 @@ Route::middleware(['auth', 'active'])->group(function () {
         });
 
         Route::prefix('admin')->name('admin.')->group(function () {
+            Route::middleware('can:manage-user-roles')->group(function () {
+                Route::get('role-pengguna', [UserRoleController::class, 'index'])->name('user-roles.index');
+                Route::patch('role-pengguna/{user}', [UserRoleController::class, 'update'])->name('user-roles.update');
+            });
+
             // Pengguna Management
             Route::get('pengguna', [PenggunaController::class, 'index'])->name('pengguna.index');
             Route::put('pengguna/{pengguna}', [PenggunaController::class, 'update'])->name('pengguna.update');

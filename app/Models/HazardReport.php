@@ -148,6 +148,16 @@ class HazardReport extends Model
         return self::STATUS_LABELS[$status] ?? $status;
     }
 
+    /** @return list<string> */
+    public function nextStatuses(): array
+    {
+        return match ($this->status) {
+            self::STATUS_OPEN => [self::STATUS_IN_PROGRESS, self::STATUS_CLOSED],
+            self::STATUS_IN_PROGRESS => [self::STATUS_CLOSED],
+            default => [],
+        };
+    }
+
     public function isOpenForResolution(): bool
     {
         return ! $this->trashed() && in_array($this->status, self::RESOLVABLE_STATUSES, true);
