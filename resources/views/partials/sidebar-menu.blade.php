@@ -32,7 +32,7 @@
             ['Kelola Karyawan', 'admin.pengguna.index', ['admin.pengguna.*'], 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M22 21v-2a4 4 0 0 0-3-3.9 M16 3.1a4 4 0 0 1 0 7.8'],
             ['Data Master', 'admin.data-master', ['admin.data-master', 'shifts.*', 'admin.departments.*', 'admin.work-areas.*'], 'M20 6c0 2-3.6 3-8 3S4 8 4 6s3.6-3 8-3 8 1 8 3Z M4 6v12c0 2 3.6 3 8 3s8-1 8-3V6 M4 12c0 2 3.6 3 8 3s8-1 8-3'],
             ['Ekspor Laporan', null, [], 'M3 16v5h18v-5 M12 3v13 M7 11l5 5 5-5'],
-            ['Jejak Audit', null, [], 'M12 6v6h5 M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z'],
+            ['Jejak Audit', 'audit.index', ['audit.*'], 'M12 6v6h5 M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z'],
         ];
     }
 @endphp
