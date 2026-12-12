@@ -7,9 +7,19 @@ require dirname(__DIR__).'/vendor/autoload.php';
 
 $root = dirname(__DIR__);
 chdir($root);
-$options = getopt('', ['headless', 'browser:', 'filter:', 'browser-only', 'feature-only']);
+$options = getopt('', ['pbi:', 'headless', 'browser:', 'filter:', 'browser-only', 'feature-only']);
+$pbi = $options['pbi'] ?? '9';
+$featureTests = [
+    '9' => 'tests/Feature/Pbi9EmployeeManagementTest.php',
+    '13' => 'tests/Feature/Pbi13HazardResolutionTest.php',
+];
+if (! isset($featureTests[$pbi])) {
+    fwrite(STDERR, "Pilihan --pbi yang didukung: 9 atau 13.\n");
+    exit(1);
+}
 $runId = (new DateTimeImmutable('now', new DateTimeZone('Asia/Jakarta')))->format('Ymd-His');
-$relativeArtifacts = 'storage/app/pbi9-evidence/'.$runId;
+$evidenceDirectory = 'storage/app/pbi'.$pbi.'-evidence';
+$relativeArtifacts = $evidenceDirectory.'/'.$runId;
 $artifacts = $root.'/'.$relativeArtifacts;
 mkdir($artifacts, 0755, true);
 $services = [];
@@ -97,7 +107,7 @@ try {
     }
     if (! file_exists('.env.dusk')) {
         $environment = [
-            'APP_NAME' => 'SafeTrack PBI9 Test', 'APP_ENV' => 'testing',
+            'APP_NAME' => 'SafeTrack Dusk', 'APP_ENV' => 'testing',
             'APP_KEY' => 'base64:'.base64_encode(random_bytes(32)), 'APP_DEBUG' => 'true',
             'APP_URL' => 'http://127.0.0.1:8019', 'DB_CONNECTION' => 'mysql',
             'DB_HOST' => $source['DB_HOST'] ?? '127.0.0.1', 'DB_PORT' => $source['DB_PORT'] ?? '3306',
@@ -139,13 +149,14 @@ try {
     }
     file_put_contents($artifacts.'/source-sha256.json', json_encode($hashes, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
     $childEnvironment = [
-        'PBI9_ARTIFACTS' => $relativeArtifacts, 'DUSK_BROWSER' => $metadata['browser'],
+        'DUSK_ARTIFACTS' => $relativeArtifacts, 'DUSK_BROWSER' => $metadata['browser'],
+        'DUSK_DRIVER_URL' => 'http://127.0.0.1:4445',
         'DUSK_HEADLESS' => $metadata['headless'] ? 'true' : 'false',
     ];
     $filter = isset($options['filter']) ? ['--filter', $options['filter']] : [];
 
     if (! isset($options['browser-only'])) {
-        $command = array_merge([PHP_BINARY, 'vendor/bin/phpunit', '-c', 'phpunit.xml', 'tests/Feature/Pbi9EmployeeManagementTest.php', '--log-junit', $artifacts.'/feature.xml'], $filter);
+        $command = array_merge([PHP_BINARY, 'vendor/bin/phpunit', '-c', 'phpunit.xml', $featureTests[$pbi], '--log-junit', $artifacts.'/feature.xml'], $filter);
         $commands[] = implode(' ', $command);
         $exitCode = max($exitCode, runTests($command, $root, $artifacts.'/feature.log', $childEnvironment));
     }
@@ -171,7 +182,7 @@ try {
         $server = startService([PHP_BINARY, 'artisan', 'serve', '--env=dusk', '--host=127.0.0.1', '--port=8019', '--no-reload', '--no-interaction'], $root, $artifacts.'/application.log');
         $services[] = $server;
         waitForService('http://127.0.0.1:8019/up', $server, 30);
-        $command = array_merge([PHP_BINARY, 'vendor/bin/phpunit', '-c', 'phpunit.dusk.xml', '--log-junit', $artifacts.'/browser.xml'], $filter);
+        $command = array_merge([PHP_BINARY, 'vendor/bin/phpunit', '-c', 'phpunit.dusk.xml', '--testsuite', 'PBI'.$pbi.' Browser', '--log-junit', $artifacts.'/browser.xml'], $filter);
         $commands[] = implode(' ', $command);
         $exitCode = max($exitCode, runTests($command, $root, $artifacts.'/browser.log', $childEnvironment, $services));
     }
@@ -203,7 +214,7 @@ try {
         }
     }
     $sha = $metadata['commit'] ?? 'Tidak tersedia';
-    $report = "# Hasil pengujian PBI-9\n\n| Informasi | Hasil |\n|---|---|\n"
+    $report = "# Hasil pengujian PBI-{$pbi}\n\n| Informasi | Hasil |\n|---|---|\n"
         .'| Status eksekusi | '.($exitCode === 0 ? 'Selesai' : 'Gagal / perlu diperiksa')." |\n"
         .'| Jumlah passed | '.$totals['passed']." |\n| Jumlah failed | ".$totals['failed']." |\n| Jumlah skipped/pending | ".$totals['skipped']." |\n"
         .'| SHA commit yang diuji | `'.$sha."` + perubahan lokal pada source.patch/source-sha256.json |\n"
@@ -224,8 +235,8 @@ try {
         $gallery .= '<details><summary>'.$escape($name).'</summary><a href="screenshots/'.rawurlencode($name).'"><img loading="lazy" src="screenshots/'.rawurlencode($name).'" alt="'.$escape($name).'"></a></details>';
     }
     $html = '<!doctype html><html lang="id"><meta charset="utf-8"><title>Hasil PBI-9</title><style>body{font:16px system-ui;max-width:1200px;margin:32px auto;padding:0 20px;color:#102b46}table{border-collapse:collapse;width:100%}td,th{border:1px solid #ccd5df;padding:10px;text-align:left}details{margin:12px 0;border:1px solid #ccd5df;padding:12px}summary{cursor:pointer;overflow-wrap:anywhere}img{max-width:100%;height:auto}code,pre{overflow-wrap:anywhere;white-space:pre-wrap}</style><h1>Hasil pengujian PBI-9</h1><table><tr><th>Informasi</th><th>Hasil</th></tr><tr><td>Status eksekusi</td><td>'.($exitCode === 0 ? 'Selesai' : 'Gagal / perlu diperiksa').'</td></tr><tr><td>Passed</td><td>'.$totals['passed'].'</td></tr><tr><td>Failed</td><td>'.$totals['failed'].'</td></tr><tr><td>Skipped/pending</td><td>'.$totals['skipped'].'</td></tr><tr><td>SHA commit</td><td><code>'.$escape($sha).'</code> + perubahan lokal pada source.patch/source-sha256.json</td></tr></table><h2>Perintah pengujian</h2><pre>'.$escape(implode("\n", $commands)).'</pre><p><a href="report.md">Hasil setiap kasus</a> | <a href="metadata.json">Metadata</a> | <a href="browser.xml">JUnit browser</a> | <a href="feature.xml">JUnit feature</a></p><h2>Bukti screenshot</h2>'.$gallery.'</html>';
-    file_put_contents($artifacts.'/report.html', $html);
-    file_put_contents('storage/app/pbi9-evidence/latest.txt', $relativeArtifacts);
+    file_put_contents($artifacts.'/report.html', str_replace('PBI-9', 'PBI-'.$pbi, $html));
+    file_put_contents($evidenceDirectory.'/latest.txt', $relativeArtifacts);
     echo PHP_EOL.'Bukti dan laporan: '.$relativeArtifacts.'/report.md'.PHP_EOL;
 }
 exit($exitCode);

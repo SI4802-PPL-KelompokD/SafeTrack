@@ -34,6 +34,18 @@ class PenggunaService
             ]);
         }
 
+        // Pastikan departemen yang dipilih berstatus aktif (ON)
+        $departmentActive = DB::table('departments')
+            ->where('id', $data['department_id'])
+            ->where('is_active', true)
+            ->exists();
+
+        if (! $departmentActive) {
+            throw ValidationException::withMessages([
+                'department_id' => 'Departemen yang dipilih tidak aktif, tidak valid, atau tidak ditemukan.',
+            ]);
+        }
+
         return DB::transaction(function () use ($user, $data, $isActive) {
             // Perbarui data pada tabel users
             $user->department_id = $data['department_id'];

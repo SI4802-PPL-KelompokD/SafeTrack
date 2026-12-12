@@ -2,13 +2,14 @@
 
 namespace Tests\Feature;
 
+use App\Models\Department;
 use App\Models\InspectionQuestion;
 use App\Models\Shift;
 use App\Models\User;
 use App\Models\WorkArea;
 use Database\Seeders\DemoSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Inertia\Testing\AssertableInertia as Assert;
+use Illuminate\Http\UploadedFile;
 use Tests\TestCase;
 
 class DailyInspectionTest extends TestCase
@@ -18,6 +19,7 @@ class DailyInspectionTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+
         $this->withoutVite();
         $this->seed(DemoSeeder::class);
     }
@@ -64,12 +66,15 @@ class DailyInspectionTest extends TestCase
             ->assertViewIs('daily-inspections.index')
             ->assertViewHas('isAdmin', false)
             ->assertViewHas('openCreateModal', true);
+
         $this->actingAs($hse)
             ->post(route('daily-inspections.store'), $this->validInspectionPayload())
             ->assertRedirect(route('daily-inspections.index'))
             ->assertSessionHas('success');
 
-        $this->assertDatabaseHas('daily_inspection', ['inspector_id' => $hse->id]);
+        $this->assertDatabaseHas('daily_inspection', [
+            'inspector_id' => $hse->id,
+        ]);
     }
 
     public function test_non_hse_employee_can_open_and_store_daily_inspection(): void
@@ -82,12 +87,15 @@ class DailyInspectionTest extends TestCase
             ->assertViewIs('daily-inspections.index')
             ->assertViewHas('isAdmin', false)
             ->assertViewHas('openCreateModal', true);
+
         $this->actingAs($employee)
             ->post(route('daily-inspections.store'), $this->validInspectionPayload())
             ->assertRedirect(route('daily-inspections.index'))
             ->assertSessionHas('success');
 
-        $this->assertDatabaseHas('daily_inspection', ['inspector_id' => $employee->id]);
+        $this->assertDatabaseHas('daily_inspection', [
+            'inspector_id' => $employee->id,
+        ]);
     }
 
     public function test_no_answer_requires_photo_and_description(): void
@@ -98,12 +106,22 @@ class DailyInspectionTest extends TestCase
 
         $response = $this->actingAs($user)->post(route('daily-inspections.store'), [
             'work_area_id' => $area->id,
-            'shift_id' => Shift::firstOrFail()->id,
+            'shift_id' => Shift::where('code', 'PAGI')->firstOrFail()->id,
+            'pic_department_id' => Department::where('code', 'HSE')->firstOrFail()->id,
             'inspection_date' => now()->toDateString(),
-            'answers' => [['question_id' => $question->id, 'answer' => 'no']],
+            'answers' => [
+                [
+                    'question_id' => (string) $question->id,
+                    'answer' => 'no',
+                ],
+            ],
         ]);
 
-        $response->assertSessionHasErrors(['answers.0.description', 'answers.0.photo']);
+        $response->assertSessionHasErrors([
+            'answers.0.description',
+            'answers.0.photo',
+        ]);
+
         $this->assertDatabaseCount('daily_inspection', 0);
     }
 
@@ -111,11 +129,17 @@ class DailyInspectionTest extends TestCase
     {
         $user = User::where('username', 'karyawan')->firstOrFail();
         $payload = $this->validInspectionPayload();
-        $firstQuestion = InspectionQuestion::findOrFail($payload['answers'][0]['question_id']);
 
-        $response = $this->actingAs($user)->post(route('daily-inspections.store'), $payload);
+        $firstQuestion = InspectionQuestion::findOrFail(
+            $payload['answers'][0]['question_id']
+        );
 
-        $response->assertRedirect(route('daily-inspections.index'))->assertSessionHas('success');
+        $response = $this->actingAs($user)
+            ->post(route('daily-inspections.store'), $payload);
+
+        $response->assertRedirect(route('daily-inspections.index'))
+            ->assertSessionHas('success');
+
         $this->assertDatabaseHas('inspection_answer', [
             'inspection_question_id' => $firstQuestion->id,
             'question_snapshot' => $firstQuestion->question,
@@ -127,39 +151,65 @@ class DailyInspectionTest extends TestCase
     {
         $employee = User::where('username', 'karyawan')->firstOrFail();
         $other = User::where('username', 'hse')->firstOrFail();
+
         $payload = $this->validInspectionPayload();
-        $this->actingAs($other)->post(route('daily-inspections.store'), $payload)
+
+        $this->actingAs($other)
+            ->post(route('daily-inspections.store'), $payload)
             ->assertRedirect(route('daily-inspections.index'));
-        $this->actingAs($employee)->post(route('daily-inspections.store'), [
-            ...$payload, 'inspector_id' => $other->id, 'department_id' => $other->department_id,
+
+        $this->actingAs($employee)
+            ->post(route('daily-inspections.store'), [
+                ...$payload,
+                'inspector_id' => $other->id,
+                'department_id' => $other->department_id,
+                'role' => 'admin',
+            ])
+            ->assertRedirect(route('daily-inspections.index'));
+
+        $this->assertDatabaseHas('daily_inspection', [
+            'inspector_id' => $employee->id,
+            'department_id' => Department::where('code', 'HSE')->firstOrFail()->id,
+        ]);
+
+        $this->get(route('daily-inspections.index', [
+            'inspector_id' => $other->id,
             'role' => 'admin',
-        ])->assertRedirect(route('daily-inspections.index'));
-        $this->assertDatabaseHas('daily_inspection', ['inspector_id' => $employee->id, 'department_id' => $employee->department_id]);
-        $response = $this->get(route('daily-inspections.index', ['inspector_id' => $other->id, 'role' => 'admin']))
+        ]))
             ->assertOk()
             ->assertViewIs('daily-inspections.index')
-            ->assertViewHas('inspections', fn ($inspections) => $inspections->total() === 1 && $inspections->first()->inspector_id === $employee->id)
+            ->assertViewHas('inspections', fn ($inspections) =>
+                $inspections->total() === 1
+                && $inspections->first()->inspector_id === $employee->id
+            )
             ->assertViewHas('isAdmin', false);
+
         $this->actingAs(User::where('username', 'admin')->firstOrFail())
-            ->get(route('daily-inspections.index'))->assertOk()
+            ->get(route('daily-inspections.index'))
+            ->assertOk()
             ->assertViewIs('daily-inspections.index')
-            ->assertViewHas('inspections', fn ($inspections) => $inspections->total() === 2);
+            ->assertViewHas('inspections', fn ($inspections) =>
+                $inspections->total() === 2
+            );
     }
 
     private function validInspectionPayload(): array
     {
         $area = WorkArea::where('name', 'PIT/Front Loading')->firstOrFail();
+
         $answers = InspectionQuestion::whereBelongsTo($area)
             ->activeOrdered()
             ->get()
             ->map(fn (InspectionQuestion $question): array => [
-                'question_id' => $question->id,
+                'question_id' => (string) $question->id,
                 'answer' => 'yes',
-            ])->all();
+            ])
+            ->all();
 
         return [
             'work_area_id' => $area->id,
-            'shift_id' => Shift::firstOrFail()->id,
+            'shift_id' => Shift::where('code', 'PAGI')->firstOrFail()->id,
+            'pic_department_id' => Department::where('code', 'HSE')->firstOrFail()->id,
             'inspection_date' => now()->toDateString(),
             'answers' => $answers,
         ];
