@@ -961,6 +961,9 @@
             <div class="page-badge-label">ADMINISTRASI</div>
             <h1 class="page-title">Kelola karyawan</h1>
             <p class="page-subtitle">Atur departemen, status kepegawaian, dan akses akun karyawan.</p>
+            @can('manage-user-roles')
+                <a href="{{ route('admin.user-roles.index') }}">Kelola Role Pengguna</a>
+            @endcan
 
             <!-- 3 Summary Cards -->
             <div class="summary-grid">

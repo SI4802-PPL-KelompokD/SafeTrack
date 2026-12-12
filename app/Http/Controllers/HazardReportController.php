@@ -1,15 +1,18 @@
 <?php
 
 namespace App\Http\Controllers;
+
 use App\Http\Requests\DeleteHazardReportRequest;
 use App\Http\Requests\HazardReportFilterRequest;
 use App\Http\Requests\StoreHazardReportRequest;
+use App\Http\Requests\UpdateHazardStatusRequest;
 use App\Models\Department;
 use App\Models\HazardCategory;
 use App\Models\HazardPhoto;
 use App\Models\HazardReport;
 use App\Models\HazardResolution;
 use App\Services\AuditLogger;
+use App\Services\UpdateHazardStatus;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -96,6 +99,21 @@ class HazardReportController extends Controller
             'resolutionDenialMessage' => $resolutionAccess->message(),
             'hasPendingResolution' => $hazardReport->resolutions->contains('status', HazardResolution::STATUS_PENDING),
         ]);
+    }
+
+    public function updateStatus(
+        UpdateHazardStatusRequest $request,
+        HazardReport $hazardReport,
+        UpdateHazardStatus $updateHazardStatus,
+    ): RedirectResponse {
+        $updateHazardStatus->handle(
+            $hazardReport,
+            $request->user(),
+            $request->validated('status'),
+        );
+
+        return redirect()->route('hazards.show', $hazardReport)
+            ->with('success', 'Status laporan berhasil diperbarui.');
     }
 
     private function baseQuery()
@@ -237,6 +255,7 @@ class HazardReportController extends Controller
             ->route('hazards.create')
             ->with('success', 'Laporan bahaya berhasil dibuat.');
     }
+
     /** PBI-16 — Menghapus (soft delete) laporan bahaya. */
     public function destroy(
         DeleteHazardReportRequest $request,
@@ -308,7 +327,7 @@ class HazardReportController extends Controller
             );
         });
 
-                return redirect()
+        return redirect()
             ->route('hazards.index')
             ->with('success', 'Laporan bahaya berhasil dipulihkan.');
     }

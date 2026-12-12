@@ -7,6 +7,7 @@
         <testsuite name="PBI13 Browser">
             <file>tests/Browser/Pbi13HazardResolutionBrowserTest.php</file>
         </testsuite>
+        <testsuite name="PBI14 Browser"><file>tests/Browser/Pbi14HazardStatusBrowserTest.php</file></testsuite>
     </testsuites>
     <php>
         <env name="APP_ENV" value="testing" force="true"/>
