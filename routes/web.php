@@ -111,6 +111,8 @@ Route::middleware(['auth', 'active'])->group(function () {
         ->name('hazards.resolutions.create');
     Route::post('/laporan-bahaya/{hazardReport}/penyelesaian', [HazardResolutionController::class, 'store'])
         ->name('hazards.resolutions.store');
+    Route::patch('/laporan-bahaya/{hazardReport}/penyelesaian/{resolution}/verifikasi', [HazardResolutionController::class, 'verify'])
+        ->scopeBindings()->name('hazards.resolutions.verify');
     Route::get('/laporan-bahaya/{hazardReport}/foto/{photo}', [HazardPhotoController::class, 'hazard'])
         ->withTrashed()->name('hazards.photos.show');
     Route::get('/laporan-bahaya/{hazardReport}/bukti/{photo}', [HazardPhotoController::class, 'resolution'])
