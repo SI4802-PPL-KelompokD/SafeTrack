@@ -18,8 +18,10 @@ use App\Http\Controllers\PasswordResetController;
 use App\Http\Controllers\PenggunaController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\RegisterController;
+use App\Http\Controllers\RewardNonHseController;
 use App\Http\Controllers\SapController;
 use App\Http\Controllers\ShiftController;
+use App\Http\Controllers\TargetHseController;
 use App\Http\Controllers\UserRoleController;
 use App\Http\Controllers\WorkAreaController;
 use App\Http\Middleware\RequireAdminActionIdentity;
@@ -129,6 +131,16 @@ Route::middleware(['auth', 'active'])->group(function () {
         // PBI-23: Perhitungan ulang SAP khusus admin
         Route::post('/sap/recalculate', [SapController::class, 'recalculate'])
             ->name('sap.recalculate');
+
+        Route::prefix('sap/aturan-konversi')->name('sap.aturan-konversi.')->group(function () {
+            Route::view('/', 'sap.aturan-konversi.index')->name('index');
+            Route::apiResource('reward', RewardNonHseController::class)
+                ->where(['reward' => '[0-9]+']);
+            Route::apiResource('target-hse', TargetHseController::class)
+                ->parameters(['target-hse' => 'targetHse'])
+                ->where(['targetHse' => '[0-9]+']);
+        });
+
         // PBI-16 Penghapusan dan pemulihan laporan bahaya.
         Route::delete('/laporan-bahaya/{hazardReport}', [HazardReportController::class, 'destroy'])
             ->name('hazards.destroy');
