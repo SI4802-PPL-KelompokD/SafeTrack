@@ -125,6 +125,11 @@
         @endforeach
     @endforeach
 </section>
+@else
+<section class="panel" id="inspection-findings">
+    <div class="panel-head"><div><h2>Temuan dan tindak lanjut</h2></div></div>
+    <p style="padding:0 22px 22px;color:#64748b;">Tidak ditemukan kondisi tidak aman pada inspeksi ini.</p>
+</section>
 @endif
 
 @if($inspection->review_notes)
