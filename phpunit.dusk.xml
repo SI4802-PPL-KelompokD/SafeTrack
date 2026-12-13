@@ -11,6 +11,9 @@
         <testsuite name="PBI15 Browser">
             <file>tests/Browser/Pbi15HazardResolutionBrowserTest.php</file>
         </testsuite>
+        <testsuite name="PBI22 Browser">
+            <file>tests/Browser/Pbi22AturanKonversiBrowserTest.php</file>
+        </testsuite>
     </testsuites>
     <php>
         <env name="APP_ENV" value="testing" force="true"/>

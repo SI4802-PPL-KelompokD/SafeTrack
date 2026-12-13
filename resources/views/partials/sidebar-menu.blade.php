@@ -31,6 +31,7 @@
         $navigationGroups['Administrasi'] = [
             ['Kelola Karyawan', 'admin.pengguna.index', ['admin.pengguna.*'], 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M22 21v-2a4 4 0 0 0-3-3.9 M16 3.1a4 4 0 0 1 0 7.8'],
             ['Data Master', 'admin.data-master', ['admin.data-master', 'shifts.*', 'admin.departments.*', 'admin.work-areas.*'], 'M20 6c0 2-3.6 3-8 3S4 8 4 6s3.6-3 8-3 8 1 8 3Z M4 6v12c0 2 3.6 3 8 3s8-1 8-3V6 M4 12c0 2 3.6 3 8 3s8-1 8-3'],
+            ['Aturan Konversi Poin dan Reward', 'sap.aturan-konversi.index', ['sap.aturan-konversi.*'], 'M8 6h13 M8 12h13 M8 18h13 M3 6h1 M3 12h1 M3 18h1'],
             ['Ekspor Laporan', 'admin.exports.index', ['admin.exports.*'], 'M3 16v5h18v-5 M12 3v13 M7 11l5 5 5-5'],
             ['Jejak Audit', 'audit.index', ['audit.*'], 'M12 6v6h5 M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z'],
         ];
@@ -50,6 +51,7 @@
                 <a @if ($routeName) href="{{ route($routeName) }}" @else aria-disabled="true" title="{{ $unavailableReason }}" @endif
                    class="{{ $linkClass }} {{ $isCurrentPage ? $activeClass : '' }}"
                    @if ($isCurrentPage) aria-current="page" @endif
+                   @if ($routeName === 'sap.aturan-konversi.index') dusk="aturan-konversi-menu" @endif
                    @if (! $routeName) style="cursor:default;opacity:.65;" @endif>
                     <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7">
                         <path stroke-linecap="round" stroke-linejoin="round" d="{{ $iconPath }}" />
