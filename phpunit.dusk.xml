@@ -7,10 +7,14 @@
         <testsuite name="PBI13 Browser">
             <file>tests/Browser/Pbi13HazardResolutionBrowserTest.php</file>
         </testsuite>
+        <testsuite name="PBI14 Browser"><file>tests/Browser/Pbi14HazardStatusBrowserTest.php</file></testsuite>
+        <testsuite name="PBI15 Browser">
+            <file>tests/Browser/Pbi15HazardResolutionBrowserTest.php</file>
+        </testsuite>
     </testsuites>
     <php>
         <env name="APP_ENV" value="testing" force="true"/>
-        <env name="APP_URL" value="http://127.0.0.1:8019" force="true"/>
+        <env name="APP_URL" value="http://127.0.0.1:8019"/>
         <env name="DB_CONNECTION" value="mysql" force="true"/>
         <env name="DB_DATABASE" value="safetrack_dusk" force="true"/>
         <env name="DB_URL" value="" force="true"/>

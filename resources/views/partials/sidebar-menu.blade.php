@@ -1,9 +1,12 @@
+
 @php
     $navigationIsAdmin = auth()->user()?->can('manage-administration') ?? false;
     $linkClass = $linkClass ?? 'sidebar-link';
     $labelClass = $labelClass ?? 'nav-section-title';
     $listClass = $listClass ?? 'sidebar-menu';
     $activeClass = $activeClass ?? 'active';
+
+    $unreadNotificationCount = auth()->user()?->unreadNotifications()->count() ?? 0;
 
     $mainItems = [
         ['Ringkasan', 'dashboard', ['dashboard'], 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z'],
@@ -13,10 +16,12 @@
     ];
 
     if ($navigationIsAdmin) {
-        $mainItems[] = ['Pencapaian SAP', 'sap.index', ['sap.*'], 'm12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9L12 3Z'];
+        $mainItems[] = ['Pencapaian SAP', 'sap.index', ['sap.index'], 'm12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9L12 3Z'];
+    } else {
+        $mainItems[] = ['Pencapaian SAP', 'sap.mine', ['sap.mine'], 'm12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9L12 3Z'];
     }
 
-    $mainItems[] = ['Notifikasi', null, [], 'M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9 M10 21h4'];
+    $mainItems[] = ['Notifikasi', 'notifications.index', ['notifications.*'], 'M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9 M10 21h4'];
 
     $navigationGroups = [
         'Utama' => $mainItems,
@@ -26,8 +31,8 @@
         $navigationGroups['Administrasi'] = [
             ['Kelola Karyawan', 'admin.pengguna.index', ['admin.pengguna.*'], 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M22 21v-2a4 4 0 0 0-3-3.9 M16 3.1a4 4 0 0 1 0 7.8'],
             ['Data Master', 'admin.data-master', ['admin.data-master', 'shifts.*', 'admin.departments.*', 'admin.work-areas.*'], 'M20 6c0 2-3.6 3-8 3S4 8 4 6s3.6-3 8-3 8 1 8 3Z M4 6v12c0 2 3.6 3 8 3s8-1 8-3V6 M4 12c0 2 3.6 3 8 3s8-1 8-3'],
-            ['Ekspor Laporan', null, [], 'M3 16v5h18v-5 M12 3v13 M7 11l5 5 5-5'],
-            ['Jejak Audit', null, [], 'M12 6v6h5 M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z'],
+            ['Ekspor Laporan', 'admin.exports.index', ['admin.exports.*'], 'M3 16v5h18v-5 M12 3v13 M7 11l5 5 5-5'],
+            ['Jejak Audit', 'audit.index', ['audit.*'], 'M12 6v6h5 M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z'],
         ];
     }
 @endphp
@@ -49,9 +54,17 @@
                     <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7">
                         <path stroke-linecap="round" stroke-linejoin="round" d="{{ $iconPath }}" />
                     </svg>
+
                     <span>{{ $label }}</span>
+
+                    @if ($label === 'Notifikasi' && $unreadNotificationCount > 0)
+                        <span class="badge" dusk="notification-count">
+                            {{ $unreadNotificationCount }}
+                        </span>
+                    @endif
                 </a>
             </li>
         @endforeach
     </ul>
 @endforeach
+

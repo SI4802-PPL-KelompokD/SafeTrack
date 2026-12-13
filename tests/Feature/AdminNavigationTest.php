@@ -35,13 +35,14 @@ class AdminNavigationTest extends TestCase
             'Pencapaian SAP' => 'sap.index',
             'Kelola Karyawan' => 'admin.pengguna.index',
             'Data Master' => 'admin.data-master',
+            'Ekspor Laporan' => 'admin.exports.index',
         ] as $label => $destination) {
             $links = $sidebar->query('//aside//a[span[normalize-space(.)="'.$label.'"]]');
             $this->assertCount(1, $links, $label);
             $this->assertSame(route($destination), $links->item(0)->getAttribute('href'), $label);
         }
 
-        foreach (['Safety Talk', 'Notifikasi', 'Ekspor Laporan', 'Jejak Audit'] as $label) {
+        foreach (['Safety Talk', 'Notifikasi', 'Jejak Audit'] as $label) {
             $links = $sidebar->query('//aside//a[span[normalize-space(.)="'.$label.'"]]');
             $this->assertCount(1, $links, $label);
             $this->assertSame('true', $links->item(0)->getAttribute('aria-disabled'), $label);

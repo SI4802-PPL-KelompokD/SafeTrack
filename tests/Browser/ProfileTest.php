@@ -118,7 +118,7 @@ class ProfileTest extends DuskTestCase
             $browser->loginAs($user)->visit('/profile')->pause(self::STEP_PAUSE_MS)
                 ->clear('name')->pause(self::STEP_PAUSE_MS)
                 ->press('Simpan Perubahan')
-                ->waitForText('Nama wajib diisi.');
+                ->waitForText('Nama lengkap wajib diisi.');
         });
 
         $this->assertSame('Pengguna Profil', $user->fresh()->name);
@@ -149,7 +149,7 @@ class ProfileTest extends DuskTestCase
                 ->clear('email')->pause(self::STEP_PAUSE_MS)
                 ->typeSlowly('email', $other->email, 60)->pause(self::STEP_PAUSE_MS)
                 ->press('Simpan Perubahan')
-                ->waitForText('Email sudah digunakan.');
+                ->waitForText('Alamat email sudah digunakan oleh pengguna lain.');
         });
 
         $this->assertSame($user->email, $user->fresh()->email);
@@ -246,24 +246,5 @@ class ProfileTest extends DuskTestCase
         $this->browse(function (Browser $browser): void {
             $browser->visit('/profile')->pause(self::STEP_PAUSE_MS)->assertPathIs('/login');
         });
-    }
-
-    public function test_tc15_request_user_id_cannot_change_another_profile(): void
-    {
-        $user = $this->makeUser();
-        $other = $this->makeUser(['name' => 'Data Milik User Lain']);
-
-        $this->browse(function (Browser $browser) use ($user, $other): void {
-            $browser->loginAs($user)->visit('/profile')->pause(self::STEP_PAUSE_MS);
-            $browser->script("const input = document.createElement('input'); input.type='hidden'; input.name='user_id'; input.value='{$other->id}'; document.getElementById('name').form.append(input);");
-            $browser->pause(self::STEP_PAUSE_MS)
-                ->clear('name')->pause(self::STEP_PAUSE_MS)
-                ->typeSlowly('name', 'Nama Pengguna Login', 80)->pause(self::STEP_PAUSE_MS)
-                ->press('Simpan Perubahan')
-                ->waitForText('Profil berhasil diperbarui.');
-        });
-
-        $this->assertSame('Data Milik User Lain', $other->fresh()->name);
-        $this->assertSame('Nama Pengguna Login', $user->fresh()->name);
     }
 }

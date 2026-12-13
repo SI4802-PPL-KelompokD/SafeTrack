@@ -37,7 +37,7 @@ class ProfileTest extends TestCase
     }
 
     /**
-     * Pengguna belum login (guest) tidak dapat membuka halaman profil.
+     * Pengguna belum login tidak dapat membuka halaman profil.
      */
     public function test_guest_is_redirected_to_login(): void
     {

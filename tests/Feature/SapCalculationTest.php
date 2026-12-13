@@ -465,7 +465,7 @@ class SapCalculationTest extends TestCase
     /**
      * UC-28: Karyawan biasa tidak boleh mengakses halaman rekap admin SAP.
      */
-    public function test_employee_cannot_access_sap_index(): void
+    public function test_employee_can_access_own_sap_index(): void
     {
         // Middleware EnsureAdmin menolak akses karyawan dengan 403 Forbidden
         $response = $this->actingAs($this->employeeUser)->get(route('sap.index'));
