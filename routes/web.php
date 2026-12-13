@@ -3,6 +3,7 @@
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\DailyInspectionController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\DataExportController;
 use App\Http\Controllers\DepartmentController;
 use App\Http\Controllers\HazardPhotoController;
 use App\Http\Controllers\HazardReportController;
@@ -154,6 +155,10 @@ Route::middleware(['auth', 'active'])->group(function () {
             Route::put('pengguna/{pengguna}', [PenggunaController::class, 'update'])->name('pengguna.update');
             Route::delete('pengguna/{pengguna}', [PenggunaController::class, 'destroy'])->name('pengguna.destroy');
             Route::post('pengguna/{pengguna}/reset-password', [PenggunaController::class, 'resetPassword'])->name('pengguna.reset-password');
+
+            // PBI-28: Export Data ke Excel (.xlsx)
+            Route::get('exports', [DataExportController::class, 'index'])->name('exports.index');
+            Route::post('exports/download', [DataExportController::class, 'download'])->name('exports.download');
         });
 
         Route::prefix('admin')->name('admin.')->middleware(RequireAdminActionIdentity::class)->group(function () {
