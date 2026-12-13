@@ -10,17 +10,19 @@ class HazardResolution extends Model
 {
     public const STATUS_PENDING = 'pending';
 
+    public const STATUS_ACCEPTED = 'accepted';
+
     public const STATUS_REJECTED = 'rejected';
 
     public const STATUS_LABELS = [
         self::STATUS_PENDING => 'Menunggu Verifikasi',
-        'accepted' => 'Diterima',
+        self::STATUS_ACCEPTED => 'Diterima',
         self::STATUS_REJECTED => 'Ditolak',
     ];
 
     public const STATUS_BADGES = [
         self::STATUS_PENDING => 'amber',
-        'accepted' => 'green',
+        self::STATUS_ACCEPTED => 'green',
         self::STATUS_REJECTED => 'red',
     ];
 

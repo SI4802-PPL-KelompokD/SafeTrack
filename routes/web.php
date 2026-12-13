@@ -3,6 +3,7 @@
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\DailyInspectionController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\DataExportController;
 use App\Http\Controllers\DepartmentController;
 use App\Http\Controllers\HazardAuditController;
 use App\Http\Controllers\HazardPhotoController;
@@ -19,9 +20,9 @@ use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\RegisterController;
 use App\Http\Controllers\SapController;
 use App\Http\Controllers\ShiftController;
+use App\Http\Controllers\UserRoleController;
 use App\Http\Controllers\WorkAreaController;
 use App\Http\Middleware\RequireAdminActionIdentity;
-use App\Models\User;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Route;
 
@@ -40,17 +41,10 @@ Route::get('/', function () {
     return redirect()->route('dashboard');
 });
 
-// Shortcut Dev: Akses langsung sebagai Admin (Kelola Departemen) saat login dalam pengembangan
+// Shortcut administrasi mengikuti identitas dan izin akun yang sedang login.
 Route::get('/dev-login', function () {
-    $admin = User::where('username', 'admin')->first();
-    if ($admin) {
-        Auth::login($admin);
-
-        return redirect()->route('admin.departments.index');
-    }
-
-    return 'User admin belum ada. Jalankan: php artisan db:seed --class=DemoSeeder';
-})->name('dev.login');
+    return redirect()->route('admin.departments.index');
+})->middleware(['auth', 'active', 'admin'])->name('dev.login');
 
 // Guest Authentication Routes (UC-01 Registrasi, UC-02 Login)
 Route::middleware('guest')->group(function () {
@@ -74,14 +68,13 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::put('/profile', [ProfileController::class, 'update'])->name('profile.update');
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
-        // PBI-27 Kelola Notifikasi
+    // PBI-27 Kelola Notifikasi
     Route::get('/notifikasi', [NotificationController::class, 'index'])
         ->name('notifications.index');
     Route::patch('/notifikasi/baca-semua', [NotificationController::class, 'markAllAsRead'])
         ->name('notifications.read-all');
     Route::patch('/notifikasi/{notification}/baca', [NotificationController::class, 'markAsRead'])
         ->name('notifications.read');
-
 
     Route::get('/pencapaian-sap', [SapController::class, 'mine'])->name('sap.mine');
 
@@ -114,15 +107,18 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::post('/laporan-bahaya', [HazardReportController::class, 'store'])->name('hazards.store');
     Route::get('/laporan-bahaya/{hazardReport}', [HazardReportController::class, 'show'])
         ->withTrashed()->name('hazards.show');
+    Route::patch('/laporan-bahaya/{hazardReport}/status', [HazardReportController::class, 'updateStatus'])
+        ->name('hazards.status.update');
     Route::get('/laporan-bahaya/{hazardReport}/penyelesaian', [HazardResolutionController::class, 'create'])
         ->name('hazards.resolutions.create');
     Route::post('/laporan-bahaya/{hazardReport}/penyelesaian', [HazardResolutionController::class, 'store'])
         ->name('hazards.resolutions.store');
+    Route::patch('/laporan-bahaya/{hazardReport}/penyelesaian/{resolution}/verifikasi', [HazardResolutionController::class, 'verify'])
+        ->scopeBindings()->name('hazards.resolutions.verify');
     Route::get('/laporan-bahaya/{hazardReport}/foto/{photo}', [HazardPhotoController::class, 'hazard'])
         ->withTrashed()->name('hazards.photos.show');
     Route::get('/laporan-bahaya/{hazardReport}/bukti/{photo}', [HazardPhotoController::class, 'resolution'])
         ->withTrashed()->name('hazards.resolution-photos.show');
-
 
     // Admin & Super Admin Only Routes
     Route::middleware('admin')->group(function () {
@@ -153,11 +149,20 @@ Route::middleware(['auth', 'active'])->group(function () {
         });
 
         Route::prefix('admin')->name('admin.')->group(function () {
+            Route::middleware('can:manage-user-roles')->group(function () {
+                Route::get('role-pengguna', [UserRoleController::class, 'index'])->name('user-roles.index');
+                Route::patch('role-pengguna/{user}', [UserRoleController::class, 'update'])->name('user-roles.update');
+            });
+
             // Pengguna Management
             Route::get('pengguna', [PenggunaController::class, 'index'])->name('pengguna.index');
             Route::put('pengguna/{pengguna}', [PenggunaController::class, 'update'])->name('pengguna.update');
             Route::delete('pengguna/{pengguna}', [PenggunaController::class, 'destroy'])->name('pengguna.destroy');
             Route::post('pengguna/{pengguna}/reset-password', [PenggunaController::class, 'resetPassword'])->name('pengguna.reset-password');
+
+            // PBI-28: Export Data ke Excel (.xlsx)
+            Route::get('exports', [DataExportController::class, 'index'])->name('exports.index');
+            Route::post('exports/download', [DataExportController::class, 'download'])->name('exports.download');
         });
 
         Route::prefix('admin')->name('admin.')->middleware(RequireAdminActionIdentity::class)->group(function () {
