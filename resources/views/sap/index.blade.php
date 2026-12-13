@@ -743,6 +743,7 @@
                     <h1 class="page-title">Pencapaian SAP Karyawan</h1>
                     <p class="page-desc">Rekapitulasi otomatis dan perhitungan poin keaktifan K3 bulanan dari Hazard Report, Inspeksi, Safety Talk, dan Resolusi.</p>
                 </div>
+                @unless ($dataError)
                 <div style="text-align:right;font-size:12.5px;color:var(--text-muted);margin-top:8px;">
                     <span style="font-weight:600;">Terakhir diperbarui:</span>
                     @if ($lastUpdatedAt)
@@ -751,6 +752,7 @@
                         <span id="lastUpdatedLabel" style="color:var(--text-light);font-style:italic;">belum pernah diperbarui</span>
                     @endif
                 </div>
+                @endunless
             </div>
 
             <!-- Filter & Action Card -->
@@ -766,7 +768,7 @@
                     </select>
 
                     <select name="year" class="filter-select" id="selectYear">
-                        @for ($y = Carbon\Carbon::now()->year + 1; $y >= Carbon\Carbon::now()->year - 2; $y--)
+                        @for ($y = 2050; $y >= 2000; $y--)
                             <option value="{{ $y }}" {{ $selectedYear === $y ? 'selected' : '' }}>
                                 {{ $y }}
                             </option>
@@ -797,6 +799,7 @@
                 </form>
             </div>
 
+            @unless ($dataError)
             <!-- Stats Grid -->
             <div class="stats-grid">
                 <div class="stat-card">
@@ -847,6 +850,8 @@
                     </div>
                 </div>
             </div>
+
+            @endunless
 
             <!-- Top 3 Non-HSE Table Card -->
             <div class="table-card">
@@ -974,15 +979,13 @@
 
                 @if ($dataError)
                     <div class="empty-state"><h3 class="empty-title">Data pencapaian tidak tersedia</h3></div>
-                @elseif (! $hasTargetData)
-                    <div class="empty-state" id="sapTargetsEmpty">
+                @elseif (! $hasTargetData || $hseRows->isEmpty())
+                    <div class="empty-state" id="{{ $hasTargetData ? 'hseHistoryEmpty' : 'sapTargetsEmpty' }}">
                         <h3 class="empty-title">Belum terdapat data pencapaian untuk periode ini</h3>
                     </div>
-                @elseif ($hseRows->isEmpty())
-                    <div class="empty-state" id="hseHistoryEmpty">
-                        <h3 class="empty-title">Belum ada data pencapaian HSE untuk periode ini</h3>
-                    </div>
-                @else
+                @endif
+
+                @if (! $dataError && $hseRows->isNotEmpty())
                     <div style="overflow-x:auto;">
                         <table class="data-table" id="hseAchievementTable">
                             <thead>
@@ -992,6 +995,7 @@
                                     <th style="text-align:center;">Hazard (aktual / target)</th>
                                     <th style="text-align:center;">Inspeksi (aktual / target)</th>
                                     <th style="text-align:center;">Safety Talk (aktual / target)</th>
+                                    <th style="text-align:center;">Pencapaian</th>
                                     <th style="text-align:center;">Total Poin SAP</th>
                                     <th style="text-align:center;">Status Target Bulanan</th>
                                 </tr>
@@ -1003,21 +1007,31 @@
                                         <td><span class="badge-dept">{{ $row['department'] }}</span></td>
                                         @foreach (['hazard', 'inspection', 'safety_talk'] as $activity)
                                             <td style="text-align:center;" data-col="{{ $activity }}">
-                                                <strong>{{ $row[$activity]['actual'] }} / {{ $row[$activity]['target'] ?? '-' }}</strong>
+                                                <strong>{{ $row[$activity]['actual'] ?? '-' }} / {{ $row[$activity]['target'] ?? '-' }}</strong>
                                                 <div style="font-size:12px;color:var(--text-muted);">
                                                     @if ($row[$activity]['percentage'] === null)
                                                         -
                                                     @else
-                                                        {{ number_format($row[$activity]['percentage'], 1) }}%
-                                                        @if ($row[$activity]['remaining'] !== null)
-                                                            &middot; sisa {{ $row[$activity]['remaining'] }}
-                                                        @endif
+                                                        {{ number_format($row[$activity]['percentage'], 2, ',', '.') }}%
+                                                        &middot; sisa {{ $row[$activity]['remaining'] }}
                                                     @endif
                                                 </div>
                                             </td>
                                         @endforeach
                                         <td style="text-align:center;">
-                                            <span class="badge-points">{{ $row['total_points'] ?? 0 }} pts</span>
+                                            @if (! $row['has_data'] || ! $row['has_target'])
+                                                <span>Belum terdapat data pencapaian</span>
+                                            @endif
+                                            @if ($row['percentage'] !== null)
+                                                <strong>{{ number_format($row['percentage'], 2, ',', '.') }}%</strong>
+                                            @endif
+                                        </td>
+                                        <td style="text-align:center;">
+                                            @if ($row['has_data'])
+                                                <span class="badge-points">{{ $row['total_points'] }} pts</span>
+                                            @else
+                                                -
+                                            @endif
                                         </td>
                                         <td style="text-align:center;">
                                             @php
