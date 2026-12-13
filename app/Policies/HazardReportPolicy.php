@@ -31,6 +31,11 @@ class HazardReportPolicy
         return Response::allow();
     }
 
+    public function verifyResolution(User $user, HazardReport $report): Response
+    {
+        return $this->updateStatus($user, $report);
+    }
+
     public function submitResolution(User $user, HazardReport $report, ?string $clientRequestId = null): Response
     {
         $visibility = $this->view($user, $report);

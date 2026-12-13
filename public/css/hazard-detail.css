@@ -282,8 +282,20 @@
 }
 .hazard-resolution + .hazard-resolution,
 .hazard-resolution .hazard-facts,
-.hazard-resolution .hazard-copy {
+.hazard-resolution .hazard-copy,
+.hazard-verification {
     margin-top: 12px;
+}
+.hazard-review-notes {
+    grid-column: 1 / -1;
+    overflow-wrap: anywhere;
+}
+.hazard-review-notes dd {
+    white-space: pre-wrap;
+}
+.hazard-verification .form-actions {
+    flex-wrap: wrap;
+    gap: 8px;
 }
 .hazard-history {
     list-style: none;
