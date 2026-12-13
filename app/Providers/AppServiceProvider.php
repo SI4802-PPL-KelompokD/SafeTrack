@@ -7,6 +7,7 @@ use App\Models\HazardReport;
 use App\Models\HazardResolution;
 use App\Models\SafetyTalk;
 use App\Models\User;
+use App\Observers\AutomaticNotificationObserver;
 use App\Observers\DailyInspectionObserver;
 use App\Observers\HazardReportObserver;
 use App\Observers\HazardResolutionObserver;
@@ -46,5 +47,8 @@ class AppServiceProvider extends ServiceProvider
         DailyInspection::observe(DailyInspectionObserver::class);
         SafetyTalk::observe(SafetyTalkObserver::class);
         HazardResolution::observe(HazardResolutionObserver::class);
+        HazardReport::observe(AutomaticNotificationObserver::class);
+        HazardResolution::observe(AutomaticNotificationObserver::class);
+        DailyInspection::observe(AutomaticNotificationObserver::class);
     }
 }
