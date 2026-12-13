@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\AuditLogger;
 use App\Support\IdFormat;
 use Database\Factories\HazardReportFactory;
 use Illuminate\Database\Eloquent\Builder;
@@ -59,6 +60,26 @@ class HazardReport extends Model
     protected $table = 'hazard_reports';
 
     protected $guarded = ['id'];
+
+    protected function performUpdate(Builder $query): bool
+    {
+        $actor = auth()->user();
+
+        if (! $this->isDirty('status') || ! $actor instanceof User) {
+            return parent::performUpdate($query);
+        }
+
+        return $this->getConnection()->transaction(function () use ($query, $actor): bool {
+            $before = $this->newModelQuery()->lockForUpdate()->findOrFail($this->getKey())->status;
+            $saved = parent::performUpdate($query);
+
+            if ($saved && $this->isDirty('status') && $before !== $this->status) {
+                app(AuditLogger::class)->log($actor, 'ubah', $this, ['status' => $before], ['status' => $this->status]);
+            }
+
+            return $saved;
+        });
+    }
 
     protected function casts(): array
     {

@@ -5,6 +5,7 @@ use App\Http\Controllers\DailyInspectionController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DataExportController;
 use App\Http\Controllers\DepartmentController;
+use App\Http\Controllers\HazardAuditController;
 use App\Http\Controllers\HazardPhotoController;
 use App\Http\Controllers\HazardReportController;
 use App\Http\Controllers\HazardResolutionController;
@@ -121,6 +122,9 @@ Route::middleware(['auth', 'active'])->group(function () {
 
     // Admin & Super Admin Only Routes
     Route::middleware('admin')->group(function () {
+        Route::get('/jejak-audit', [HazardAuditController::class, 'index'])->name('audit.index');
+        Route::get('/jejak-audit/{id}', [HazardAuditController::class, 'show'])->whereNumber('id')->name('audit.show');
+
         Route::get('/sap', [SapController::class, 'index'])->name('sap.index');
         // PBI-23: Perhitungan ulang SAP khusus admin
         Route::post('/sap/recalculate', [SapController::class, 'recalculate'])
