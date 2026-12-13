@@ -932,18 +932,13 @@
             @endif
 
             <!-- Flash Error Notification -->
-            @if (isset($errors) && $errors->any())
+            @if (session('error'))
                 <div class="alert-box error" role="alert">
                     <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z" />
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m0 3h.008M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
                     </svg>
                     <div>
-                        <strong>Terdapat kesalahan pada input form:</strong>
-                        <ul style="margin-top: 4px; margin-left: 18px;">
-                            @foreach ($errors->all() as $error)
-                                <li>{{ $error }}</li>
-                            @endforeach
-                        </ul>
+                        <strong>Gagal!</strong> {{ session('error') }}
                     </div>
                 </div>
             @endif
@@ -1027,7 +1022,7 @@
                                 type="file"
                                 id="profile_photo"
                                 name="profile_photo"
-                                accept="image/jpeg,image/png,image/webp"
+                                accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
                             >
                         </div>
                         <div class="form-hint-text">JPG/PNG/WebP, maksimal 2 MB.</div>
@@ -1163,7 +1158,9 @@
 <script>
     document.addEventListener('DOMContentLoaded', function () {
         const photoInput = document.getElementById('profile_photo');
+        const removePhotoCheckbox = document.getElementById('remove_photo');
         const imgPreview = document.getElementById('avatarImagePreview');
+        const originalPhotoSrc = imgPreview ? imgPreview.src : null;
         const initialsText = document.getElementById('avatarInitialsText');
         const nameInput = document.getElementById('name');
         const displayName = document.getElementById('displayProfileName');
@@ -1172,30 +1169,76 @@
         if (photoInput) {
             photoInput.addEventListener('change', function (e) {
                 const file = e.target.files && e.target.files[0];
+
                 if (file) {
-                    // Validasi ukuran sisi klien (maksimal 2MB)
+                    // Validasi ukuran maksimal 2 MB
                     if (file.size > 2 * 1024 * 1024) {
                         alert('Ukuran file foto profil melebihi batas maksimal 2 MB.');
                         photoInput.value = '';
                         return;
                     }
 
+                    if (removePhotoCheckbox) {
+                        removePhotoCheckbox.checked = false;
+                    }
+
                     const reader = new FileReader();
+
                     reader.onload = function (event) {
                         if (imgPreview) {
                             imgPreview.src = event.target.result;
                             imgPreview.style.display = 'block';
                         }
+
                         if (initialsText) {
                             initialsText.style.display = 'none';
                         }
                     };
+
                     reader.readAsDataURL(file);
                 }
             });
         }
 
-        // Live update nama pada header kartu saat user mengetik
+        // Live preview saat checkbox hapus foto berubah
+        if (removePhotoCheckbox) {
+            removePhotoCheckbox.addEventListener('change', function () {
+                if (this.checked) {
+                    if (photoInput) {
+                        photoInput.value = '';
+                    }
+
+                    if (imgPreview) {
+                        imgPreview.style.display = 'none';
+                    }
+
+                    if (initialsText) {
+                        initialsText.style.display = 'block';
+                    }
+                } else {
+                    if (originalPhotoSrc) {
+                        if (imgPreview) {
+                            imgPreview.src = originalPhotoSrc;
+                            imgPreview.style.display = 'block';
+                        }
+
+                        if (initialsText) {
+                            initialsText.style.display = 'none';
+                        }
+                    } else {
+                        if (imgPreview) {
+                            imgPreview.style.display = 'none';
+                        }
+
+                        if (initialsText) {
+                            initialsText.style.display = 'block';
+                        }
+                    }
+                }
+            });
+        }
+
+        // Live update nama pada header kartu
         if (nameInput && displayName) {
             nameInput.addEventListener('input', function () {
                 const trimmed = nameInput.value.trim();
