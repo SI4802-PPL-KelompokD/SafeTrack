@@ -7,11 +7,11 @@ use ZipArchive;
 
 /**
  * Generator file Microsoft Excel (.xlsx) berbasis OOXML (ZipArchive) tanpa dependensi eksternal.
- * Menghasilkan workbook .xlsx valid dengan header bergaya Navy SafeTrack, border rapi,
- * auto-width kolom, serta escaping XML yang aman.
  */
 class XlsxWorkbookWriter
 {
+    private const XML_HEADER = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+
     /**
      * Membuat file .xlsx sementara dan mengembalikan path absolutnya.
      *
@@ -20,42 +20,51 @@ class XlsxWorkbookWriter
      */
     public function write(string $sheetName, array $headers, array $rows): string
     {
+        $filePath = $this->prepareExportPath();
+        $zip = $this->openArchive($filePath);
+
+        $zip->addFromString('[Content_Types].xml', $this->buildContentTypesXml());
+        $zip->addFromString('_rels/.rels', $this->buildRootRelsXml());
+        $zip->addFromString('xl/workbook.xml', $this->buildWorkbookXml($this->sanitizeSheetName($sheetName)));
+        $zip->addFromString('xl/_rels/workbook.xml.rels', $this->buildWorkbookRelsXml());
+        $zip->addFromString('xl/styles.xml', $this->buildStylesXml());
+        $zip->addFromString('xl/worksheets/sheet1.xml', $this->buildWorksheetXml($headers, $rows));
+
+        $this->finalizeArchive($zip, $filePath);
+
+        return $filePath;
+    }
+
+    private function prepareExportPath(): string
+    {
         if (! class_exists(ZipArchive::class)) {
             throw new RuntimeException('Ekstensi PHP ZipArchive tidak tersedia untuk membuat file .xlsx.');
         }
 
-        $safeSheetName = $this->sanitizeSheetName($sheetName);
         $tempDir = storage_path('app/private/exports');
-
         if (! is_dir($tempDir) && ! @mkdir($tempDir, 0755, true) && ! is_dir($tempDir)) {
             throw new RuntimeException('Gagal menyiapkan direktori sementara ekspor Excel.');
         }
 
-        $filePath = $tempDir . DIRECTORY_SEPARATOR . 'export_' . uniqid('', true) . '.xlsx';
+        return $tempDir . DIRECTORY_SEPARATOR . 'export_' . uniqid('', true) . '.xlsx';
+    }
 
+    private function openArchive(string $filePath): ZipArchive
+    {
         $zip = new ZipArchive();
         if ($zip->open($filePath, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
             throw new RuntimeException('Gagal membuat arsip file Excel (.xlsx).');
         }
 
-        $zip->addFromString('[Content_Types].xml', $this->buildContentTypesXml());
-        $zip->addFromString('_rels/.rels', $this->buildRootRelsXml());
-        $zip->addFromString('xl/workbook.xml', $this->buildWorkbookXml($safeSheetName));
-        $zip->addFromString('xl/_rels/workbook.xml.rels', $this->buildWorkbookRelsXml());
-        $zip->addFromString('xl/styles.xml', $this->buildStylesXml());
-        $zip->addFromString('xl/worksheets/sheet1.xml', $this->buildWorksheetXml($headers, $rows));
+        return $zip;
+    }
 
-        if (! $zip->close()) {
+    private function finalizeArchive(ZipArchive $zip, string $filePath): void
+    {
+        if (! $zip->close() || ! is_file($filePath) || filesize($filePath) === 0) {
             @unlink($filePath);
             throw new RuntimeException('Gagal menyelesaikan penulisan file Excel (.xlsx).');
         }
-
-        if (! is_file($filePath) || filesize($filePath) === 0) {
-            @unlink($filePath);
-            throw new RuntimeException('File Excel (.xlsx) yang dihasilkan kosong atau tidak valid.');
-        }
-
-        return $filePath;
     }
 
     private function sanitizeSheetName(string $name): string
@@ -63,16 +72,12 @@ class XlsxWorkbookWriter
         $clean = preg_replace('/[\\\\\/\?\*\:\[\]]+/', ' ', trim($name)) ?? 'Data';
         $clean = trim(preg_replace('/\s+/', ' ', $clean) ?? 'Data');
 
-        if ($clean === '') {
-            $clean = 'Data';
-        }
-
-        return mb_substr($clean, 0, 31);
+        return mb_substr($clean === '' ? 'Data' : $clean, 0, 31);
     }
 
     private function buildContentTypesXml(): string
     {
-        return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        return self::XML_HEADER
             . '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
             . '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
             . '<Default Extension="xml" ContentType="application/xml"/>'
@@ -84,7 +89,7 @@ class XlsxWorkbookWriter
 
     private function buildRootRelsXml(): string
     {
-        return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        return self::XML_HEADER
             . '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
             . '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
             . '</Relationships>';
@@ -92,65 +97,53 @@ class XlsxWorkbookWriter
 
     private function buildWorkbookXml(string $sheetName): string
     {
-        $escapedName = $this->escapeXml($sheetName);
-
-        return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        return self::XML_HEADER
             . '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
             . 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
-            . '<sheets>'
-            . '<sheet name="' . $escapedName . '" sheetId="1" r:id="rId1"/>'
-            . '</sheets>'
+            . '<sheets><sheet name="' . $this->escapeXml($sheetName) . '" sheetId="1" r:id="rId1"/></sheets>'
             . '</workbook>';
     }
 
     private function buildWorkbookRelsXml(): string
     {
-        return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        return self::XML_HEADER
             . '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
             . '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
             . '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
             . '</Relationships>';
     }
 
-    /**
-     * Style index:
-     * 0 = default body cell
-     * 1 = header cell (bold white on SafeTrack Navy #0F2A4A + border)
-     * 2 = data cell with subtle border
-     * 3 = zebra data cell (#F8FAFC + border)
-     */
     private function buildStylesXml(): string
     {
-        return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-            . '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
-            . '<fonts count="2">'
+        $fonts = '<fonts count="2">'
             . '<font><sz val="11"/><name val="Calibri"/></font>'
             . '<font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>'
-            . '</fonts>'
-            . '<fills count="4">'
+            . '</fonts>';
+
+        $fills = '<fills count="4">'
             . '<fill><patternFill patternType="none"/></fill>'
             . '<fill><patternFill patternType="gray125"/></fill>'
             . '<fill><patternFill patternType="solid"><fgColor rgb="FF0F2A4A"/><bgColor indexed="64"/></patternFill></fill>'
             . '<fill><patternFill patternType="solid"><fgColor rgb="FFF8FAFC"/><bgColor indexed="64"/></patternFill></fill>'
-            . '</fills>'
-            . '<borders count="2">'
+            . '</fills>';
+
+        $borders = '<borders count="2">'
             . '<border><left/><right/><top/><bottom/><diagonal/></border>'
             . '<border>'
-            . '<left style="thin"><color rgb="FFE2E8F0"/></left>'
-            . '<right style="thin"><color rgb="FFE2E8F0"/></right>'
-            . '<top style="thin"><color rgb="FFE2E8F0"/></top>'
-            . '<bottom style="thin"><color rgb="FFE2E8F0"/></bottom>'
-            . '<diagonal/>'
-            . '</border>'
-            . '</borders>'
-            . '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+            . '<left style="thin"><color rgb="FFE2E8F0"/></left><right style="thin"><color rgb="FFE2E8F0"/></right>'
+            . '<top style="thin"><color rgb="FFE2E8F0"/></top><bottom style="thin"><color rgb="FFE2E8F0"/></bottom><diagonal/>'
+            . '</border></borders>';
+
+        $xfs = '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
             . '<cellXfs count="4">'
             . '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
             . '<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>'
             . '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>'
             . '<xf numFmtId="0" fontId="0" fillId="3" borderId="1" xfId="0" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>'
-            . '</cellXfs>'
-            . '</styleSheet>';
+            . '</cellXfs>';
+
+        return self::XML_HEADER . '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            . $fonts . $fills . $borders . $xfs . '</styleSheet>';
     }
 
     /**
@@ -159,72 +152,101 @@ class XlsxWorkbookWriter
      */
     private function buildWorksheetXml(array $headers, array $rows): string
     {
-        $colCount = count($headers);
-        $colWidths = [];
+        $colsXml = $this->buildColumnsXml($this->calculateColumnWidths($headers, $rows));
+        $sheetData = '<sheetData>'
+            . $this->buildHeaderRowXml($headers)
+            . $this->buildDataRowsXml($rows)
+            . '</sheetData>';
 
-        foreach ($headers as $idx => $header) {
-            $colWidths[$idx] = max(12, mb_strlen((string) $header) + 4);
+        return self::XML_HEADER
+            . '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            . $colsXml . $sheetData . '</worksheet>';
+    }
+
+    /**
+     * @param  array<int, string>  $headers
+     * @param  array<int, array<int, mixed>>  $rows
+     * @return array<int, int>
+     */
+    private function calculateColumnWidths(array $headers, array $rows): array
+    {
+        $widths = [];
+        foreach (array_values($headers) as $idx => $header) {
+            $widths[$idx] = max(12, mb_strlen((string) $header) + 4);
         }
 
         foreach ($rows as $row) {
             foreach (array_values($row) as $idx => $value) {
                 $len = mb_strlen((string) ($value ?? ''));
-                $colWidths[$idx] = min(48, max($colWidths[$idx] ?? 12, $len + 3));
+                $widths[$idx] = min(48, max($widths[$idx] ?? 12, $len + 3));
             }
         }
 
-        $colsXml = '<cols>';
-        for ($i = 0; $i < $colCount; $i++) {
-            $colIndex = $i + 1;
-            $width = $colWidths[$i] ?? 15;
-            $colsXml .= '<col min="' . $colIndex . '" max="' . $colIndex . '" width="' . $width . '" customWidth="1"/>';
+        return $widths;
+    }
+
+    /**
+     * @param  array<int, int>  $widths
+     */
+    private function buildColumnsXml(array $widths): string
+    {
+        $xml = '<cols>';
+        foreach ($widths as $idx => $width) {
+            $col = $idx + 1;
+            $xml .= '<col min="' . $col . '" max="' . $col . '" width="' . $width . '" customWidth="1"/>';
         }
-        $colsXml .= '</cols>';
 
-        $sheetDataXml = '<sheetData>';
+        return $xml . '</cols>';
+    }
 
-        // Baris 1: Header
-        $sheetDataXml .= '<row r="1" ht="24" customHeight="1">';
+    /**
+     * @param  array<int, string>  $headers
+     */
+    private function buildHeaderRowXml(array $headers): string
+    {
+        $xml = '<row r="1" ht="24" customHeight="1">';
         foreach (array_values($headers) as $colIdx => $header) {
-            $ref = $this->columnLetter($colIdx) . '1';
-            $sheetDataXml .= $this->buildStringCell($ref, (string) $header, 1);
+            $xml .= $this->buildStringCell($this->columnLetter($colIdx) . '1', (string) $header, 1);
         }
-        $sheetDataXml .= '</row>';
 
-        // Baris 2..N: Data
+        return $xml . '</row>';
+    }
+
+    /**
+     * @param  array<int, array<int, mixed>>  $rows
+     */
+    private function buildDataRowsXml(array $rows): string
+    {
+        $xml = '';
         foreach (array_values($rows) as $rowIdx => $row) {
             $excelRow = $rowIdx + 2;
             $styleIdx = ($rowIdx % 2 === 1) ? 3 : 2;
-            $sheetDataXml .= '<row r="' . $excelRow . '">';
+            $xml .= '<row r="' . $excelRow . '">';
 
             foreach (array_values($row) as $colIdx => $value) {
                 $ref = $this->columnLetter($colIdx) . $excelRow;
-                if (is_int($value) || is_float($value)) {
-                    $sheetDataXml .= '<c r="' . $ref . '" s="' . $styleIdx . '" t="n"><v>' . $value . '</v></c>';
-                } else {
-                    $sheetDataXml .= $this->buildStringCell($ref, (string) ($value ?? '-'), $styleIdx);
-                }
+                $xml .= $this->buildCellXml($ref, $value, $styleIdx);
             }
 
-            $sheetDataXml .= '</row>';
+            $xml .= '</row>';
         }
 
-        $sheetDataXml .= '</sheetData>';
+        return $xml;
+    }
 
-        return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-            . '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
-            . $colsXml
-            . $sheetDataXml
-            . '</worksheet>';
+    private function buildCellXml(string $ref, mixed $value, int $styleIdx): string
+    {
+        if (is_int($value) || is_float($value)) {
+            return '<c r="' . $ref . '" s="' . $styleIdx . '" t="n"><v>' . $value . '</v></c>';
+        }
+
+        return $this->buildStringCell($ref, (string) ($value ?? '-'), $styleIdx);
     }
 
     private function buildStringCell(string $ref, string $value, int $styleIdx): string
     {
-        $escaped = $this->escapeXml($value);
-
         return '<c r="' . $ref . '" s="' . $styleIdx . '" t="inlineStr"><is><t xml:space="preserve">'
-            . $escaped
-            . '</t></is></c>';
+            . $this->escapeXml($value) . '</t></is></c>';
     }
 
     private function columnLetter(int $index): string
@@ -233,8 +255,7 @@ class XlsxWorkbookWriter
         $num = $index + 1;
 
         while ($num > 0) {
-            $mod = ($num - 1) % 26;
-            $letter = chr(65 + $mod) . $letter;
+            $letter = chr(65 + (($num - 1) % 26)) . $letter;
             $num = intdiv($num - 1, 26);
         }
 
@@ -243,7 +264,6 @@ class XlsxWorkbookWriter
 
     private function escapeXml(string $value): string
     {
-        // Hapus karakter kontrol XML 1.0 yang ilegal
         $cleaned = preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/u', '', $value) ?? '';
 
         return htmlspecialchars($cleaned, ENT_XML1 | ENT_QUOTES, 'UTF-8');

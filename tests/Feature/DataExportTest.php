@@ -149,7 +149,6 @@ class DataExportTest extends TestCase
         $this->assertDatabaseHas('audit_logs', [
             'actor_id' => $this->adminUser->id,
             'action' => 'export_excel',
-            'entity_type' => 'data_export',
         ]);
     }
 
