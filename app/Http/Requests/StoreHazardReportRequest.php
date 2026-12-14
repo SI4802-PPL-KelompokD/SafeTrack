@@ -5,6 +5,7 @@ namespace App\Http\Requests;
 use App\Models\Department;
 use App\Models\HazardCategory;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class StoreHazardReportRequest extends FormRequest
 {
@@ -42,13 +43,13 @@ class StoreHazardReportRequest extends FormRequest
             'reporter_department_id' => [
                 'required',
                 'integer',
-                'exists:'.Department::class.',id',
+                Rule::exists('departments', 'id')->where('is_active', true),
             ],
 
             'repair_department_id' => [
                 'required',
                 'integer',
-                'exists:'.Department::class.',id',
+                Rule::exists('departments', 'id')->where('is_active', true),
             ],
 
             'immediate_action' => [

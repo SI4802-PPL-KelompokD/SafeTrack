@@ -159,6 +159,9 @@
                                         data-id="{{ $dept->id }}"
                                         data-locked="{{ $dept->is_referenced ? '1' : '0' }}">Ubah</button>
 
+                                    @php
+                                        $cannotDeactivate = $dept->is_active && $dept->is_referenced;
+                                    @endphp
                                     <form method="POST" action="{{ route('admin.departments.toggle-status', $dept) }}"
                                         data-admin-action
                                         data-confirm-title="{{ $dept->is_active ? 'Nonaktifkan' : 'Aktifkan' }} departemen?"
@@ -170,7 +173,12 @@
                                             type="submit"
                                             role="switch"
                                             aria-checked="{{ $dept->is_active ? 'true' : 'false' }}"
-                                            aria-label="{{ $dept->is_active ? 'Nonaktifkan' : 'Aktifkan' }} departemen {{ $dept->name }}">
+                                            aria-label="{{ $dept->is_active ? 'Nonaktifkan' : 'Aktifkan' }} departemen {{ $dept->name }}"
+                                            @if ($cannotDeactivate)
+                                                disabled
+                                                title="Departemen tidak dapat dinonaktifkan karena sedang digunakan oleh data lain."
+                                                style="opacity:0.55;cursor:not-allowed;"
+                                            @endif>
                                             <span aria-hidden="true">{{ $dept->is_active ? 'ON' : 'OFF' }}</span>
                                             <i aria-hidden="true"></i>
                                         </button>
@@ -266,27 +274,21 @@
 @endsection
 
 @push('modals')
-{{-- Modal Konfirmasi Tindakan Admin (Create, Update, Toggle ON/OFF) --}}
+{{-- Modal Konfirmasi Sederhana Tanpa Isian (selaras dengan Area Kerja & Pertanyaan Inspeksi) --}}
 <dialog id="admin-confirm" class="wa-dialog wa-confirm" aria-labelledby="confirm-title">
     <header class="modal-head">
         <h2 id="confirm-title">Konfirmasi simpan perubahan</h2>
         <button type="button" data-close-dialog aria-label="Tutup">×</button>
     </header>
-    <form id="admin-confirm-form" novalidate>
+    <form id="admin-confirm-form">
         <div class="wa-dialog-body modal-body">
-            <label>
-                Nama petugas Admin <span>*</span>
-                <input name="admin_name" required minlength="3" maxlength="100" autocomplete="name" placeholder="Ketik nama petugas Admin">
-            </label>
-            <label>
-                Alasan perubahan <span>*</span>
-                <textarea name="action_reason" required minlength="10" maxlength="1000" rows="3" placeholder="Jelaskan alasan perubahan, minimal 10 karakter"></textarea>
-            </label>
-            <p id="identity-error" class="field-error" role="alert"></p>
+            <p style="margin:0;color:#334155;font-size:14px;line-height:1.5;">
+                Perubahan akan dicatat atas nama akun Anda: <strong>{{ auth()->user()->name }}</strong>.
+            </p>
         </div>
         <footer class="form-actions">
             <button type="button" class="btn ghost" data-close-dialog data-close>Batal</button>
-            <button class="btn primary btn-primary" id="confirm-submit">Simpan perubahan</button>
+            <button type="submit" class="btn primary btn-primary" id="confirm-submit">Simpan perubahan</button>
         </footer>
     </form>
 </dialog>
@@ -296,7 +298,7 @@
 <script>
 (function () {
     const confirmDialog = document.getElementById('admin-confirm');
-    const identityForm = document.getElementById('admin-confirm-form');
+    const confirmForm = document.getElementById('admin-confirm-form');
     const addModal = document.getElementById('addModal');
     const editModal = document.getElementById('editModal');
     const editForm = document.getElementById('editForm');
@@ -357,7 +359,7 @@
         });
     });
 
-    // Intersepsi setiap form dengan [data-admin-action] (Tambah, Ubah, Toggle ON/OFF)
+    // Intersepsi form dengan [data-admin-action] -> tampilkan dialog konfirmasi sederhana tanpa isian
     document.addEventListener('submit', event => {
         const form = event.target.closest('[data-admin-action]');
         if (!form) return;
@@ -368,42 +370,18 @@
         pendingForm = form;
         submitter = event.submitter;
 
-        identityForm.reset();
-        document.getElementById('identity-error').textContent = '';
         document.getElementById('confirm-title').textContent = form.dataset.confirmTitle || 'Konfirmasi simpan perubahan';
-        document.getElementById('confirm-submit').textContent = form.dataset.confirmLabel || 'Simpan perubahan';
-        document.getElementById('confirm-submit').disabled = false;
+        const confirmBtn = document.getElementById('confirm-submit');
+        confirmBtn.textContent = form.dataset.confirmLabel || 'Simpan perubahan';
+        confirmBtn.disabled = false;
 
         confirmDialog.showModal();
-        identityForm.elements.namedItem('admin_name')?.focus();
+        confirmBtn.focus();
     });
 
-    // Submit Konfirmasi Tindakan Admin
-    identityForm?.addEventListener('submit', event => {
+    confirmForm?.addEventListener('submit', event => {
         event.preventDefault();
         if (!pendingForm) return;
-
-        const name = identityForm.elements.namedItem('admin_name').value.trim();
-        const reason = identityForm.elements.namedItem('action_reason').value.trim();
-
-        if (name.length < 3 || reason.length < 10) {
-            document.getElementById('identity-error').textContent = 'Isi nama Admin minimal 3 karakter dan alasan minimal 10 karakter.';
-            return;
-        }
-
-        if (!identityForm.noValidate && !identityForm.reportValidity()) return;
-
-        for (const [key, value] of Object.entries({ admin_name: name, action_reason: reason })) {
-            let input = pendingForm.querySelector(`[name="${key}"]`);
-            if (!input) {
-                input = document.createElement('input');
-                input.type = 'hidden';
-                input.name = key;
-                input.dataset.identityValue = '';
-                pendingForm.append(input);
-            }
-            input.value = value;
-        }
 
         document.getElementById('confirm-submit').disabled = true;
         if (submitter) submitter.disabled = true;
