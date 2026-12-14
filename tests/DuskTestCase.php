@@ -25,13 +25,32 @@ abstract class DuskTestCase extends BaseTestCase
     #[BeforeClass]
     public static function prepare(): void
     {
-        $driverUrl = getenv('DUSK_DRIVER_URL');
+        if (static::runningInSail()) {
+            return;
+        }
 
-        if (
-            ! static::runningInSail()
-            && ! file_exists(__DIR__.'/../.env.dusk')
-            && ($driverUrl === false || $driverUrl === '')
-        ) {
+        $driverUrl = getenv('DUSK_DRIVER_URL');
+        $duskEnvPath = __DIR__.'/../.env.dusk';
+
+        if (($driverUrl === false || $driverUrl === '') && file_exists($duskEnvPath)) {
+            $duskEnvContent = file_get_contents($duskEnvPath);
+            if ($duskEnvContent !== false && preg_match('/^DUSK_DRIVER_URL=(.+)$/m', $duskEnvContent, $matches) === 1) {
+                $driverUrl = trim($matches[1], " \t\n\r\0\x0B\"'");
+            }
+        }
+
+        $effectiveUrl = ($driverUrl !== false && $driverUrl !== '') ? $driverUrl : 'http://127.0.0.1:9515';
+        $host = parse_url($effectiveUrl, PHP_URL_HOST) ?: '127.0.0.1';
+        $port = (int) (parse_url($effectiveUrl, PHP_URL_PORT) ?: 9515);
+
+        if ($port === 9515 && in_array($host, ['127.0.0.1', 'localhost'], true)) {
+            $socket = @fsockopen($host, $port, $errno, $errstr, 0.2);
+            if ($socket !== false) {
+                fclose($socket);
+
+                return;
+            }
+
             static::startChromeDriver(['--port=9515']);
         }
     }
