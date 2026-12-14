@@ -565,6 +565,32 @@
             outline-offset: 4px;
             border-radius: 3px;
         }
+        .employee-status-switch {
+            appearance: none;
+            width: 36px;
+            height: 20px;
+            border-radius: 999px;
+            background: #94a3b8;
+            cursor: pointer;
+            position: relative;
+            flex-shrink: 0;
+        }
+        .employee-status-switch::before {
+            content: '';
+            position: absolute;
+            width: 14px;
+            height: 14px;
+            top: 3px;
+            left: 3px;
+            border-radius: 50%;
+            background: white;
+        }
+        .employee-status-switch:checked { background: #16a34a; }
+        .employee-status-switch:checked::before { transform: translateX(16px); }
+        .employee-status-switch:focus-visible { outline: 2px solid #2563eb; outline-offset: 3px; }
+        .employee-switch-label::before { content: 'OFF'; }
+        .employee-status-switch:checked + .employee-switch-label::before { content: 'ON'; }
+
         .btn-action-hapus {
             background: none;
             border: none;
@@ -863,6 +889,71 @@
             .app-topbar { padding: 0 16px; }
             .modal-grid-row { grid-template-columns: 1fr; }
         }
+
+        .employee-actions-wrap { position: relative; }
+        .employee-gear { display: flex; align-items: center; justify-content: center; min-height: 40px; padding: 9px 12px; }
+        .employee-actions-menu { position: absolute; top: calc(100% + 8px); left: 0; min-width: 175px; padding: 6px; background: white; border: 1px solid var(--border-light); border-radius: 10px; box-shadow: var(--shadow-modal); z-index: 25; }
+        .employee-actions-menu[hidden], .employee-selection-export[hidden] { display: none !important; }
+        .employee-actions-menu button, .employee-actions-menu a { display: flex; gap: 10px; align-items: center; width: 100%; padding: 10px 12px; background: none; border: 0; text-align: left; font: inherit; font-size: 13px; color: var(--text-heading); cursor: pointer; text-decoration: none; border-radius: 6px; }
+        .employee-actions-menu button:hover, .employee-actions-menu a:hover { background: #f1f5f9; }
+        .employee-menu-icon { width: 15px; height: 15px; flex-shrink: 0; }
+        .employee-row-checkbox, #selectAllEmployees { accent-color: var(--navy-btn); width: 15px; height: 15px; cursor: pointer; }
+        .employee-selection-export { white-space: nowrap; padding: 9px 14px; }
+        .employee-error-banner { padding: 12px; margin-bottom: 16px; background: #fef2f2; color: #b91c1c; border-radius: 8px; }
+        .employee-dialog-card { max-height: 90vh; overflow-y: auto; }
+        #modalImportEmployees .modal-card { max-width: 1120px; width: 96vw; }
+        .employee-import-toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+        .employee-import-layout { display: grid; grid-template-columns: 270px minmax(0, 1fr); gap: 24px; }
+        .employee-file-panel { padding: 16px; background: #f8fafc; border: 1px solid var(--border-light); border-radius: 10px; overflow-wrap: anywhere; }
+        .employee-file-panel h3 { font-size: 13px; margin-bottom: 8px; }
+        .employee-file-panel p, .employee-import-help { font-size: 12px; line-height: 1.7; color: #64748b; }
+        .employee-import-file { display: flex; gap: 10px; align-items: flex-start; padding: 12px; background: white; border: 1px solid var(--border-light); border-radius: 8px; }
+        .employee-import-file svg { width: 20px; height: 20px; flex-shrink: 0; color: var(--navy-btn); }
+        .employee-import-file p { margin: 0; font-weight: 600; color: #334155; overflow-wrap: anywhere; }
+        .employee-import-guide-section { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border-light); }
+        .employee-import-steps { display: grid; gap: 12px; margin: 0; padding-left: 18px; font-size: 12px; line-height: 1.7; color: #64748b; }
+        .employee-import-steps strong { display: block; color: #334155; }
+        .employee-import-guide-list { display: grid; gap: 10px; margin: 0; padding-left: 16px; font-size: 12px; line-height: 1.7; color: #64748b; }
+        .employee-import-guide-list strong { color: #334155; }
+        .employee-file-panel .employee-import-guide-note { margin: 14px 0 0; padding: 10px; background: #eff6ff; border-radius: 6px; color: #475569; }
+        .employee-preview-table { min-width: 760px; }
+        .employee-preview-scroll { max-height: 360px; overflow: auto; margin-top: 16px; }
+        .employee-preview-placeholder { padding: 42px 20px; text-align: center; color: #64748b; font-size: 13px; border: 1px dashed #cbd5e1; border-radius: 8px; }
+        .employee-import-errors { max-height: 200px; overflow-y: auto; color: #b91c1c; font-size: 13px; }
+        .employee-import-errors:not(:empty) { padding: 12px 12px 12px 28px; background: #fef2f2; border-radius: 8px; margin-bottom: 12px; }
+        .employee-import-result { color: #15803d; font-size: 13px; margin-bottom: 12px; }
+        .employee-upload-area { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 28px 20px; border: 2px dashed #cbd5e1; border-radius: 12px; background: #f8fafc; text-align: center; transition: border-color .15s, background-color .15s, box-shadow .15s; }
+        .employee-upload-area.is-dragging { border-color: #2563eb; background: #eff6ff; box-shadow: 0 0 0 4px #dbeafe; }
+        #modalUploadEmployees .modal-card { outline: 2px solid transparent; outline-offset: 3px; transition: outline-color .15s; }
+        #modalUploadEmployees .modal-card.is-dragging { outline-color: #2563eb; }
+        .employee-upload-icon { display: grid; place-items: center; width: 48px; height: 48px; background: #e2e8f0; color: var(--navy-btn); border-radius: 12px; }
+        .employee-upload-icon svg { width: 27px; height: 27px; }
+        .employee-upload-heading { margin: 2px 0 0; font-size: 15px; color: #1e293b; }
+        .employee-upload-subtitle { margin: 0; font-size: 12px; color: #64748b; }
+        .employee-upload-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; margin-top: 4px; }
+        .employee-upload-button svg { width: 17px; height: 17px; }
+        .employee-upload-limits { margin: 4px 0 0; font-size: 11px; color: #64748b; }
+        .employee-upload-hover { display: none; }
+        .employee-upload-area.is-dragging .employee-upload-default { display: none; }
+        .employee-upload-area.is-dragging .employee-upload-hover { display: inline; color: #1d4ed8; }
+        .employee-upload-guide { margin-top: 20px; font-size: 12px; line-height: 1.7; color: #64748b; }
+        .employee-upload-guide h3 { font-size: 13px; color: #334155; margin-bottom: 4px; }
+        .employee-upload-guide ul { display: grid; gap: 6px; padding-left: 18px; margin: 12px 0 0; }
+        .employee-import-column-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+        .employee-import-column-tags span { padding: 3px 8px; border: 1px solid #e2e8f0; border-radius: 5px; background: #f8fafc; color: #475569; font-size: 11px; font-weight: 600; }
+        .employee-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+        .employee-export-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 16px; }
+        .employee-export-field { display: flex; align-items: center; gap: 10px; padding: 14px; border: 1px solid var(--border-light); border-radius: 8px; font-size: 13px; }
+        .employee-export-field input { accent-color: var(--navy-btn); }
+        .employee-success-icon { display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; background: #dcfce7; color: #15803d; font-size: 28px; margin: 0 auto 16px; }
+        .employee-success-body { text-align: center; padding: 32px; }
+        .employee-success-body h2 { font-size: 20px; margin-bottom: 8px; }
+        .employee-success-body p { color: #64748b; font-size: 13px; }
+        @media (max-width: 760px) {
+            .employee-import-layout { grid-template-columns: 1fr; }
+            .employee-export-fields { grid-template-columns: 1fr; }
+            #modalImportEmployees .modal-header { align-items: flex-start; flex-direction: column; gap: 12px; }
+        }
     </style>
     @include('partials.favicon')
 </head>
@@ -965,6 +1056,21 @@
                 <a href="{{ route('admin.user-roles.index') }}">Kelola Role Pengguna</a>
             @endcan
 
+            <div style="display:flex;gap:12px;margin:20px 0;">
+                <button type="button" class="btn-modal-save" id="btnCreateEmployee" onclick="openRegistryDialog('modalCreateEmployee')">Tambah Data Karyawan</button>
+                <div class="employee-actions-wrap">
+                    <button type="button" class="btn-modal-cancel employee-gear" id="btnEmployeeActions" aria-label="Menu Import dan Export" aria-haspopup="menu" aria-expanded="false" aria-controls="employeeActionsMenu" onclick="toggleEmployeeActions()">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m9.5 3-.6 2a8 8 0 0 0-1.4.8l-2-.5-2.5 4.4 1.5 1.5a8 8 0 0 0 0 1.6L3 14.3l2.5 4.4 2-.5a8 8 0 0 0 1.4.8l.6 2h5l.6-2a8 8 0 0 0 1.4-.8l2 .5 2.5-4.4-1.5-1.5a8 8 0 0 0 0-1.6L21 9.7l-2.5-4.4-2 .5a8 8 0 0 0-1.4-.8l-.6-2z"/><circle cx="12" cy="12" r="3"/></svg>
+                    </button>
+                    <div id="employeeActionsMenu" class="employee-actions-menu" role="menu" hidden>
+                        <button type="button" id="btnImportEmployees" role="menuitem" onclick="openEmployeeUpload()"><svg class="employee-menu-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M10 3h4v8h4l-6 6-6-6h4V3ZM3 15h4v4h10v-4h4v6H3v-6Z"/></svg> Import</button>
+                        <a href="{{ route('admin.pengguna.export.all') }}" role="menuitem" onclick="closeEmployeeActions()"><svg class="employee-menu-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="m12 3 6 6h-4v8h-4V9H6l6-6ZM3 15h4v4h10v-4h4v6H3v-6Z"/></svg> Export All</a>
+                    </div>
+                </div>
+            </div>
+            @if (session('error'))
+                <div class="employee-error-banner" role="alert">{{ session('error') }}</div>
+            @endif
             <!-- 3 Summary Cards -->
             <div class="summary-grid">
                 <div class="summary-card">
@@ -1016,6 +1122,7 @@
                             <option value="0" {{ (string)($filters['status'] ?? '') === '0' ? 'selected' : '' }}>Nonaktif</option>
                         </select>
 
+                        <button type="button" class="btn-modal-save employee-selection-export" id="btnExportEmployees" hidden onclick="openEmployeeExport()">Export Data <span id="employeeSelectedCount"></span></button>
                         @if (!empty($filters['search']) || !empty($filters['department_id']) || ($filters['status'] !== null && $filters['status'] !== ''))
                             <a href="{{ route('admin.pengguna.index') }}" class="btn-filter-reset" title="Reset semua filter">
                                 <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" style="width:14px;height:14px;">
@@ -1032,6 +1139,7 @@
                     <table class="safetrack-table">
                         <thead>
                             <tr>
+                                <th style="width:40px;"><input type="checkbox" id="selectAllEmployees" aria-label="Select All: pilih semua karyawan di halaman ini" title="Pilih semua karyawan di halaman ini"></th>
                                 <th>Karyawan</th>
                                 <th>NIK</th>
                                 <th>Departemen</th>
@@ -1056,6 +1164,7 @@
                                     $isEmployee = ($user->role === 'employee');
                                 @endphp
                                 <tr id="user-row-{{ $user->id }}"
+                                    data-status-url="{{ route('admin.pengguna.status', $user) }}"
                                     data-id="{{ $user->id }}"
                                     data-name="{{ $user->name }}"
                                     data-nik="{{ $nik }}"
@@ -1064,6 +1173,7 @@
                                     data-employment-id="{{ $employmentStatusId }}"
                                     data-is-active="{{ $user->is_active ? 1 : 0 }}"
                                     data-is-employee="{{ $isEmployee ? 1 : 0 }}">
+                                    <td><input type="checkbox" class="employee-row-checkbox" value="{{ $user->id }}" aria-label="Pilih {{ $user->name }}"></td>
                                     <td>
                                         <div class="employee-info-cell">
                                             <span class="employee-name-bold row-name">{{ $user->name }}</span>
@@ -1104,19 +1214,19 @@
                                                 </svg>
                                                 Kelola
                                             </button>
-                                            @if ($isEmployee)
-                                                <button type="button"
-                                                        class="btn-action-hapus"
-                                                        onclick="openDeleteModalDirect({{ $user->id }}, this.closest('tr').dataset.name)">
-                                                    Hapus
-                                                </button>
-                                            @endif
+                                            <label style="display:flex;align-items:center;gap:6px;">
+                                                <input type="checkbox" role="switch" class="employee-status-switch"
+                                                       aria-label="Status akun {{ $user->name }}"
+                                                       @checked($user->is_active)
+                                                       onchange="confirmEmployeeStatus(this, {{ $user->id }})">
+                                                <span class="employee-switch-label" aria-hidden="true"></span>
+                                            </label>
                                         </div>
                                     </td>
                                 </tr>
                             @empty
                                 <tr>
-                                    <td colspan="7">
+                                    <td colspan="8">
                                         <div class="empty-state-row">
                                             <svg class="empty-state-icon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
                                                 <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z" />
@@ -1207,14 +1317,7 @@
 
                 <!-- Row 2: Status akun & Peran (2 columns) -->
                 <div class="modal-grid-row">
-                    <div class="form-group">
-                        <label class="form-label" for="modalStatusSelect">Status akun</label>
-                        <select name="is_active" id="modalStatusSelect" class="form-select-control" required>
-                            <option value="1">Aktif</option>
-                            <option value="0">Nonaktif</option>
-                        </select>
-                    </div>
-
+                    <input type="hidden" name="is_active" id="modalStatusSelect">
                     <div class="form-group">
                         <label class="form-label" for="modalRoleText">Peran</label>
                         <input type="text" id="modalRoleText" class="form-input-text" readonly value="Karyawan">
@@ -1233,54 +1336,7 @@
 </div>
 
 <!-- ══ Modal 2: Konfirmasi Hapus Akun (Soft Delete) ══ -->
-<div class="modal-backdrop" id="modalDeletePengguna" role="dialog" aria-modal="true" aria-labelledby="modalDeleteTitle">
-    <div class="modal-card">
-        <div class="modal-header" style="background:#fef2f2;border-bottom-color:#fecaca;">
-            <div style="display:flex;align-items:center;gap:10px;">
-                <div style="width:30px;height:30px;border-radius:50%;background:#fee2e2;color:#dc2626;display:flex;align-items:center;justify-content:center;">
-                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" style="width:16px;height:16px;">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" />
-                    </svg>
-                </div>
-                <h2 class="modal-title" id="modalDeleteTitle" style="color:#991b1b;">Hapus Akun Karyawan</h2>
-            </div>
-            <button type="button" class="btn-modal-close" onclick="closeDeleteModal()" aria-label="Tutup modal">&times;</button>
-        </div>
-
-        <form id="formDeleteUser" onsubmit="submitDeleteUser(event)">
-            <div class="modal-body">
-                <div class="modal-alert-error" id="modalDeleteErrorAlert"></div>
-
-                <p style="font-size:13.5px;color:#475569;margin-bottom:14px;line-height:1.6;">
-                    Anda akan menghapus akun karyawan <strong id="deleteTargetName">-</strong>. Akun yang dihapus tidak akan dapat masuk ke sistem lagi. NIK karyawan akan tetap tersimpan sebagai riwayat.
-                </p>
-
-                <div class="form-group" style="margin-bottom:0;">
-                    <label class="form-label" for="inputDeletionReason">
-                        Alasan penghapusan <span style="color:#dc2626;">*</span>
-                    </label>
-                    <textarea name="deletion_reason"
-                              id="inputDeletionReason"
-                              rows="3"
-                              class="form-input-text"
-                              style="resize:vertical;"
-                              placeholder="Tuliskan alasan penghapusan akun karyawan ini..."
-                              required></textarea>
-                    <div style="font-size:11.5px;color:var(--text-muted);margin-top:5px;">
-                        Alasan wajib diisi untuk keperluan rekam audit internal.
-                    </div>
-                </div>
-            </div>
-
-            <div class="modal-footer">
-                <button type="button" class="btn-modal-cancel" onclick="closeDeleteModal()">Batal</button>
-                <button type="submit" class="btn-modal-danger-submit" id="btnConfirmDelete">
-                    <span id="btnDeleteText">Hapus akun</span>
-                </button>
-            </div>
-        </form>
-    </div>
-</div>
+@include('admin.pengguna.registry-forms')
 
 <script>
     const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
@@ -1416,97 +1472,11 @@
         }
     }
 
-    // Modal Delete
-    function openDeleteModalDirect(userId, userName) {
-        currentSelectedUserId = userId;
-        document.getElementById('deleteTargetName').textContent = userName;
-        document.getElementById('inputDeletionReason').value = '';
-        document.getElementById('modalDeleteErrorAlert').style.display = 'none';
-        document.getElementById('modalDeleteErrorAlert').textContent = '';
-
-        document.getElementById('modalDeletePengguna').classList.add('open');
-    }
-
-    function closeDeleteModal() {
-        document.getElementById('modalDeletePengguna').classList.remove('open');
-        currentSelectedUserId = null;
-    }
-
-    // Submit Delete Form via Fetch
-    async function submitDeleteUser(event) {
-        event.preventDefault();
-        if (!currentSelectedUserId) return;
-
-        const reason = document.getElementById('inputDeletionReason').value.trim();
-        const btn = document.getElementById('btnConfirmDelete');
-        const btnText = document.getElementById('btnDeleteText');
-        const errorAlert = document.getElementById('modalDeleteErrorAlert');
-
-        if (!reason) {
-            errorAlert.textContent = 'Alasan penghapusan akun wajib diisi.';
-            errorAlert.style.display = 'block';
-            return;
-        }
-
-        errorAlert.style.display = 'none';
-        btn.disabled = true;
-        btnText.textContent = 'Menghapus...';
-
-        try {
-            const response = await fetch("{{ url('admin/pengguna') }}/" + currentSelectedUserId, {
-                method: 'DELETE',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Accept': 'application/json',
-                    'X-CSRF-TOKEN': csrfToken
-                },
-                body: JSON.stringify({ deletion_reason: reason })
-            });
-
-            const data = await response.json();
-
-            if (!response.ok) {
-                let errorMsg = data.message || 'Terjadi kesalahan saat menghapus akun.';
-                if (data.errors && data.errors.deletion_reason) {
-                    errorMsg = data.errors.deletion_reason[0];
-                }
-                errorAlert.textContent = errorMsg;
-                errorAlert.style.display = 'block';
-                btn.disabled = false;
-                btnText.textContent = 'Hapus akun';
-                return;
-            }
-
-            // Remove row from table
-            const row = document.getElementById('user-row-' + currentSelectedUserId);
-            if (row) {
-                row.remove();
-            }
-
-            // Update stats
-            if (data.stats) {
-                const statActive = document.getElementById('statActiveUsers');
-                if (statActive) statActive.textContent = data.stats.activeUsers;
-                const statTotal = document.getElementById('statTotalUsers');
-                if (statTotal) statTotal.textContent = data.stats.totalUsers;
-            }
-
-            closeDeleteModal();
-            showToast(data.message || 'Akun karyawan berhasil dihapus.', 'success');
-        } catch (err) {
-            errorAlert.textContent = 'Gagal menghubungi server: ' + err.message;
-            errorAlert.style.display = 'block';
-        } finally {
-            btn.disabled = false;
-            btnText.textContent = 'Hapus akun';
-        }
-    }
-
     // Close on Escape or click outside
     window.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
             closeManageModal();
-            closeDeleteModal();
+            closeRegistryDialogs();
         }
     });
 
@@ -1514,7 +1484,7 @@
         backdrop.addEventListener('click', (e) => {
             if (e.target === backdrop) {
                 closeManageModal();
-                closeDeleteModal();
+                closeRegistryDialogs();
             }
         });
     });

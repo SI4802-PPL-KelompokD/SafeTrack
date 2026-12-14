@@ -168,8 +168,14 @@ Route::middleware(['auth', 'active'])->group(function () {
 
             // Pengguna Management
             Route::get('pengguna', [PenggunaController::class, 'index'])->name('pengguna.index');
+            Route::post('pengguna', [PenggunaController::class, 'store'])->name('pengguna.store');
+            Route::get('pengguna/export/all', [PenggunaController::class, 'exportAll'])->name('pengguna.export.all');
+            Route::post('pengguna/export/selected', [PenggunaController::class, 'exportSelected'])->name('pengguna.export.selected');
+            Route::post('pengguna/import/preview', [PenggunaController::class, 'previewImport'])->name('pengguna.import.preview');
+            Route::post('pengguna/import/confirm', [PenggunaController::class, 'confirmImport'])->name('pengguna.import.confirm');
+            Route::delete('pengguna/import', [PenggunaController::class, 'cancelImport'])->name('pengguna.import.cancel');
+            Route::patch('pengguna/{pengguna}/status', [PenggunaController::class, 'status'])->name('pengguna.status');
             Route::put('pengguna/{pengguna}', [PenggunaController::class, 'update'])->name('pengguna.update');
-            Route::delete('pengguna/{pengguna}', [PenggunaController::class, 'destroy'])->name('pengguna.destroy');
             Route::post('pengguna/{pengguna}/reset-password', [PenggunaController::class, 'resetPassword'])->name('pengguna.reset-password');
 
             // PBI-28: Export Data ke Excel (.xlsx)

@@ -13,8 +13,6 @@ class RegistrationService
     /**
      * Daftarkan akun karyawan baru berdasarkan data registrasi dan data employee registry.
      *
-     * @param array $data
-     * @return User
      *
      * @throws ValidationException
      * @throws \Throwable
@@ -32,7 +30,7 @@ class RegistrationService
                     ->lockForUpdate()
                     ->first();
 
-                // Validasi keberadaan NIK dan status aktif registry 
+                // Validasi keberadaan NIK dan status aktif registry
                 if (! $employee || ! $employee->is_active) {
                     throw ValidationException::withMessages([
                         'nik' => 'NIK tidak terdaftar pada daftar karyawan. Hubungi Admin/HSE.',
@@ -45,7 +43,7 @@ class RegistrationService
                     ->where('is_active', true)
                     ->exists();
 
-                if (! $departmentActive) {
+                if ($employee->department_id !== null && ! $departmentActive) {
                     throw ValidationException::withMessages([
                         'nik' => 'Departemen pada NIK ini sedang nonaktif. Hubungi Admin/HSE.',
                     ]);
@@ -62,13 +60,16 @@ class RegistrationService
                     ]);
                 }
 
-                // Simpan akun baru (username diperbolehkan sama, NIK dan email unik)
-                $user = new User();
+                // Identitas resmi mengikuti data NIK yang disiapkan Admin.
+                $user = new User;
                 $user->username = $data['username'];
                 $user->email = $data['email'];
                 $user->password = $data['password']; // Model User memiliki cast 'password' => 'hashed'
                 $user->name = $employee->full_name; // DIAMBIL dari employee_registry
                 $user->department_id = $employee->department_id; // DIAMBIL dari employee_registry
+                if (Schema::hasColumn('users', 'status_karyawan_id')) {
+                    $user->status_karyawan_id = $employee->employment_status_id;
+                }
                 $user->employee_registry_id = $employee->id;
                 $user->role = 'employee'; // Hardcode role employee
                 $user->is_active = true;
@@ -77,13 +78,16 @@ class RegistrationService
                 return $user;
             }, 3);
         } catch (QueryException $e) {
+            if (($e->errorInfo[1] ?? null) !== 1062) {
+                throw $e;
+            }
             $message = $e->getMessage();
             if (str_contains($message, 'users_email_unique') || str_contains($message, 'users.email')) {
                 throw ValidationException::withMessages([
                     'email' => 'Email sudah digunakan.',
                 ]);
             }
-            if (str_contains($message, 'users_employee_registry_id_unique') || str_contains($message, 'employee_registry_id')) {
+            if (str_contains($message, 'users_employee_registry_id_unique') || str_contains($message, 'users.employee_registry_id')) {
                 throw ValidationException::withMessages([
                     'nik' => 'NIK sudah digunakan. Silakan masuk ke akun Anda.',
                 ]);
