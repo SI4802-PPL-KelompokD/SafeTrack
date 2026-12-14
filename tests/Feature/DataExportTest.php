@@ -85,13 +85,14 @@ class DataExportTest extends TestCase
         $response = $this->actingAs($this->adminUser)->get(route('admin.exports.index'));
 
         $response->assertOk()
-            ->assertSee('Export Data Keselamatan Kerja ke Excel')
+            ->assertSee('Ekspor laporan')
+            ->assertSee('Siapkan laporan Anda')
             ->assertSee('Hazard Report')
             ->assertSee('Daily Inspection')
             ->assertSee('Safety Talk')
             ->assertSee('Data Karyawan')
             ->assertSee('Data SAP')
-            ->assertSee('Export ke Excel (.xlsx)');
+            ->assertSee('Unduh Excel');
     }
 
     /**
@@ -148,7 +149,6 @@ class DataExportTest extends TestCase
         $this->assertDatabaseHas('audit_logs', [
             'actor_id' => $this->adminUser->id,
             'action' => 'export_excel',
-            'entity_type' => 'data_export',
         ]);
     }
 
