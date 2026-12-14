@@ -65,8 +65,10 @@ Route::middleware('guest')->group(function () {
 // Authenticated Routes (UC-03 Logout & Dashboards)
 Route::post('/demo/login/{account}', [AuthController::class, 'demoLogin'])->middleware('throttle:6,1')->name('demo.login');
 
-Route::middleware(['auth', 'active'])->group(function () {
-    Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
+Route::post('/logout', [AuthController::class, 'logout'])
+    ->middleware(['auth', 'active'])->name('logout');
+
+Route::middleware(['auth', 'active', 'can:access-application'])->group(function () {
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::put('/profile', [ProfileController::class, 'update'])->name('profile.update');
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
