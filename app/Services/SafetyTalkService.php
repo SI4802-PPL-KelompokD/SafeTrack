@@ -16,7 +16,7 @@ use Illuminate\Validation\ValidationException;
 use Throwable;
 
 /**
- * PBI-21 (pencatatan) dan PBI-22 (verifikasi & kelola arsip) Safety Talk.
+ * PBI-20 (pencatatan) dan PBI-21 (verifikasi & kelola arsip) Safety Talk.
  *
  * Aturan: semua perubahan data + audit dalam satu transaksi; notifikasi dan sinkronisasi SAP
  * dijalankan SETELAH commit dan kegagalannya hanya dicatat di log (tidak membatalkan data).

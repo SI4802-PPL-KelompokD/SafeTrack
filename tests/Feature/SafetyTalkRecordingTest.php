@@ -12,7 +12,7 @@ use Illuminate\Support\Str;
 use Tests\TestCase;
 
 /**
- * PBI-21 — Pencatatan Safety Talk oleh karyawan.
+ * PBI-20 — Pencatatan Safety Talk oleh karyawan.
  */
 class SafetyTalkRecordingTest extends TestCase
 {
