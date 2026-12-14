@@ -15,54 +15,64 @@ use RuntimeException;
 
 class UpdateHazardStatus
 {
-    public function __construct(
-        private HazardClaimService $claimService,
-        private AuditLogger $auditLogger,
-    ) {}
+    public function __construct(private HazardClaimService $claimService) {}
+
+    /** @return list<string> */
+    public function allowedStatuses(HazardReport $report): array
+    {
+        return match ($report->status) {
+            HazardReport::STATUS_OPEN => [HazardReport::STATUS_IN_PROGRESS, HazardReport::STATUS_CLOSED],
+            HazardReport::STATUS_IN_PROGRESS => [HazardReport::STATUS_CLOSED],
+            default => [],
+        };
+    }
 
     public function handle(HazardReport $report, User $actor, string $status): void
     {
         DB::transaction(function () use ($report, $actor, $status): void {
             $report = HazardReport::query()->lockForUpdate()->findOrFail($report->id);
             Gate::forUser($actor)->authorize('updateStatus', $report);
+            $this->validateTransition($report, $status);
 
-            $fromStatus = $report->status;
-            if (! in_array($status, $report->nextStatuses(), true)) {
-                throw ValidationException::withMessages(['status' => 'Perubahan status ini tidak diizinkan.']);
-            }
-
-            if ($status === HazardReport::STATUS_CLOSED && ! $this->hasAcceptedEvidence($report)) {
-                throw ValidationException::withMessages([
-                    'status' => 'Laporan hanya dapat diselesaikan jika pengajuan yang disetujui memiliki foto bukti yang valid.',
-                ]);
-            }
-
-            $before = $report->only(['status', 'assigned_admin_id', 'closed_at']);
             $this->claimService->claim($report->id, $actor);
             $report->refresh();
+            $history = $this->persistStatusAndHistory($report, $actor->id, $status);
 
-            $changedAt = now();
-            $report->status = $status;
-            $report->closed_at = $status === HazardReport::STATUS_CLOSED ? $changedAt : null;
-
-            $history = new HazardStatusHistory([
-                'from_status' => $fromStatus,
-                'to_status' => $status,
-                'actor_id' => $actor->id,
-                'created_at' => $changedAt,
-            ]);
-
-            if (! $report->save() || $report->histories()->save($history) === false) {
-                throw new RuntimeException('Perubahan status atau riwayat laporan gagal disimpan.');
-            }
-
-            $this->auditLogger->log($actor, 'update_status', $report, $before, [
-                ...$report->only(['status', 'assigned_admin_id', 'closed_at']),
-                'history_id' => $history->id,
-            ]);
-
-            event(new HazardStatusUpdated($report->id, $history->id, $report->reporter_id, $fromStatus, $status));
+            event(new HazardStatusUpdated($report->id, $history->id, $report->reporter_id, $history->from_status, $status));
         }, 3);
+    }
+
+    private function validateTransition(HazardReport $report, string $status): void
+    {
+        if (! in_array($status, $this->allowedStatuses($report), true)) {
+            throw ValidationException::withMessages(['status' => 'Perubahan status ini tidak diizinkan.']);
+        }
+
+        if ($status === HazardReport::STATUS_CLOSED && ! $this->hasAcceptedEvidence($report)) {
+            throw ValidationException::withMessages([
+                'status' => 'Laporan hanya dapat diselesaikan jika pengajuan yang disetujui memiliki foto bukti yang valid.',
+            ]);
+        }
+    }
+
+    private function persistStatusAndHistory(HazardReport $report, int $actorId, string $status): HazardStatusHistory
+    {
+        $changedAt = now();
+        $history = new HazardStatusHistory([
+            'from_status' => $report->status,
+            'to_status' => $status,
+            'actor_id' => $actorId,
+            'created_at' => $changedAt,
+        ]);
+
+        $report->status = $status;
+        $report->closed_at = $status === HazardReport::STATUS_CLOSED ? $changedAt : null;
+
+        if (! $report->save() || $report->histories()->save($history) === false) {
+            throw new RuntimeException('Perubahan status atau riwayat laporan gagal disimpan.');
+        }
+
+        return $history;
     }
 
     private function hasAcceptedEvidence(HazardReport $report): bool
@@ -74,12 +84,15 @@ class UpdateHazardStatus
             ->whereIn('mime_type', ['image/jpeg', 'image/png'])
             ->where('size_bytes', '>', 0)
             ->get()
-            ->contains(function (ResolutionPhoto $photo): bool {
-                $disk = Storage::disk($photo->disk);
+            ->contains($this->isValidEvidencePhoto(...));
+    }
 
-                return $disk->fileExists($photo->path)
-                    && $disk->size($photo->path) > 0
-                    && $disk->mimeType($photo->path) === $photo->mime_type;
-            });
+    private function isValidEvidencePhoto(ResolutionPhoto $photo): bool
+    {
+        $disk = Storage::disk($photo->disk);
+
+        return $disk->fileExists($photo->path)
+            && $disk->size($photo->path) > 0
+            && $disk->mimeType($photo->path) === $photo->mime_type;
     }
 }

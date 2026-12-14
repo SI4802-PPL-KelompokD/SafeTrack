@@ -2,23 +2,23 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Requests\DeleteHazardReportRequest;
 use App\Http\Requests\HazardReportFilterRequest;
 use App\Http\Requests\StoreHazardReportRequest;
+use App\Http\Requests\UpdateHazardStatusRequest;
 use App\Models\Department;
 use App\Models\HazardCategory;
 use App\Models\HazardReport;
-use App\Models\WorkArea;
-use App\Services\HazardReportService;
-use App\Http\Requests\DeleteHazardReportRequest;
-use App\Http\Requests\UpdateHazardStatusRequest;
 use App\Models\HazardResolution;
+use App\Models\WorkArea;
 use App\Services\AuditLogger;
+use App\Services\HazardReportService;
 use App\Services\UpdateHazardStatus;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
 
@@ -95,7 +95,7 @@ class HazardReportController extends Controller
     }
 
     /** Detail Laporan. Policy mengembalikan 404 untuk laporan yang tidak boleh dilihat. */
-    public function show(Request $request, HazardReport $hazardReport): View
+    public function show(Request $request, HazardReport $hazardReport, UpdateHazardStatus $updateHazardStatus): View
     {
         Gate::authorize('view', $hazardReport);
 
@@ -129,6 +129,7 @@ class HazardReportController extends Controller
             'resolutionDepartment' => $canSubmitResolution ? $request->user()->department : null,
             'resolutionDenialMessage' => $resolutionAccess->message(),
             'hasPendingResolution' => $hazardReport->resolutions->contains('status', HazardResolution::STATUS_PENDING),
+            'nextStatuses' => $updateHazardStatus->allowedStatuses($hazardReport),
         ]);
     }
 
