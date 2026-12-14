@@ -10,8 +10,10 @@ use App\Models\User;
 use App\Services\SapCalculationService;
 use App\Support\IdFormat;
 use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
@@ -56,211 +58,43 @@ class SapController extends Controller
         $periodDate = $periodCarbon->format('Y-m-01');
         $search = trim($validated['search'] ?? '');
 
-        $summaries = collect();
-        $hseRows = collect();
-        $conversionRecords = collect();
-        $hasTargetData = false;
-        $dataError = false;
-        $lastUpdatedAt = null;
-
-        $totalPoints = 0;
-        $participatingEmployees = 0;
-        $totalEmployeesRecapped = 0;
-        $targetMetCount = 0;
-        $rewardEligibleCount = 0;
-        $averagePoints = 0;
-
         try {
-            /*
-             * Filter pencarian karyawan berdasarkan:
-             * - Nama
-             * - Username
-             * - NIK
-             * - Nama lengkap pada employee registry
-             */
-            $searchUsers = static function ($query) use ($search): void {
-                if ($search === '') {
-                    return;
-                }
-
-                $query->where(function ($userQuery) use ($search): void {
-                    $userQuery->where('name', 'like', "%{$search}%")
-                        ->orWhere('username', 'like', "%{$search}%")
-                        ->orWhereHas('employeeRegistry', function ($registryQuery) use ($search): void {
-                            $registryQuery->where('nik', 'like', "%{$search}%")
-                                ->orWhere('full_name', 'like', "%{$search}%");
-                        });
-                });
-            };
-
-            /*
-             * TOP 3 KARYAWAN NON-HSE
-             * Hanya menampilkan tiga karyawan aktif berkontribusi dengan poin tertinggi.
-             */
-            $summaries = SapMonthlySummary::query()
-                ->with([
-                    'user.employeeRegistry',
-                    'department',
-                    'eligibleReward',
-                    'conversions.aturanKonversi',
-                ])
-                ->where('period', $periodDate)
-                ->where('is_hse_snapshot', false)
-                ->whereRaw('(hazard_count + inspection_count + safety_talk_count) > 0')
-                ->whereHas('user', function ($query) use ($searchUsers): void {
-                    $query->where('role', 'employee')
-                        ->whereHas('department', fn ($departmentQuery) => $departmentQuery->where('is_hse', false)
-                        );
-
-                    $searchUsers($query);
-                })
-                ->orderByRaw('(hazard_count + inspection_count + safety_talk_count) DESC')
-                ->orderBy('user_id')
-                ->limit(3)
-                ->get();
-
-            /*
-             * TARGET AKTIVITAS HSE
-             */
-            $targetRecords = SapTarget::query()
-                ->where('period', $periodDate)
-                ->whereHas('user', fn ($query) => $query
-                    ->where('role', 'employee')
-                    ->where('is_active', true)
-                    ->whereHas('department', fn ($department) => $department->where('is_hse', true)))
-                ->get()
-                ->groupBy('user_id')
-                ->map(
-                    fn (Collection $targets): Collection => $targets->keyBy('activity')
-                );
-
-            $hseUsers = User::query()
-                ->with(['department', 'sapMonthlySummaries' => fn ($query) => $query
-                    ->where('period', $periodDate)->with(['department', 'conversions.aturanKonversi'])])
-                ->where('role', 'employee')
-                ->where('is_active', true)
-                ->whereHas('department', fn ($query) => $query->where('is_hse', true));
-            $searchUsers($hseUsers);
-
-            $hasTargetData = $targetRecords->isNotEmpty();
-            $hseRows = $hseUsers->orderBy('name')->orderBy('id')->paginate(15)->withQueryString()
-                ->through(function (User $employee) use ($targetRecords): array {
-                    $summary = $employee->sapMonthlySummaries->first();
-                    $targets = $targetRecords->get($employee->id, collect());
-
-                    return [
-                        ...$this->hseProgress($summary, $targets),
-                        'name' => $employee->name,
-                        'department' => $summary?->department?->name ?? $employee->department?->name ?? '-',
-                        'total_points' => $summary?->total_points,
-                        'target_met' => $summary?->target_met,
-                        'conversions' => $summary?->conversions ?? collect(),
-                    ];
-                });
-
-            /*
-             * DAFTAR HASIL KONVERSI POIN SAP (UC-26)
-             */
-            $conversionRecords = KonversiPoinSap::query()
-                ->with([
-                    'rekapSap.user.employeeRegistry',
-                    'rekapSap.department',
-                    'aturanKonversi',
-                ])
-                ->whereHas('rekapSap', function ($rekapQuery) use ($periodDate, $searchUsers): void {
-                    $rekapQuery->where('period', $periodDate)
-                        ->whereHas('user', function ($userQuery) use ($searchUsers): void {
-                            $searchUsers($userQuery);
-                        });
-                })
-                ->orderByDesc('dikonversi_at')
-                ->orderByDesc('id')
-                ->get();
-
-            /*
-             * STATISTIK REKAP SAP BULANAN
-             */
-            $baseStatsQuery = SapMonthlySummary::query()
-                ->where('period', $periodDate);
-
-            $totalPoints = (int) (clone $baseStatsQuery)
-                ->sum('total_points');
-
-            $participatingEmployees = (int) (clone $baseStatsQuery)
-                ->where('total_points', '>', 0)
-                ->count();
-
-            $totalEmployeesRecapped = (int) (clone $baseStatsQuery)
-                ->count();
-
-            $targetMetCount = (int) (clone $baseStatsQuery)
-                ->where(function ($query): void {
-                    $query->where('target_met', true)
-                        ->orWhere(function ($subQuery): void {
-                            $subQuery->where('is_hse_snapshot', true)
-                                ->whereHas('conversions');
-                        });
-                })
-                ->count();
-
-            $rewardEligibleCount = (int) (clone $baseStatsQuery)
-                ->where(function ($query): void {
-                    $query->where('reward_eligible', true)
-                        ->orWhere(function ($subQuery): void {
-                            $subQuery->where('is_hse_snapshot', false)
-                                ->whereHas('conversions');
-                        });
-                })
-                ->count();
-
-            $averagePoints = $totalEmployeesRecapped > 0
-                ? round($totalPoints / $totalEmployeesRecapped, 1)
-                : 0;
-
-            // UC-28 langkah 2: Waktu terakhir diperbarui (global)
-            $lastUpdatedAt = (clone $baseStatsQuery)
-                ->whereNotNull('calculated_at')
-                ->max('calculated_at');
-
+            $monitoring = [
+                'summaries' => $this->topNonHseEmployees($periodDate, $search),
+                ...$this->hseMonitoring($periodDate, $search),
+                'conversionRecords' => $this->conversionRecords($periodDate, $search),
+                ...$this->monthlyStatistics($periodDate),
+                'dataError' => false,
+            ];
         } catch (Throwable $exception) {
             Log::error('Gagal memuat monitoring pencapaian SAP.', [
                 'period' => $periodDate,
                 'exception' => $exception,
             ]);
 
-            $summaries = collect();
-            $hseRows = collect();
-            $conversionRecords = collect();
-            $hasTargetData = false;
-            $dataError = true;
-            $lastUpdatedAt = null;
-
-            $totalPoints = 0;
-            $participatingEmployees = 0;
-            $totalEmployeesRecapped = 0;
-            $targetMetCount = 0;
-            $rewardEligibleCount = 0;
-            $averagePoints = 0;
+            $monitoring = [
+                'summaries' => collect(),
+                'hseRows' => collect(),
+                'conversionRecords' => collect(),
+                'hasTargetData' => false,
+                'dataError' => true,
+                'lastUpdatedAt' => null,
+                'totalPoints' => 0,
+                'participatingEmployees' => 0,
+                'totalEmployeesRecapped' => 0,
+                'targetMetCount' => 0,
+                'rewardEligibleCount' => 0,
+                'averagePoints' => 0,
+            ];
         }
 
         return view('sap.index', [
-            'summaries' => $summaries,
+            ...$monitoring,
             'selectedYear' => $selectedYear,
             'selectedMonth' => $selectedMonth,
             'periodCarbon' => $periodCarbon,
             'periodDate' => $periodDate,
-            'totalPoints' => $totalPoints,
-            'participatingEmployees' => $participatingEmployees,
-            'totalEmployeesRecapped' => $totalEmployeesRecapped,
-            'targetMetCount' => $targetMetCount,
-            'rewardEligibleCount' => $rewardEligibleCount,
-            'averagePoints' => $averagePoints,
-            'hseRows' => $hseRows,
-            'conversionRecords' => $conversionRecords,
-            'hasTargetData' => $hasTargetData,
-            'dataError' => $dataError,
             'search' => $search,
-            'lastUpdatedAt' => $lastUpdatedAt ? Carbon::parse($lastUpdatedAt) : null,
         ]);
     }
 
@@ -411,6 +245,169 @@ class SapController extends Controller
             'conversions' => $conversions,
             'dataError' => $dataError,
         ]);
+    }
+
+    /** @return Collection<int, SapMonthlySummary> */
+    private function topNonHseEmployees(string $periodDate, string $search): Collection
+    {
+        return SapMonthlySummary::query()
+            ->with([
+                'user.employeeRegistry',
+                'department',
+                'eligibleReward',
+                'conversions.aturanKonversi',
+            ])
+            ->where('period', $periodDate)
+            ->where('is_hse_snapshot', false)
+            ->whereRaw('(hazard_count + inspection_count + safety_talk_count) > 0')
+            ->whereHas('user', function ($query) use ($search): void {
+                $query->where('role', 'employee')
+                    ->whereHas('department', fn ($departmentQuery) => $departmentQuery->where('is_hse', false));
+
+                $this->filterEmployees($query, $search);
+            })
+            ->orderByRaw('(hazard_count + inspection_count + safety_talk_count) DESC')
+            ->orderBy('user_id')
+            ->limit(3)
+            ->get();
+    }
+
+    /** @return array{hseRows: LengthAwarePaginator<int, array<string, mixed>>, hasTargetData: bool} */
+    private function hseMonitoring(string $periodDate, string $search): array
+    {
+        $targetRecords = SapTarget::query()
+            ->where('period', $periodDate)
+            ->whereHas('user', fn ($query) => $query
+                ->where('role', 'employee')
+                ->where('is_active', true)
+                ->whereHas('department', fn ($department) => $department->where('is_hse', true)))
+            ->get()
+            ->groupBy('user_id')
+            ->map(
+                fn (Collection $targets): Collection => $targets->keyBy('activity')
+            );
+
+        $hseUsers = User::query()
+            ->with(['department', 'sapMonthlySummaries' => fn ($query) => $query
+                ->where('period', $periodDate)->with(['department', 'conversions.aturanKonversi'])])
+            ->where('role', 'employee')
+            ->where('is_active', true)
+            ->whereHas('department', fn ($query) => $query->where('is_hse', true));
+        $this->filterEmployees($hseUsers, $search);
+
+        $hseRows = $hseUsers->orderBy('name')->orderBy('id')->paginate(15)->withQueryString()
+            ->through(function (User $employee) use ($targetRecords): array {
+                $summary = $employee->sapMonthlySummaries->first();
+                $targets = $targetRecords->get($employee->id, collect());
+
+                return [
+                    ...$this->hseProgress($summary, $targets),
+                    'name' => $employee->name,
+                    'department' => $summary?->department?->name ?? $employee->department?->name ?? '-',
+                    'total_points' => $summary?->total_points,
+                    'target_met' => $summary?->target_met,
+                    'conversions' => $summary?->conversions ?? collect(),
+                ];
+            });
+
+        return ['hseRows' => $hseRows, 'hasTargetData' => $targetRecords->isNotEmpty()];
+    }
+
+    /** @return Collection<int, KonversiPoinSap> */
+    private function conversionRecords(string $periodDate, string $search): Collection
+    {
+        return KonversiPoinSap::query()
+            ->with([
+                'rekapSap.user.employeeRegistry',
+                'rekapSap.department',
+                'aturanKonversi',
+            ])
+            ->whereHas('rekapSap', function ($rekapQuery) use ($periodDate, $search): void {
+                $rekapQuery->where('period', $periodDate)
+                    ->whereHas('user', function ($userQuery) use ($search): void {
+                        $this->filterEmployees($userQuery, $search);
+                    });
+            })
+            ->orderByDesc('dikonversi_at')
+            ->orderByDesc('id')
+            ->get();
+    }
+
+    /**
+     * @return array{totalPoints: int, participatingEmployees: int, totalEmployeesRecapped: int,
+     *     targetMetCount: int, rewardEligibleCount: int, averagePoints: float|int, lastUpdatedAt: Carbon|null}
+     */
+    private function monthlyStatistics(string $periodDate): array
+    {
+        $baseStatsQuery = SapMonthlySummary::query()
+            ->where('period', $periodDate);
+
+        $totalPoints = (int) (clone $baseStatsQuery)
+            ->sum('total_points');
+
+        $participatingEmployees = (int) (clone $baseStatsQuery)
+            ->where('total_points', '>', 0)
+            ->count();
+
+        $totalEmployeesRecapped = (int) (clone $baseStatsQuery)
+            ->count();
+
+        $targetMetCount = (int) (clone $baseStatsQuery)
+            ->where(function ($query): void {
+                $query->where('target_met', true)
+                    ->orWhere(function ($subQuery): void {
+                        $subQuery->where('is_hse_snapshot', true)
+                            ->whereHas('conversions');
+                    });
+            })
+            ->count();
+
+        $rewardEligibleCount = (int) (clone $baseStatsQuery)
+            ->where(function ($query): void {
+                $query->where('reward_eligible', true)
+                    ->orWhere(function ($subQuery): void {
+                        $subQuery->where('is_hse_snapshot', false)
+                            ->whereHas('conversions');
+                    });
+            })
+            ->count();
+
+        $averagePoints = $totalEmployeesRecapped > 0
+            ? round($totalPoints / $totalEmployeesRecapped, 1)
+            : 0;
+
+        // UC-28 langkah 2: Waktu terakhir diperbarui (global)
+        $lastUpdatedAt = (clone $baseStatsQuery)
+            ->whereNotNull('calculated_at')
+            ->max('calculated_at');
+
+        return [
+            'totalPoints' => $totalPoints,
+            'participatingEmployees' => $participatingEmployees,
+            'totalEmployeesRecapped' => $totalEmployeesRecapped,
+            'targetMetCount' => $targetMetCount,
+            'rewardEligibleCount' => $rewardEligibleCount,
+            'averagePoints' => $averagePoints,
+            'lastUpdatedAt' => $lastUpdatedAt ? Carbon::parse($lastUpdatedAt) : null,
+        ];
+    }
+
+    /** @param Builder<User> $query */
+    private function filterEmployees(Builder $query, string $search): void
+    {
+        if ($search === '') {
+            return;
+        }
+
+        $like = "%{$search}%";
+
+        $query->where(function (Builder $userQuery) use ($like): void {
+            $userQuery->where('name', 'like', $like)
+                ->orWhere('username', 'like', $like)
+                ->orWhereHas('employeeRegistry', fn (Builder $registryQuery) => $registryQuery
+                    ->where('nik', 'like', $like)
+                    ->orWhere('full_name', 'like', $like));
+        });
     }
 
     /**
