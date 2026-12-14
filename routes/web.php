@@ -128,13 +128,16 @@ Route::middleware(['auth', 'active'])->group(function () {
             Route::post('exports/download', [DataExportController::class, 'download'])->name('exports.download');
         });
 
-        Route::prefix('admin')->name('admin.')->middleware(RequireAdminActionIdentity::class)->group(function () {
-            // Departments (Data Master)
+        // Departemen, Area Kerja & Pertanyaan Inspeksi: tanpa form identitas/alasan admin, audit memakai akun Admin yang login.
+        Route::prefix('admin')->name('admin.')->group(function () {
             Route::resource('departments', DepartmentController::class)->only(['index', 'store', 'update']);
             Route::patch('departments/{department}/toggle-status', [DepartmentController::class, 'toggleStatus'])
                 ->name('departments.toggle-status');
+<<<<<<< Updated upstream
 
             // Work Areas & Inspection Questions (Data Master)
+=======
+>>>>>>> Stashed changes
             Route::resource('work-areas', WorkAreaController::class)->only(['index', 'store', 'show', 'update']);
             Route::patch('work-areas/{workArea}/toggle-status', [WorkAreaController::class, 'toggleStatus'])
                 ->name('work-areas.toggle-status');

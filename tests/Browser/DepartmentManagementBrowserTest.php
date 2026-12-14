@@ -19,14 +19,10 @@ class DepartmentManagementBrowserTest extends DuskTestCase
     protected const ADMIN_LOGIN = 'admin';
     protected const ADMIN_PASS = 'DemoOnly!2026';
 
-    protected const ADMIN_ACTOR_NAME = 'Petugas Admin Uji';
-    protected const ADMIN_ACTION_REASON = 'Penyesuaian data master departemen keselamatan kerja.';
-
     protected const MSG_SAVED = 'Data master berhasil disimpan.';
     protected const MSG_STATUS_UPDATED = 'Status departemen berhasil diperbarui.';
     protected const MSG_DUPLICATE = 'Nama wajib diisi dan tidak boleh sama dengan data yang ada.';
     protected const MSG_LOCKED = 'Nama tidak dapat diubah karena sudah digunakan.';
-    protected const MSG_IDENTITY_ERROR = 'Isi nama Admin minimal 3 karakter dan alasan minimal 10 karakter.';
 
     /**
      * Konfigurasi jeda Slow-Motion (~15 detik / 15.000 ms per Test Case).
@@ -190,27 +186,9 @@ class DepartmentManagementBrowserTest extends DuskTestCase
             ->click("#{$dialogId} .form-actions button.btn-primary");
     }
 
-    protected function confirmAdminAction(
-        Browser $browser,
-        ?string $adminName = null,
-        ?string $reason = null
-    ): void {
-        $adminName ??= self::ADMIN_ACTOR_NAME;
-        $reason ??= self::ADMIN_ACTION_REASON;
-
+    protected function confirmSimpleDialog(Browser $browser): void
+    {
         $this->waitDialog($browser, 'admin-confirm', true);
-        $browser->pause(self::SLOW_MO_FIELD_MS)
-            ->clear("#admin-confirm input[name='admin_name']");
-
-        if ($adminName !== '') {
-            $this->typeSlowly($browser, "#admin-confirm input[name='admin_name']", $adminName);
-        }
-
-        $browser->clear("#admin-confirm textarea[name='action_reason']");
-        if ($reason !== '') {
-            $this->typeSlowly($browser, "#admin-confirm textarea[name='action_reason']", $reason);
-        }
-
         $browser->pause(self::SLOW_MO_SUBMIT_MS)
             ->click('#confirm-submit');
     }
@@ -255,10 +233,7 @@ class DepartmentManagementBrowserTest extends DuskTestCase
 
     protected function fillAndSubmitAdd(
         Browser $browser,
-        string $name = '',
-        bool $confirm = true,
-        ?string $adminName = null,
-        ?string $reason = null
+        string $name = ''
     ): void {
         $this->openAddModal($browser);
         $browser->clear('#addName');
@@ -270,10 +245,7 @@ class DepartmentManagementBrowserTest extends DuskTestCase
         }
 
         $this->clickSubmit($browser, 'addModal');
-
-        if ($confirm) {
-            $this->confirmAdminAction($browser, $adminName, $reason);
-        }
+        $this->confirmSimpleDialog($browser);
     }
 
     protected function openEditModal(Browser $browser, string $name): void
@@ -474,11 +446,7 @@ class DepartmentManagementBrowserTest extends DuskTestCase
             $name = sprintf('Logistik Pengiriman %d', (int) (microtime(true) * 1000) % 10000000);
             $this->createdDeptNames[] = $name;
 
-            $this->fillAndSubmitAdd($browser, $name, false);
-            $this->waitDialog($browser, 'admin-confirm', true);
-            $this->assertSame('Konfirmasi tambah departemen', trim($browser->text('#confirm-title')));
-
-            $this->confirmAdminAction($browser);
+            $this->fillAndSubmitAdd($browser, $name);
 
             $this->assertStringContainsString(self::MSG_SAVED, $this->getToast($browser));
             $this->assertContains($name, $this->deptNames($browser));
@@ -494,7 +462,7 @@ class DepartmentManagementBrowserTest extends DuskTestCase
             $this->openDeptPage($browser);
             $countBefore = count($this->deptNames($browser));
 
-            $this->fillAndSubmitAdd($browser, '', true);
+            $this->fillAndSubmitAdd($browser, '');
 
             $this->getToast($browser);
             $this->waitDialog($browser, 'addModal', true);
@@ -596,10 +564,7 @@ class DepartmentManagementBrowserTest extends DuskTestCase
             $browser->clear('#editName');
             $this->typeSlowly($browser, '#editName', $newName);
             $this->clickSubmit($browser, 'editModal');
-
-            $this->waitDialog($browser, 'admin-confirm', true);
-            $this->assertSame('Konfirmasi ubah departemen', trim($browser->text('#confirm-title')));
-            $this->confirmAdminAction($browser);
+            $this->confirmSimpleDialog($browser);
 
             $this->assertStringContainsString(self::MSG_SAVED, $this->getToast($browser));
             $names = $this->deptNames($browser);
@@ -636,7 +601,7 @@ class DepartmentManagementBrowserTest extends DuskTestCase
             $browser->clear('#editName');
             $this->typeSlowly($browser, '#editName', 'Nama Bypass Server');
             $this->clickSubmit($browser, 'editModal');
-            $this->confirmAdminAction($browser);
+            $this->confirmSimpleDialog($browser);
 
             $this->assertStringContainsString(self::MSG_LOCKED, $this->getToast($browser));
 
@@ -668,74 +633,31 @@ class DepartmentManagementBrowserTest extends DuskTestCase
     }
 
     // =============================================================
-    // TC-04: Sakelar Status ON/OFF & Validasi Konfirmasi Admin
+    // TC-04: Sakelar Status ON/OFF Langsung (Tanpa Konfirmasi Admin)
     // =============================================================
 
-    public function test_case_17_toggle_department_off_and_on_with_admin_confirmation(): void
+    public function test_case_17_toggle_department_off_and_on_directly(): void
     {
         $this->browse(function (Browser $browser) {
             $name = $this->seedTempDept($browser, 'Dept Toggle');
             $this->assertTrue($this->isDeptActive($browser, $name));
 
-            // 1. Nonaktifkan (ON -> OFF)
+            // 1. Nonaktifkan (ON -> OFF) lewat dialog konfirmasi sederhana tanpa isian
             $this->clickToggleSwitch($browser, $name);
-            $this->waitDialog($browser, 'admin-confirm', true);
-            $this->assertSame('Nonaktifkan departemen?', trim($browser->text('#confirm-title')));
-            $this->confirmAdminAction($browser);
+            $this->confirmSimpleDialog($browser);
 
             $this->assertStringContainsString(self::MSG_STATUS_UPDATED, $this->getToast($browser));
             $this->assertFalse($this->isDeptActive($browser, $name));
             $this->assertStringContainsString('OFF', $this->getSwitchElement($browser, $name)->getText());
             $browser->pause(600);
 
-            // // 2. Aktifkan kembali (OFF -> ON)
-            // $this->clickToggleSwitch($browser, $name);
-            // $this->waitDialog($browser, 'admin-confirm', true);
-            // $this->assertSame('Aktifkan departemen?', trim($browser->text('#confirm-title')));
-            // $this->confirmAdminAction($browser);
-
-            // $this->assertStringContainsString(self::MSG_STATUS_UPDATED, $this->getToast($browser));
-            // $this->assertTrue($this->isDeptActive($browser, $name));
-            // $this->assertStringContainsString('ON', $this->getSwitchElement($browser, $name)->getText());
-
-            $this->finishTestCasePace($browser);
-        });
-    }
-
-    public function test_case_18_admin_confirmation_rejects_short_name_or_reason(): void
-    {
-        $this->browse(function (Browser $browser) {
-            $name = $this->seedTempDept($browser, 'Dept Validasi Admin');
-
+            // 2. Aktifkan kembali (OFF -> ON)
             $this->clickToggleSwitch($browser, $name);
-            $this->waitDialog($browser, 'admin-confirm', true);
+            $this->confirmSimpleDialog($browser);
 
-            $browser->script("document.getElementById('admin-confirm-form').setAttribute('novalidate', 'novalidate');");
-            $this->confirmAdminAction($browser, 'ab', 'pendek');
-
-            $err = trim($browser->text('#identity-error'));
-            $this->assertSame(self::MSG_IDENTITY_ERROR, $err);
-            $this->assertTrue($this->isDialogOpen($browser, 'admin-confirm'));
-
-            $this->clickCancel($browser, 'admin-confirm');
+            $this->assertStringContainsString(self::MSG_STATUS_UPDATED, $this->getToast($browser));
             $this->assertTrue($this->isDeptActive($browser, $name));
-
-            $this->finishTestCasePace($browser);
-        });
-    }
-
-    public function test_case_19_cancel_admin_confirmation_keeps_status_unchanged(): void
-    {
-        $this->browse(function (Browser $browser) {
-            $name = $this->seedTempDept($browser, 'Dept Batal Toggle');
-            $this->assertTrue($this->isDeptActive($browser, $name));
-
-            $this->clickToggleSwitch($browser, $name);
-            $this->waitDialog($browser, 'admin-confirm', true);
-            $this->clickCancel($browser, 'admin-confirm');
-
-            $this->assertFalse($this->isDialogOpen($browser, 'admin-confirm'));
-            $this->assertTrue($this->isDeptActive($browser, $name));
+            $this->assertStringContainsString('ON', $this->getSwitchElement($browser, $name)->getText());
 
             $this->finishTestCasePace($browser);
         });
@@ -746,9 +668,9 @@ class DepartmentManagementBrowserTest extends DuskTestCase
         $this->browse(function (Browser $browser) {
             $name = $this->seedTempDept($browser, 'Dept Child Nonaktif');
 
-            // Nonaktifkan departemen
+            // Nonaktifkan departemen lewat dialog konfirmasi sederhana tanpa isian
             $this->clickToggleSwitch($browser, $name);
-            $this->confirmAdminAction($browser);
+            $this->confirmSimpleDialog($browser);
             $this->assertStringContainsString(self::MSG_STATUS_UPDATED, $this->getToast($browser));
             $this->assertFalse($this->isDeptActive($browser, $name));
             $browser->pause(600);
