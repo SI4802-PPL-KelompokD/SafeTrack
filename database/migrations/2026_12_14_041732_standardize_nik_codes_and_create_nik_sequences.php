@@ -75,6 +75,25 @@ return new class extends Migration
      */
     public function down(): void
     {
-        throw new RuntimeException('Penomoran NIK tidak dapat di-rollback otomatis karena nomor tidak boleh digunakan ulang. Kode sebelum migrasi tersedia di nik.legacy_nik.');
+        // Kembalikan kode NIK lama dari legacy_nik (dua tahap agar unique index nik tidak bentrok).
+        // Penomoran ulang tetap aman: up() menghitung ulang nik_sequences dari data yang ada.
+        if (Schema::hasColumn('nik', 'legacy_nik')) {
+            DB::transaction(function (): void {
+                $rows = DB::table('nik')->whereNotNull('legacy_nik')->orderBy('id')->lockForUpdate()->get(['id', 'legacy_nik']);
+                foreach ($rows as $row) {
+                    DB::table('nik')->where('id', $row->id)->update(['nik' => 'TMP'.bin2hex(random_bytes(4)).'-'.$row->id]);
+                }
+                foreach ($rows as $row) {
+                    DB::table('nik')->where('id', $row->id)->update(['nik' => $row->legacy_nik]);
+                }
+            });
+
+            Schema::table('nik', function (Blueprint $table): void {
+                $table->dropIndex(['legacy_nik']);
+                $table->dropColumn('legacy_nik');
+            });
+        }
+
+        Schema::dropIfExists('nik_sequences');
     }
 };

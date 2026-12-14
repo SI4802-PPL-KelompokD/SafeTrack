@@ -33,22 +33,22 @@ class AdminNavigationTest extends TestCase
             'Laporan Bahaya' => 'hazards.index',
             'Inspeksi Harian' => 'daily-inspections.index',
             'Pencapaian SAP' => 'sap.index',
+            'Notifikasi' => 'notifications.index',
             'Kelola Karyawan' => 'admin.pengguna.index',
             'Data Master' => 'admin.data-master',
             'Ekspor Laporan' => 'admin.exports.index',
+            'Jejak Audit' => 'audit.index',
         ] as $label => $destination) {
             $links = $sidebar->query('//aside//a[span[normalize-space(.)="'.$label.'"]]');
             $this->assertCount(1, $links, $label);
             $this->assertSame(route($destination), $links->item(0)->getAttribute('href'), $label);
         }
 
-        foreach (['Safety Talk', 'Notifikasi', 'Jejak Audit'] as $label) {
-            $links = $sidebar->query('//aside//a[span[normalize-space(.)="'.$label.'"]]');
-            $this->assertCount(1, $links, $label);
-            $this->assertSame('true', $links->item(0)->getAttribute('aria-disabled'), $label);
-            $this->assertFalse($links->item(0)->hasAttribute('href'), $label);
-            $this->assertStringNotContainsString('Belum tersedia', $links->item(0)->textContent, $label);
-        }
+        $safetyTalkLinks = $sidebar->query('//aside//a[span[normalize-space(.)="Safety Talk"]]');
+        $this->assertCount(1, $safetyTalkLinks);
+        $this->assertSame('true', $safetyTalkLinks->item(0)->getAttribute('aria-disabled'));
+        $this->assertFalse($safetyTalkLinks->item(0)->hasAttribute('href'));
+        $this->assertStringNotContainsString('Belum tersedia', $safetyTalkLinks->item(0)->textContent);
     }
 
     /**

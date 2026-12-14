@@ -28,7 +28,9 @@
             <p class="text-xs font-bold tracking-[0.25em] text-amber-600">ERROR 403</p>
             <h1 id="access-denied-title" class="mb-1 text-3xl font-extrabold leading-tight text-[#0f2a4a]">Akses ditolak</h1>
             @auth
-                @if ($user->isAdmin())
+                @if ($roleLabel === 'Tidak dikenal')
+                    <p class="text-sm leading-7 text-slate-500">Role akun Anda tidak dikenali oleh SafeTrack.</p>
+                @elseif ($user->isAdmin())
                     <p class="text-sm leading-7 text-slate-500">Akun Anda tidak memiliki izin untuk mengakses halaman ini atau menjalankan tindakan tersebut.</p>
                 @else
                     <p class="text-sm leading-7 text-slate-500">Halaman <strong class="font-semibold text-slate-700">{{ $feature ?? 'ini' }}</strong> hanya dapat diakses oleh Admin/HSE. Akun Anda terdaftar sebagai <strong class="font-semibold text-slate-700">{{ $roleLabel }}</strong>, sehingga tidak memiliki hak akses ke fitur ini.</p>

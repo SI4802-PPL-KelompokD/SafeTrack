@@ -2,78 +2,55 @@
 
 namespace App\Http\Requests;
 
-use App\Models\Department;
-use App\Models\HazardCategory;
+use App\Models\HazardReport;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\Rule;
 
 class StoreHazardReportRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return true;
+        return Gate::allows('create', HazardReport::class);
     }
 
+    /**
+     * Pelapor, departemen, status, waktu lapor, verifier SENGAJA tidak ada di sini:
+     * semuanya ditentukan server dari akun login.
+     */
     public function rules(): array
     {
         return [
-            'title' => [
-                'required',
-                'string',
-                'max:200',
+            'client_request_id' => ['required', 'uuid'],
+            'title' => ['required', 'string', 'max:200'],
+            'category_id' => ['required', 'integer', Rule::exists('kategori_temuan', 'id')->where('is_active', true)],
+            'work_area_id' => [
+                'nullable', 'integer',
+                Rule::exists('area_kerja', 'id')->where('is_active', true)->whereNull('deleted_at'),
             ],
+            'location' => ['required', 'string', 'max:255'],
+            'description' => ['required', 'string', 'min:10', 'max:2000'],
+            'immediate_action' => ['nullable', 'string', 'max:1000'],
+            'risk_level' => ['required', Rule::in(array_keys(HazardReport::RISK_LABELS))],
+            // MIME dicek dari isi file (bukan hanya ekstensi): hanya JPG/PNG, maks 2 MB, 1–3 foto.
+            'photos' => ['required', 'array', 'min:1', 'max:3'],
+            'photos.*' => ['file', 'mimes:jpg,jpeg,png', 'max:2048'],
+        ];
+    }
 
-            'location' => [
-                'required',
-                'string',
-                'max:255',
-            ],
-
-            'description' => [
-                'required',
-                'string',
-            ],
-
-            'category_id' => [
-                'required',
-                'integer',
-                'exists:'.HazardCategory::class.',id',
-            ],
-
-            'reporter_department_id' => [
-                'required',
-                'integer',
-                'exists:'.Department::class.',id',
-            ],
-
-            'repair_department_id' => [
-                'required',
-                'integer',
-                'exists:'.Department::class.',id',
-            ],
-
-            'immediate_action' => [
-                'required',
-                'string',
-            ],
-
-            'client_request_id' => [
-                'nullable',
-                'uuid',
-            ],
-
-            'photos' => [
-                'required',
-                'array',
-                'min:1',
-                'max:1',
-            ],
-
-            'photos.*' => [
-                'required',
-                'image',
-                'mimes:jpg,jpeg,png,webp',
-                'max:5120',
-            ],
+    public function attributes(): array
+    {
+        return [
+            'title' => 'judul laporan',
+            'category_id' => 'kategori',
+            'work_area_id' => 'area kerja',
+            'location' => 'lokasi',
+            'description' => 'deskripsi temuan',
+            'immediate_action' => 'tindakan awal',
+            'risk_level' => 'tingkat risiko',
+            'photos' => 'foto temuan',
+            'photos.*' => 'foto temuan',
+            'client_request_id' => 'ID permintaan',
         ];
     }
 
@@ -81,42 +58,20 @@ class StoreHazardReportRequest extends FormRequest
     {
         return [
             'title.required' => 'Judul laporan wajib diisi.',
-            'title.string' => 'Judul laporan harus berupa teks.',
-            'title.max' => 'Judul laporan maksimal 200 karakter.',
-
-            'location.required' => 'Lokasi kejadian wajib diisi.',
-            'location.string' => 'Lokasi kejadian harus berupa teks.',
-            'location.max' => 'Lokasi maksimal 255 karakter.',
-
-            'description.required' => 'Deskripsi kejadian wajib diisi.',
-            'description.string' => 'Deskripsi harus berupa teks.',
-
-            'category_id.required' => 'Kategori temuan wajib dipilih.',
-            'category_id.integer' => 'Kategori temuan tidak valid.',
-            'category_id.exists' => 'Kategori temuan tidak ditemukan.',
-
-            'reporter_department_id.required' => 'Departemen pelapor wajib dipilih.',
-            'reporter_department_id.integer' => 'Departemen pelapor tidak valid.',
-            'reporter_department_id.exists' => 'Departemen pelapor tidak ditemukan.',
-
-            'repair_department_id.required' => 'Departemen perbaikan wajib dipilih.',
-            'repair_department_id.integer' => 'Departemen perbaikan tidak valid.',
-            'repair_department_id.exists' => 'Departemen perbaikan tidak ditemukan.',
-
-            'immediate_action.required' => 'Tindakan sementara wajib diisi.',
-            'immediate_action.string' => 'Tindakan sementara harus berupa teks.',
-
-            'client_request_id.uuid' => 'ID permintaan tidak valid.',
-
-            'photos.required' => 'Foto bukti wajib diunggah.',
-            'photos.array' => 'Format data foto tidak valid.',
-            'photos.min' => 'Minimal harus mengunggah 1 foto bukti.',
-            'photos.max' => 'Hanya boleh mengunggah 1 foto bukti.',
-
-            'photos.*.required' => 'Foto bukti wajib diisi.',
-            'photos.*.image' => 'File bukti harus berupa gambar.',
-            'photos.*.mimes' => 'Format foto harus JPG, JPEG, PNG, atau WEBP.',
-            'photos.*.max' => 'Ukuran foto maksimal 5 MB.',
+            'category_id.required' => 'Kategori wajib dipilih.',
+            'category_id.exists' => 'Kategori tidak valid.',
+            'work_area_id.exists' => 'Area kerja tidak valid.',
+            'location.required' => 'Lokasi wajib diisi.',
+            'description.required' => 'Deskripsi temuan wajib diisi.',
+            'description.min' => 'Deskripsi temuan minimal 10 karakter.',
+            'risk_level.required' => 'Tingkat risiko wajib dipilih.',
+            'risk_level.in' => 'Tingkat risiko tidak valid.',
+            'photos.required' => 'Minimal satu foto temuan wajib diunggah.',
+            'photos.min' => 'Minimal satu foto temuan wajib diunggah.',
+            'photos.max' => 'Maksimal 3 foto temuan.',
+            'photos.*.mimes' => 'Foto harus berformat JPG atau PNG.',
+            'photos.*.max' => 'Ukuran tiap foto maksimal 2 MB.',
+            'photos.*.file' => 'Foto temuan tidak valid.',
         ];
     }
 }

@@ -44,6 +44,8 @@ class DataExportController extends Controller
 
         $dateError = null;
         $matchingCount = 0;
+        $previewHeaders = [];
+        $previewRows = [];
 
         if (
             $filters['start_date'] !== ''
@@ -53,7 +55,10 @@ class DataExportController extends Controller
             $dateError = 'Tanggal akhir harus sama dengan atau setelah tanggal mulai.';
         } else {
             try {
-                $matchingCount = $this->exportService->countMatchingRows($selectedType, $filters);
+                $dataset = $this->exportService->buildExportDataset($selectedType, $filters);
+                $matchingCount = count($dataset['rows']);
+                $previewHeaders = $dataset['headers'];
+                $previewRows = array_slice($dataset['rows'], 0, 5);
             } catch (Throwable $exception) {
                 Log::error('Gagal menghitung pratinjau ekspor data', [
                     'type' => $selectedType,
@@ -97,6 +102,8 @@ class DataExportController extends Controller
             'filters' => $filters,
             'departments' => $departments,
             'matchingCount' => $matchingCount,
+            'previewHeaders' => $previewHeaders,
+            'previewRows' => $previewRows,
             'dateError' => $dateError,
             'recentExports' => $recentExports,
         ]);

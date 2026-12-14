@@ -12,7 +12,7 @@
         ['Ringkasan', 'dashboard', ['dashboard'], 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z'],
         ['Laporan Bahaya', 'hazards.index', ['hazards.*'], 'M12 3 2 21h20L12 3Z M12 9v4 M12 17h.01'],
         ['Inspeksi Harian', 'daily-inspections.index', ['daily-inspections.*'], 'M9 5H5v16h14V5h-4 M9 3h6v4H9z M9 12h6 M9 16h6'],
-        ['Safety Talk', null, [], 'M4 4h16v12h-6l-4 4v-4H4V4Z M8 8h8 M8 12h4'],
+        ['Safety Talk', 'safety-talks.index', ['safety-talks.*'], 'M4 4h16v12h-6l-4 4v-4H4V4Z M8 8h8 M8 12h4'],
     ];
 
     if ($navigationIsAdmin) {

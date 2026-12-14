@@ -21,16 +21,7 @@ class DepartmentManagementTest extends TestCase
         $this->seed(DemoSeeder::class);
     }
 
-    private function identity(array $data = []): array
-    {
-        return [
-            ...$data,
-            'admin_name' => 'Petugas Admin Test',
-            'action_reason' => 'Penyesuaian referensi departemen keselamatan kerja.',
-        ];
-    }
-
-    public function test_admin_can_open_department_management_page_without_delete_buttons(): void
+    public function test_admin_can_open_department_management_page_without_delete_buttons_or_confirm_modal(): void
     {
         $admin = User::where('username', 'admin')->firstOrFail();
 
@@ -41,7 +32,10 @@ class DepartmentManagementTest extends TestCase
             ->assertViewHas('departments')
             ->assertViewHas('counts')
             ->assertSee('role="switch"', false)
-            ->assertDontSee('Hapus departemen?');
+            ->assertSee('Perubahan akan dicatat atas nama akun Anda:')
+            ->assertDontSee('Hapus departemen?')
+            ->assertDontSee('name="admin_name"', false)
+            ->assertDontSee('name="action_reason"', false);
     }
 
     public function test_guest_is_redirected_to_login(): void
@@ -60,13 +54,13 @@ class DepartmentManagementTest extends TestCase
         $response->assertForbidden();
     }
 
-    public function test_admin_can_create_valid_department_with_identity_and_reason(): void
+    public function test_admin_can_create_valid_department_without_identity_confirmation(): void
     {
         $admin = User::where('username', 'admin')->firstOrFail();
 
         $response = $this->actingAs($admin)->post(
             route('admin.departments.store'),
-            $this->identity(['name' => 'Logistik dan Gudang'])
+            ['name' => 'Logistik dan Gudang']
         );
 
         $response->assertRedirect(route('admin.departments.index'))
@@ -77,7 +71,7 @@ class DepartmentManagementTest extends TestCase
         $this->assertTrue($dept->is_active);
         $this->assertNotEmpty($dept->code);
 
-        $this->assertAudit($admin->id, 'department.created', $dept->id);
+        $this->assertAudit($admin, 'department.created', $dept->id);
     }
 
     public function test_empty_or_duplicate_name_is_rejected(): void
@@ -88,41 +82,20 @@ class DepartmentManagementTest extends TestCase
         // Empty name
         $response1 = $this->actingAs($admin)->post(
             route('admin.departments.store'),
-            $this->identity(['name' => ''])
+            ['name' => '']
         );
         $response1->assertSessionHasErrors(['name']);
 
         // Duplicate case-insensitive name
         $response2 = $this->actingAs($admin)->post(
             route('admin.departments.store'),
-            $this->identity(['name' => Str::lower($existing->name)])
+            ['name' => Str::lower($existing->name)]
         );
         $response2->assertSessionHasErrors(['name']);
         $this->assertSame(
             'Nama wajib diisi dan tidak boleh sama dengan data yang ada.',
             session('errors')->first('name')
         );
-    }
-
-    public function test_missing_or_short_admin_identity_and_reason_are_rejected(): void
-    {
-        $admin = User::where('username', 'admin')->firstOrFail();
-
-        foreach ([
-            ['admin_name' => '', 'action_reason' => 'Alasan lengkap perubahan departemen.'],
-            ['admin_name' => 'ab', 'action_reason' => 'Alasan lengkap perubahan departemen.'],
-            ['admin_name' => 'Admin Test', 'action_reason' => ''],
-            ['admin_name' => 'Admin Test', 'action_reason' => 'pendek'],
-        ] as $invalidIdentity) {
-            $this->actingAs($admin)
-                ->post(route('admin.departments.store'), [
-                    ...$invalidIdentity,
-                    'name' => 'Departemen Tidak Tersimpan',
-                ])
-                ->assertSessionHasErrors();
-        }
-
-        $this->assertDatabaseMissing('departments', ['name' => 'Departemen Tidak Tersimpan']);
     }
 
     public function test_admin_can_update_unreferenced_department_name(): void
@@ -138,14 +111,14 @@ class DepartmentManagementTest extends TestCase
 
         $response = $this->actingAs($admin)->put(
             route('admin.departments.update', $dept),
-            $this->identity(['name' => 'Departemen Diubah'])
+            ['name' => 'Departemen Diubah']
         );
 
         $response->assertRedirect(route('admin.departments.index'))
             ->assertSessionHas('success', 'Data master berhasil disimpan.');
 
         $this->assertSame('Departemen Diubah', $dept->fresh()->name);
-        $this->assertAudit($admin->id, 'department.updated', $dept->id);
+        $this->assertAudit($admin, 'department.updated', $dept->id);
     }
 
     public function test_updating_referenced_department_rejects_name_change(): void
@@ -156,7 +129,7 @@ class DepartmentManagementTest extends TestCase
 
         $response = $this->actingAs($admin)->put(
             route('admin.departments.update', $ops),
-            $this->identity(['name' => 'Operasional Tambang Baru'])
+            ['name' => 'Operasional Tambang Baru']
         );
 
         $response->assertSessionHasErrors(['name']);
@@ -167,21 +140,43 @@ class DepartmentManagementTest extends TestCase
         $this->assertSame('Operasional', $ops->fresh()->name);
     }
 
-    public function test_admin_can_toggle_department_status_on_and_off(): void
+    public function test_admin_can_toggle_unreferenced_department_status_on_and_off(): void
     {
         $admin = User::where('username', 'admin')->firstOrFail();
-        $ops = Department::where('code', 'OPS')->firstOrFail();
+        $dept = Department::create([
+            'code' => 'TOGGLEFREE',
+            'name' => 'Departemen Bebas Toggle',
+            'is_hse' => false,
+            'is_active' => true,
+        ]);
 
         foreach ([false, true] as $enabled) {
             $response = $this->actingAs($admin)->patch(
-                route('admin.departments.toggle-status', $ops),
-                $this->identity(['is_active' => $enabled])
+                route('admin.departments.toggle-status', $dept),
+                ['is_active' => $enabled]
             );
 
             $response->assertSessionHas('success', 'Status departemen berhasil diperbarui.');
-            $this->assertSame($enabled, $ops->fresh()->is_active);
-            $this->assertAudit($admin->id, 'department.status_changed', $ops->id);
+            $this->assertSame($enabled, $dept->fresh()->is_active);
+            $this->assertAudit($admin, 'department.status_changed', $dept->id);
         }
+    }
+
+    public function test_referenced_department_cannot_be_deactivated(): void
+    {
+        $admin = User::where('username', 'admin')->firstOrFail();
+        $ops = Department::where('code', 'OPS')->firstOrFail();
+        $this->assertTrue($ops->isReferenced());
+        $this->assertTrue($ops->is_active);
+
+        $response = $this->actingAs($admin)->patch(
+            route('admin.departments.toggle-status', $ops),
+            ['is_active' => false]
+        );
+
+        $response->assertSessionHasErrors(['status']);
+        $response->assertSessionHas('error', 'Departemen tidak dapat dinonaktifkan karena sedang digunakan oleh data lain.');
+        $this->assertTrue($ops->fresh()->is_active);
     }
 
     public function test_inactive_department_cannot_be_used_by_child_tables(): void
@@ -222,6 +217,9 @@ class DepartmentManagementTest extends TestCase
             'updated_at' => now(),
         ]);
 
+        // Logout admin agar request registrasi diproses sebagai guest
+        auth()->logout();
+
         $this->post(route('register.store'), [
             'nik' => 'EMP-OFF-001',
             'username' => 'user.dept.off',
@@ -243,7 +241,7 @@ class DepartmentManagementTest extends TestCase
         ]);
 
         $this->actingAs($admin)
-            ->delete('/admin/departments/' . $dept->id, $this->identity())
+            ->delete('/admin/departments/' . $dept->id)
             ->assertStatus(405);
 
         $this->assertDatabaseHas('departments', ['id' => $dept->id]);
@@ -262,7 +260,7 @@ class DepartmentManagementTest extends TestCase
         try {
             $this->actingAs($admin)->post(
                 route('admin.departments.store'),
-                $this->identity(['name' => 'Departemen Rollback Test'])
+                ['name' => 'Departemen Rollback Test']
             );
         } catch (\Throwable $e) {
             // Expected simulated exception
@@ -271,7 +269,7 @@ class DepartmentManagementTest extends TestCase
         $this->assertDatabaseMissing('departments', ['name' => 'Departemen Rollback Test']);
     }
 
-    private function assertAudit(int $actorId, string $action, int $id): void
+    private function assertAudit(User $actor, string $action, int $id): void
     {
         $audit = DB::table('audit_logs')
             ->where('action', $action)
@@ -281,10 +279,9 @@ class DepartmentManagementTest extends TestCase
             ->first();
 
         $this->assertNotNull($audit);
-        $this->assertEquals($actorId, $audit->actor_id);
+        $this->assertEquals($actor->id, $audit->actor_id);
 
         $values = json_decode($audit->after_values, true);
-        $this->assertSame('Petugas Admin Test', $values['admin_name']);
-        $this->assertSame('Penyesuaian referensi departemen keselamatan kerja.', $values['action_reason']);
+        $this->assertSame($actor->name, $values['admin_name']);
     }
 }

@@ -113,6 +113,13 @@ class DepartmentController extends Controller
             'is_active' => ['required', 'boolean'],
         ]);
 
+        // Departemen yang sedang digunakan oleh tabel lain tidak boleh dinonaktifkan
+        if (! $request->boolean('is_active') && $department->isReferenced()) {
+            return back()
+                ->withErrors(['status' => 'Departemen tidak dapat dinonaktifkan karena sedang digunakan oleh data lain.'])
+                ->with('error', 'Departemen tidak dapat dinonaktifkan karena sedang digunakan oleh data lain.');
+        }
+
         DB::transaction(function () use ($request, $department) {
             $before = $department->toArray();
 
@@ -182,8 +189,7 @@ class DepartmentController extends Controller
             'before_values' => $before ? json_encode($before) : null,
             'after_values' => json_encode([
                 ...$after,
-                'admin_name' => $request->input('admin_name'),
-                'action_reason' => $request->input('action_reason'),
+                'admin_name' => $request->user()?->name,
             ]),
             'ip_address' => $request->ip(),
             'user_agent' => Str::limit((string) $request->userAgent(), 1000),

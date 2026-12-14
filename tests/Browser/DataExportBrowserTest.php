@@ -113,12 +113,11 @@ class DataExportBrowserTest extends DuskTestCase
         $beforeAuditCount = DB::table('audit_logs')->where('action', 'export_excel')->count();
 
         $browser->visit('/admin/exports')
-            ->waitFor("#data_type", 10)
+            ->waitFor('#data_type', 10)
             ->pause(self::SLOW_MO_FIELD_MS)
-            ->click("[data-type-card=\"{$typeKey}\"]")
-            ->pause(self::SLOW_MO_FIELD_MS)
-            ->click('#btnPreviewFilter')
+            ->select('#data_type', $typeKey)
             ->waitFor('[data-matching-count]', 10)
+            ->pause(self::SLOW_MO_FIELD_MS)
             ->assertSeeIn('[data-matching-count]', (string) $expectedCount)
             ->pause(self::SLOW_MO_SUBMIT_MS)
             ->click('#btnExportXlsx')
@@ -157,16 +156,14 @@ class DataExportBrowserTest extends DuskTestCase
 
             $browser->visit('/admin/exports')
                 ->waitFor('#exportForm', 10)
-                ->assertSee('Export Data Keselamatan Kerja ke Excel')
-                ->assertPresent('[data-type-card="hazard_reports"]')
-                ->assertPresent('[data-type-card="daily_inspections"]')
-                ->assertPresent('[data-type-card="safety_talks"]')
-                ->assertPresent('[data-type-card="employees"]')
-                ->assertPresent('[data-type-card="sap_summaries"]')
+                ->assertSee('Ekspor laporan')
+                ->assertSee('Siapkan laporan Anda')
+                ->assertPresent('#data_type')
                 ->assertPresent('#start_date')
                 ->assertPresent('#end_date')
                 ->assertPresent('#department_id')
                 ->assertPresent('#status')
+                ->assertPresent('[data-export-preview]')
                 ->assertSeeIn('[data-matching-count]', (string) $expectedHazardCount);
 
             $this->finishTestCasePace($browser);
@@ -294,7 +291,7 @@ class DataExportBrowserTest extends DuskTestCase
             $this->loginAs($browser, self::EMPLOYEE_USER);
             $browser->visit('/admin/exports')
                 ->pause(self::SLOW_MO_FIELD_MS)
-                ->assertDontSee('Export Data Keselamatan Kerja ke Excel');
+                ->assertDontSee('Siapkan laporan Anda');
 
             $this->finishTestCasePace($browser);
         });
