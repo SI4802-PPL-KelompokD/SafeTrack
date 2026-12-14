@@ -6,6 +6,7 @@ use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Laravel\Dusk\Browser;
+use RuntimeException;
 use Tests\DuskTestCase;
 
 class SapMonitoringTest extends DuskTestCase
@@ -19,6 +20,15 @@ class SapMonitoringTest extends DuskTestCase
     protected function setUp(): void
     {
         parent::setUp();
+
+        if (! is_file(base_path('.env.dusk'))
+            || ! app()->environment('testing')
+            || config('app.url') !== 'http://127.0.0.1:8019'
+            || DB::getDefaultConnection() !== 'mysql'
+            || DB::connection()->getDatabaseName() !== 'safetrack_dusk'
+            || filled(config('database.connections.mysql.url'))) {
+            throw new RuntimeException('Tes SAP Browser memerlukan aplikasi Dusk lokal dengan database safetrack_dusk.');
+        }
 
         // Bersihkan data SAP test sebelumnya
         DB::table('sap_log_perhitungan')->delete();
@@ -315,6 +325,7 @@ class SapMonitoringTest extends DuskTestCase
     // ──────────────────────────────────────────────────────
     // TC-05: Admin menggunakan filter periode bulan/tahun
     // ──────────────────────────────────────────────────────
+
     public function test_tc05_admin_can_filter_by_period(): void
     {
         $this->browse(function (Browser $browser) {
@@ -322,15 +333,21 @@ class SapMonitoringTest extends DuskTestCase
 
             // Memilih bulan sebelumnya
             $prevMonth = Carbon::now()->subMonth();
+
             $browser->select('#selectMonth', $prevMonth->month)
                 ->pause(self::STEP_PAUSE_MS);
 
             $browser->select('#selectYear', $prevMonth->year)
                 ->pause(self::STEP_PAUSE_MS);
 
-            // Tekan tombol Tampilkan
-            $browser->scrollIntoView('#btnFilterSubmit')
-                ->pause(500)
+            // Scroll dengan jarak agar tombol tidak tertutup header
+            $browser->script("
+                const button = document.querySelector('#btnFilterSubmit');
+                const y = button.getBoundingClientRect().top + window.scrollY - 120;
+                window.scrollTo(0, y);
+            ");
+
+            $browser->pause(500)
                 ->click('#btnFilterSubmit')
                 ->pause(self::READ_PAUSE_MS);
 
@@ -344,6 +361,7 @@ class SapMonitoringTest extends DuskTestCase
                 ->screenshot('TC05-sap-filter-period');
         });
     }
+
 
     // ──────────────────────────────────────────────────────
     // TC-06: Admin mencari karyawan berdasarkan nama
@@ -425,8 +443,11 @@ class SapMonitoringTest extends DuskTestCase
                 ->waitForLocation('/dashboard', 15)
                 ->pause(self::READ_PAUSE_MS);
 
-            // Coba akses halaman SAP langsung
-            $browser->visit('/sap')
+            $browser->click('a[href="'.route('sap.mine').'"]')
+                ->waitForLocation('/pencapaian-sap')
+                ->assertSeeIn('#employeeSapPoints', '0 poin')
+                ->assertDontSee('Inspeksi harian / bulan')
+                ->visit('/sap')
                 ->pause(self::READ_PAUSE_MS);
 
             // Harus melihat 403 atau redirect, bukan halaman SAP
@@ -457,6 +478,10 @@ class SapMonitoringTest extends DuskTestCase
             $browser->assertSee('Masuk ke workspace')
                 ->pause(self::SECTION_PAUSE_MS)
                 ->screenshot('TC08-sap-guest-redirect');
+
+            $browser->visit('/pencapaian-sap')
+                ->waitForLocation('/login')
+                ->assertPathIs('/login');
         });
     }
 
