@@ -34,6 +34,9 @@ return new class extends Migration
     public function down(): void
     {
         Schema::table('safety_talk', function (Blueprint $table) {
+            // MySQL memakai index gabungan ini untuk FK created_by (index otomatisnya sudah dibuang),
+            // jadi siapkan index pengganti dulu supaya dropIndex tidak gagal (error 1553).
+            $table->index('created_by');
             $table->dropIndex('safety_talk_creator_held_idx');
             $table->dropConstrainedForeignId('deleted_by');
             $table->dropColumn(['participants_count', 'verification_note', 'deletion_reason', 'deleted_at']);
