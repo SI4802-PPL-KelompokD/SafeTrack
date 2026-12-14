@@ -11,7 +11,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 
 /**
- * PBI-22 — Verifikasi dan kelola (arsip/pulihkan) Safety Talk. Route berada di grup middleware `admin`.
+ * PBI-21 — Verifikasi dan kelola (arsip/pulihkan) Safety Talk. Route berada di grup middleware `admin`.
  */
 class SafetyTalkManagementController extends Controller
 {

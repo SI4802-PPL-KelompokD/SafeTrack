@@ -14,7 +14,7 @@ use Illuminate\Support\Facades\Hash;
 use Ramsey\Uuid\Uuid;
 
 /**
- * Data demo untuk PBI-21 (Pencatatan Safety Talk) dan PBI-22 (Verifikasi dan Kelola Safety Talk).
+ * Data demo untuk PBI-20 (Pencatatan Safety Talk) dan PBI-21 (Verifikasi dan Kelola Safety Talk).
  *
  *   php artisan db:seed --class=Pbi21Pbi22SafetyTalkSeeder
  *
@@ -41,7 +41,7 @@ class Pbi21Pbi22SafetyTalkSeeder extends Seeder
     public function run(): void
     {
         if (! app()->environment('local', 'testing')) {
-            throw new \RuntimeException('Seeder demo PBI-21/22 hanya boleh dijalankan di local/testing.');
+            throw new \RuntimeException('Seeder demo PBI-20/21 hanya boleh dijalankan di local/testing.');
         }
 
         $this->call(MasterDataSeeder::class);
