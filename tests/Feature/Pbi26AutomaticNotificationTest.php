@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\HazardReport;
 use Illuminate\Foundation\Testing\DatabaseTruncation;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use PHPUnit\Framework\Attributes\TestWith;
@@ -35,10 +36,11 @@ class Pbi26AutomaticNotificationTest extends TestCase
     {
         $payload = $this->notificationReportPayload();
 
-        $this->actingAs($this->reporter)->post(route('hazards.store'), $payload)
-            ->assertRedirectToRoute('hazards.create')->assertSessionHas('success');
+        $response = $this->actingAs($this->reporter)->post(route('hazards.store'), $payload)
+            ->assertSessionHas('success');
 
         $report = HazardReport::where('client_request_id', $payload['client_request_id'])->sole();
+        $response->assertRedirectToRoute('hazards.show', $report);
         $this->assertGeneratedNotifications('hazard_created', $report->id,
             [$this->administrator->id, $this->secondAdministrator->id], $payload['title']);
         $this->assertDatabaseCount('notifications', 2);
@@ -157,6 +159,23 @@ class Pbi26AutomaticNotificationTest extends TestCase
         $this->assertDatabaseCount('notifications', 0);
         Log::shouldHaveReceived('error')->with('Penyimpanan notifikasi otomatis gagal.', \Mockery::on(
             fn ($context) => $context['related_entity_id'] === $report->id && $context['recipient_id'] === $this->reporter->id
+        ))->once();
+    }
+
+    public function test_notification_failure_for_one_recipient_does_not_block_other_recipients(): void
+    {
+        $payload = $this->notificationReportPayload();
+        $recipientId = (int) $this->administrator->id;
+        DB::unprepared("CREATE TRIGGER pbi26_fail_notification BEFORE INSERT ON notifications FOR EACH ROW BEGIN IF NEW.notifiable_id = {$recipientId} THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'PBI26 controlled recipient failure'; END IF; END");
+        Log::spy();
+
+        $this->actingAs($this->reporter)->post(route('hazards.store'), $payload)->assertSessionHas('success');
+
+        $report = HazardReport::where('client_request_id', $payload['client_request_id'])->sole();
+        $this->assertGeneratedNotifications('hazard_created', $report->id, [$this->secondAdministrator->id], $payload['title']);
+        $this->assertDatabaseCount('notifications', 1);
+        Log::shouldHaveReceived('error')->with('Penyimpanan notifikasi otomatis gagal.', \Mockery::on(
+            fn (array $context): bool => $context['recipient_id'] === $recipientId
         ))->once();
     }
 }

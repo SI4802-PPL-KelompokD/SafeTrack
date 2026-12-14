@@ -7,6 +7,8 @@ use App\Http\Requests\UpdatePenggunaRequest;
 use App\Models\Department;
 use App\Models\EmploymentStatus;
 use App\Models\User;
+use App\Services\EmployeeImportPreview;
+use App\Services\EmployeeRegistryExporter;
 use App\Services\EmployeeRegistryService;
 use App\Services\PenggunaService;
 use Illuminate\Http\JsonResponse;
@@ -40,12 +42,12 @@ class PenggunaController extends Controller
         }
     }
 
-    public function previewImport(Request $request, EmployeeRegistryService $registry): JsonResponse
+    public function previewImport(Request $request, EmployeeImportPreview $preview): JsonResponse
     {
         $this->authorizeAdmin();
         $request->session()->forget('employee_import');
         $request->validate(['file' => ['required', 'file', 'max:5120', 'extensions:csv,xlsx']]);
-        $result = $registry->preview($request->file('file'));
+        $result = $preview->build($request->file('file'));
         $token = Str::random(40);
         $request->session()->put('employee_import', ['rows' => $result['rows'], 'token' => $token]);
 
@@ -83,11 +85,11 @@ class PenggunaController extends Controller
         return response()->json(['message' => 'Impor dibatalkan.']);
     }
 
-    public function exportAll(EmployeeRegistryService $registry): BinaryFileResponse|RedirectResponse
+    public function exportAll(EmployeeRegistryExporter $exporter): BinaryFileResponse|RedirectResponse
     {
         $this->authorizeAdmin();
         try {
-            $path = $registry->export(null, array_keys(EmployeeRegistryService::EXPORT_COLUMNS));
+            $path = $exporter->export(null, array_keys(EmployeeRegistryExporter::COLUMNS));
 
             return response()->download($path, 'seluruh-karyawan-'.now()->format('Ymd-His').'.xlsx')->deleteFileAfterSend(true);
         } catch (\Throwable $exception) {
@@ -97,17 +99,17 @@ class PenggunaController extends Controller
         }
     }
 
-    public function exportSelected(Request $request, EmployeeRegistryService $registry): BinaryFileResponse|JsonResponse
+    public function exportSelected(Request $request, EmployeeRegistryExporter $exporter): BinaryFileResponse|JsonResponse
     {
         $this->authorizeAdmin();
         $validated = $request->validate([
             'user_ids' => ['required', 'array', 'min:1', 'max:5000'],
             'user_ids.*' => ['required', 'integer', 'distinct'],
             'columns' => ['present', 'array', 'max:5'],
-            'columns.*' => ['required', 'string', 'distinct', Rule::in(array_keys(EmployeeRegistryService::EXPORT_COLUMNS))],
+            'columns.*' => ['required', 'string', 'distinct', Rule::in(array_keys(EmployeeRegistryExporter::COLUMNS))],
         ]);
         try {
-            $path = $registry->export($validated['user_ids'], $validated['columns']);
+            $path = $exporter->export($validated['user_ids'], $validated['columns']);
 
             return response()->download($path, 'karyawan-terpilih-'.now()->format('Ymd-His').'.xlsx')->deleteFileAfterSend(true);
         } catch (ValidationException $exception) {

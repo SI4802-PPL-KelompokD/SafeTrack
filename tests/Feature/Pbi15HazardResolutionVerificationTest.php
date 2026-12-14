@@ -179,7 +179,8 @@ class Pbi15HazardResolutionVerificationTest extends TestCase
     #[TestWith(['super_admin'])]
     public function test_ts15_04_tc15_10_roles_other_than_admin_cannot_verify(string $role): void
     {
-        $user = User::factory()->create(['role' => $role]);
+        $user = ($role === 'super_admin' ? User::where('role', $role)->first() : null)
+            ?? User::factory()->create(['role' => $role]);
         $resolution = $this->submission(HazardReport::factory()->open()->create());
 
         $this->actingAs($user)->patchJson($this->url($resolution), $this->decision('accepted'))->assertForbidden();
