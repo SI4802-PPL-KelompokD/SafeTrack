@@ -2,27 +2,18 @@
 
 namespace App\Services;
 
-use App\Models\DailyInspection;
-use App\Models\HazardReport;
-use App\Models\HazardResolution;
-use App\Models\SafetyTalk;
 use App\Models\SapEntry;
 use App\Models\SapMonthlySummary;
 use App\Models\SapPointRule;
 use App\Models\User;
 use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Throwable;
 
 class SapCalculationService
 {
-    protected SapConversionService $sapConversionService;
-
-    public function __construct(?SapConversionService $sapConversionService = null)
-    {
-        $this->sapConversionService = $sapConversionService ?? app(SapConversionService::class);
-    }
-
     /**
      * Standard SAP Activities as defined in SafeTrack system.
      */
@@ -34,6 +25,18 @@ class SapCalculationService
 
     public const ACTIVITY_RESOLUTION = 'resolution_accepted';
 
+    protected SapConversionService $sapConversionService;
+
+    protected SapActivityCollector $activityCollector;
+
+    public function __construct(
+        ?SapConversionService $sapConversionService = null,
+        ?SapActivityCollector $activityCollector = null
+    ) {
+        $this->sapConversionService = $sapConversionService ?? app(SapConversionService::class);
+        $this->activityCollector = $activityCollector ?? app(SapActivityCollector::class);
+    }
+
     /**
      * Hitung poin SAP bulanan untuk seorang karyawan (UC-25).
      *
@@ -41,162 +44,35 @@ class SapCalculationService
      */
     public function calculateForUser(User $user, $period = null): SapMonthlySummary
     {
-        $periodCarbon = $period ? Carbon::parse($period)->startOfMonth() : Carbon::now()->startOfMonth();
-        $periodDate = $periodCarbon->format('Y-m-01');
-        $startOfMonth = $periodCarbon->copy()->startOfMonth();
-        $endOfMonth = $periodCarbon->copy()->endOfMonth();
+        $startOfMonth = $this->normalizePeriod($period);
+        $periodDate = $startOfMonth->format('Y-m-01');
 
         try {
-            $summary = DB::transaction(function () use ($user, $periodDate, $startOfMonth, $endOfMonth): SapMonthlySummary {
-                // Pastikan rule poin aktif tersedia untuk setiap kegiatan
+            $summary = DB::transaction(function () use ($user, $startOfMonth, $periodDate): SapMonthlySummary {
                 $rules = $this->getActivePointRules($periodDate);
+                $collected = $this->activityCollector->collectForUser($user->id, $startOfMonth);
 
-                // 1. Ambil data Hazard Report valid bulan berjalan
-                $hazardReports = HazardReport::where('reporter_id', $user->id)
-                    ->whereBetween('reported_at', [$startOfMonth, $endOfMonth])
-                    ->whereNull('deleted_at')
-                    ->where(function ($query) {
-                        $query->whereNotNull('verified_at')
-                            ->orWhereIn('status', ['open', 'in_progress', 'closed']);
-                    })
-                    ->get();
-
-                foreach ($hazardReports as $hazard) {
-                    $earnedAt = $hazard->verified_at ?? $hazard->reported_at;
-                    $this->awardEntryIfNew(
-                        $user->id,
-                        self::ACTIVITY_HAZARD,
-                        $hazard->id,
-                        $rules[self::ACTIVITY_HAZARD],
-                        $earnedAt,
-                        $periodDate
-                    );
-                }
-
-                // 2. Ambil data Inspeksi Harian valid bulan berjalan
-                $dailyInspections = DailyInspection::where('inspector_id', $user->id)
-                    ->whereBetween('inspection_date', [$startOfMonth->toDateString(), $endOfMonth->toDateString()])
-                    ->whereIn('status', ['submitted', 'reviewed', 'closed'])
-                    ->get();
-
-                foreach ($dailyInspections as $inspection) {
-                    $earnedAt = $inspection->reviewed_at ?? Carbon::parse($inspection->inspection_date);
-                    $this->awardEntryIfNew(
-                        $user->id,
-                        self::ACTIVITY_INSPECTION,
-                        $inspection->id,
-                        $rules[self::ACTIVITY_INSPECTION],
-                        $earnedAt,
-                        $periodDate
-                    );
-                }
-
-                // 3. Ambil data Safety Talk terverifikasi / dipublikasikan bulan berjalan
-                $attendedTalkIds = DB::table('safety_talk_attendees')
-                    ->join('safety_talk', 'safety_talk_attendees.safety_talk_id', '=', 'safety_talk.id')
-                    ->where('safety_talk_attendees.user_id', $user->id)
-                    ->where(function ($q) {
-                        $q->where('safety_talk.status', 'published')
-                            ->orWhereNotNull('safety_talk.verified_at');
-                    })
-                    ->whereBetween(DB::raw('COALESCE(safety_talk.held_at, safety_talk.published_at, safety_talk.created_at)'), [$startOfMonth, $endOfMonth])
-                    ->pluck('safety_talk.id')
-                    ->toArray();
-
-                $readTalkIds = DB::table('safety_talk_reads')
-                    ->join('safety_talk', 'safety_talk_reads.safety_talk_id', '=', 'safety_talk.id')
-                    ->where('safety_talk_reads.user_id', $user->id)
-                    ->where(function ($q) {
-                        $q->where('safety_talk.status', 'published')
-                            ->orWhereNotNull('safety_talk.verified_at');
-                    })
-                    ->whereBetween('safety_talk_reads.read_at', [$startOfMonth, $endOfMonth])
-                    ->pluck('safety_talk.id')
-                    ->toArray();
-
-                $createdTalkIds = SafetyTalk::where('created_by', $user->id)
-                    ->where(function ($q) {
-                        $q->where('status', 'published')
-                            ->orWhereNotNull('verified_at');
-                    })
-                    ->whereBetween(DB::raw('COALESCE(held_at, published_at, created_at)'), [$startOfMonth, $endOfMonth])
-                    ->pluck('id')
-                    ->toArray();
-
-                $uniqueTalkIds = array_unique(array_merge($attendedTalkIds, $readTalkIds, $createdTalkIds));
-
-                foreach ($uniqueTalkIds as $talkId) {
-                    $this->awardEntryIfNew(
-                        $user->id,
-                        self::ACTIVITY_SAFETY_TALK,
-                        $talkId,
-                        $rules[self::ACTIVITY_SAFETY_TALK],
-                        $startOfMonth,
-                        $periodDate
-                    );
-                }
-
-                // 4. Ambil data Penyelesaian Laporan Bahaya (Hazard Resolution) yang valid/diterima
-                $resolutions = HazardResolution::where('submitted_by', $user->id)
-                    ->where('status', 'accepted')
-                    ->whereBetween(DB::raw('COALESCE(submitted_at, created_at)'), [$startOfMonth, $endOfMonth])
-                    ->get();
-
-                foreach ($resolutions as $res) {
-                    $earnedAt = $res->reviewed_at ?? $res->submitted_at ?? $res->created_at;
-                    $this->awardEntryIfNew(
-                        $user->id,
-                        self::ACTIVITY_RESOLUTION,
-                        $res->id,
-                        $rules[self::ACTIVITY_RESOLUTION],
-                        $earnedAt,
-                        $periodDate
-                    );
-                }
-
-                // 5. Hitung total poin valid pada ledger sap_entries
-                $totalPoints = (int) SapEntry::where('user_id', $user->id)
-                    ->where('period', $periodDate)
-                    ->where('is_void', false)
-                    ->sum('points');
-
-                $hazardCount = count($hazardReports);
-                $inspectionCount = count($dailyInspections);
-                $safetyTalkCount = count($uniqueTalkIds);
-                $resolutionCount = count($resolutions);
-
-                $departmentId = $user->department_id;
-                $isHseSnapshot = (bool) ($user->department?->is_hse ?? false);
-
-                // Simpan / perbarui rekap SAP bulanan terlebih dahulu (UC-25) sebelum konversi (UC-26).
-                return SapMonthlySummary::updateOrCreate(
-                    [
-                        'user_id' => $user->id,
+                foreach ($collected['entries'] as $activity => $entries) {
+                    $this->awardEntriesForActivity($user->id, $rules[$activity], [
                         'period' => $periodDate,
-                    ],
-                    [
-                        'department_id' => $departmentId,
-                        'is_hse_snapshot' => $isHseSnapshot,
-                        'hazard_count' => $hazardCount,
-                        'inspection_count' => $inspectionCount,
-                        'resolution_count' => $resolutionCount,
-                        'safety_talk_count' => $safetyTalkCount,
-                        'total_points' => $totalPoints,
-                        'calculated_at' => Carbon::now(),
-                    ]
-                );
+                        'entries' => $entries,
+                    ]);
+                }
+
+                return $this->upsertMonthlySummary($user, $periodDate, $collected['counts']);
             });
 
             // UC-26: Jalankan konversi otomatis setelah rekap SAP tersimpan (terisolasi dari transaksi UC-25).
             $this->sapConversionService->convert($summary);
 
             return $summary;
-        } catch (\Throwable $e) {
+        } catch (Throwable $e) {
             Log::error("Kegagalan perhitungan poin SAP untuk pengguna ID {$user->id} periode {$periodDate}: ".$e->getMessage(), [
                 'user_id' => $user->id,
                 'period' => $periodDate,
                 'trace' => $e->getTraceAsString(),
             ]);
+
             throw $e;
         }
     }
@@ -212,9 +88,8 @@ class SapCalculationService
      */
     public function recalculateAll($period = null): int
     {
-        $periodCarbon = $period ? Carbon::parse($period)->startOfMonth() : Carbon::now()->startOfMonth();
+        $periodCarbon = $this->normalizePeriod($period);
 
-        // Ambil semua pengguna aktif yang memiliki departemen
         $users = User::where('is_active', true)
             ->whereNotNull('department_id')
             ->whereNull('deleted_at')
@@ -234,20 +109,22 @@ class SapCalculationService
 
     /**
      * Memastikan ledger sap_entries hanya mencatat satu kali per aktivitas & sumber (Idempoten).
+     *
+     * @param  array{source_id: int, earned_at: mixed, period: string}  $entry
      */
-    protected function awardEntryIfNew(int $userId, string $activity, int $sourceId, SapPointRule $rule, $earnedAt, string $periodDate): SapEntry
+    protected function awardEntryIfNew(int $userId, SapPointRule $rule, array $entry): SapEntry
     {
         return SapEntry::firstOrCreate(
             [
-                'activity' => $activity,
-                'source_id' => $sourceId,
+                'activity' => $rule->activity,
+                'source_id' => $entry['source_id'],
                 'user_id' => $userId,
             ],
             [
                 'point_rule_id' => $rule->id,
                 'points' => $rule->points,
-                'earned_at' => $earnedAt,
-                'period' => $periodDate,
+                'earned_at' => $entry['earned_at'],
+                'period' => $entry['period'],
                 'is_void' => false,
             ]
         );
@@ -267,34 +144,86 @@ class SapCalculationService
             self::ACTIVITY_RESOLUTION,
         ];
 
+        $matchedRules = SapPointRule::whereIn('activity', $activities)
+            ->where('effective_from', '<=', $periodDate)
+            ->where(function (Builder $query) use ($periodDate): void {
+                $query->whereNull('effective_until')
+                    ->orWhere('effective_until', '>=', $periodDate);
+            })
+            ->orderByDesc('effective_from')
+            ->get()
+            ->groupBy('activity');
+
         $rules = [];
         foreach ($activities as $activity) {
-            $rule = SapPointRule::where('activity', $activity)
-                ->where('effective_from', '<=', $periodDate)
-                ->where(function ($q) use ($periodDate) {
-                    $q->whereNull('effective_until')
-                        ->orWhere('effective_until', '>=', $periodDate);
-                })
-                ->orderByDesc('effective_from')
-                ->first();
-
-            if (! $rule) {
-                // Buat rule fallback jika belum ada
-                $rule = SapPointRule::firstOrCreate(
-                    [
-                        'activity' => $activity,
-                        'effective_from' => '2020-01-01',
-                    ],
-                    [
-                        'points' => 1,
-                        'effective_until' => null,
-                    ]
-                );
-            }
-
-            $rules[$activity] = $rule;
+            $rules[$activity] = $matchedRules->get($activity)?->first()
+                ?? $this->resolveDefaultRule($activity);
         }
 
         return $rules;
+    }
+
+    /**
+     * @param  array{period: string, entries: list<array{source_id: int, earned_at: mixed}>}  $batch
+     */
+    private function awardEntriesForActivity(int $userId, SapPointRule $rule, array $batch): void
+    {
+        foreach ($batch['entries'] as $entry) {
+            $this->awardEntryIfNew($userId, $rule, [
+                'source_id' => $entry['source_id'],
+                'earned_at' => $entry['earned_at'],
+                'period' => $batch['period'],
+            ]);
+        }
+    }
+
+    /**
+     * @param  array{hazard_count: int, inspection_count: int, safety_talk_count: int, resolution_count: int}  $counts
+     */
+    private function upsertMonthlySummary(User $user, string $periodDate, array $counts): SapMonthlySummary
+    {
+        $totalPoints = (int) SapEntry::where('user_id', $user->id)
+            ->where('period', $periodDate)
+            ->where('is_void', false)
+            ->sum('points');
+
+        return SapMonthlySummary::updateOrCreate(
+            [
+                'user_id' => $user->id,
+                'period' => $periodDate,
+            ],
+            [
+                'department_id' => $user->department_id,
+                'is_hse_snapshot' => (bool) ($user->department?->is_hse ?? false),
+                'hazard_count' => $counts['hazard_count'],
+                'inspection_count' => $counts['inspection_count'],
+                'resolution_count' => $counts['resolution_count'],
+                'safety_talk_count' => $counts['safety_talk_count'],
+                'total_points' => $totalPoints,
+                'calculated_at' => Carbon::now(),
+            ]
+        );
+    }
+
+    private function resolveDefaultRule(string $activity): SapPointRule
+    {
+        return SapPointRule::firstOrCreate(
+            [
+                'activity' => $activity,
+                'effective_from' => '2020-01-01',
+            ],
+            [
+                'points' => 1,
+                'effective_until' => null,
+            ]
+        );
+    }
+
+    /**
+     * @param  Carbon|string|null  $period
+     */
+    private function normalizePeriod($period): Carbon
+    {
+        return $period ? Carbon::parse($period)->startOfMonth() : Carbon::now()->startOfMonth();
     }
 }

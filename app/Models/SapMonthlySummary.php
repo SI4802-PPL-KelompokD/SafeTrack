@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -51,5 +52,26 @@ class SapMonthlySummary extends Model
         return $this->hasMany(KonversiPoinSap::class, 'rekap_sap_id')
             ->orderBy('ambang_saat_konversi')
             ->orderBy('id');
+    }
+
+    public function scopeHseTargetMet(Builder $query): Builder
+    {
+        return $this->filterByAchievementOrConversion($query, 'target_met', true);
+    }
+
+    public function scopeRewardEligible(Builder $query): Builder
+    {
+        return $this->filterByAchievementOrConversion($query, 'reward_eligible', false);
+    }
+
+    private function filterByAchievementOrConversion(Builder $query, string $flagColumn, bool $isHse): Builder
+    {
+        return $query->where(function (Builder $subQuery) use ($flagColumn, $isHse): void {
+            $subQuery->where($flagColumn, true)
+                ->orWhere(function (Builder $conversionQuery) use ($isHse): void {
+                    $conversionQuery->where('is_hse_snapshot', $isHse)
+                        ->whereHas('conversions');
+                });
+        });
     }
 }

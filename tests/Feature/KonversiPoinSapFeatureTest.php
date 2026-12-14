@@ -376,14 +376,33 @@ class KonversiPoinSapFeatureTest extends TestCase
         // Karyawan ditolak masuk menu Admin SAP (403)
         $this->actingAs($this->nonHseEmployee)->get(route('sap.index'))->assertForbidden();
 
-        // Karyawan A hanya melihat reward miliknya sendiri di dashboard & API, tidak melihat milik Karyawan B maupun menu Pencapaian SAP
-        $this->actingAs($this->nonHseEmployee)
+        // Karyawan A hanya melihat hasil konversi miliknya sendiri di dashboard & API, tidak melihat milik Karyawan B maupun menu Pencapaian SAP di sidebar
+        $dashboardResponse = $this->actingAs($this->nonHseEmployee)
             ->get(route('dashboard'))
             ->assertOk()
-            ->assertSee('Sepeda')
-            ->assertDontSee('Motor Mini')
-            ->assertDontSee('Pencapaian SAP')
+            ->assertSee('Sepeda (10 pts)')
+            ->assertDontSee('Karyawan Lain')
+            ->assertDontSee('Motor Mini (25 pts)')
+            ->assertDontSee('Pencapaian SAP Organisasi')
             ->assertDontSee('Khusus admin');
+
+        $html = $dashboardResponse->getContent();
+        $this->assertSame(1, preg_match('/<article\b[^>]*data-stat-card="sap"[^>]*>(.*?)<\/article>/s', $html, $statCardMatches));
+        $this->assertStringContainsString('Sepeda (10 pts)', $statCardMatches[1]);
+        $this->assertStringNotContainsString('Motor Mini', $statCardMatches[1]);
+
+        $this->assertSame(1, preg_match('/data-sap-conversions[^>]*>(.*?)<\/div>/s', $html, $conversionsMatches));
+        $this->assertStringContainsString('Sepeda (10 pts)', $conversionsMatches[1]);
+        $this->assertStringNotContainsString('Motor Mini', $conversionsMatches[1]);
+
+        $matchedSidebar = preg_match(
+            '/<aside\b[^>]*id="dashboardSidebar"[^>]*>(.*?)<\/aside>/s',
+            $html,
+            $sidebarMatches
+        );
+        $this->assertSame(1, $matchedSidebar);
+        $this->assertStringNotContainsString('Pencapaian SAP', $sidebarMatches[1]);
+        $this->assertStringNotContainsString(route('sap.index', [], false), $sidebarMatches[1]);
 
         $tokenA = $this->nonHseEmployee->createToken('test-token')->plainTextToken;
         $this->withHeader('Authorization', 'Bearer '.$tokenA)
@@ -391,6 +410,48 @@ class KonversiPoinSapFeatureTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.conversion.reward.name', 'Sepeda')
             ->assertJsonMissing(['keterangan' => 'Motor Mini']);
+    }
+
+    public function test_tc13_dashboard_displays_hse_and_non_hse_conversions_from_pbi24_tables(): void
+    {
+        $this->travelTo('2026-12-03 10:00:00');
+        $nonHseSummary = $this->createRekapSap($this->nonHseEmployee, $this->nonHseDepartment, 30);
+        $hseSummary = $this->createRekapSap($this->hseEmployee, $this->hseDepartment, 12);
+
+        AturanKonversiPoin::factory()->nonHseReward(10, 'Sepeda')->create();
+        AturanKonversiPoin::factory()->nonHseReward(25, 'Voucher Belanja')->create();
+        AturanKonversiPoin::factory()->nonHseReward(50, 'Jaket K3')->create();
+        AturanKonversiPoin::factory()->hseTarget(10)->create();
+
+        $this->conversionService->convert($nonHseSummary);
+        $this->conversionService->convert($hseSummary);
+
+        $this->actingAs($this->nonHseEmployee)
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->assertSee('Hak Reward K3')
+            ->assertSee('Sepeda (10 pts)')
+            ->assertSee('Voucher Belanja (25 pts)')
+            ->assertSee('Menuju: Jaket K3')
+            ->assertSee('30 / 50 poin')
+            ->assertDontSee('🎁')
+            ->assertDontSee('Khusus admin');
+
+        $this->actingAs($this->hseEmployee)
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->assertSee('Target K3 (HSE)')
+            ->assertSee('Target bulanan terpenuhi')
+            ->assertSee('Ambang 10 pts (tercapai pada 12 pts)')
+            ->assertDontSee('🎁')
+            ->assertDontSee('Khusus admin');
+
+        $admin = User::where('username', 'admin')->firstOrFail();
+        $this->actingAs($admin)
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->assertViewHas('dashboardData', fn (array $data): bool => $data['sap']['target_met_count'] === 1
+                && $data['sap']['reward_eligible_count'] === 1);
     }
 
     private function createRekapSap(User $user, Department $department, int $totalPoints): SapMonthlySummary

@@ -20,13 +20,18 @@ class KonversiPoinSapTest extends DuskTestCase
     {
         parent::setUp();
 
-        // Bersihkan seluruh data uji SAP & konversi sebelum tiap skenario
+        // Bersihkan seluruh data uji SAP, aktivitas sumber poin, & konversi sebelum tiap skenario
         DB::table('konversi_poin_sap')->delete();
         DB::table('aturan_konversi_poin')->delete();
         DB::table('sap_log_perhitungan')->delete();
         DB::table('pencapaian')->delete();
         DB::table('history_sap')->delete();
         DB::table('target_safety_talks')->delete();
+        DB::table('penyelesaian')->delete();
+        DB::table('daily_inspection')->delete();
+        DB::table('safety_talk_attendees')->delete();
+        DB::table('safety_talk_reads')->delete();
+        DB::table('safety_talk')->delete();
         DB::table('hazard_reports')->delete();
 
         $this->ensureDefaultPointRule();
@@ -160,14 +165,14 @@ class KonversiPoinSapTest extends DuskTestCase
                 ->pause(self::SECTION_PAUSE_MS)
                 ->screenshot('PBI24-TC13a-admin-sap-non-hse-rewards');
 
-            // Karyawan Non-HSE melihat reward miliknya pada halaman Dashboard tanpa menu Pencapaian SAP & tanpa emoji
+            // Karyawan Non-HSE melihat reward miliknya pada halaman Dashboard tanpa menu Pencapaian SAP di sidebar & tanpa emoji
             $this->loginAs($browser, 'karyawan')
                 ->assertSee('Hak Reward K3')
                 ->assertSee('Sepeda (1 pts)')
                 ->assertSee('Reward Lanjutan Helm (2 pts)')
                 ->assertDontSee('🎁')
                 ->assertDontSee('Khusus admin')
-                ->assertDontSee('Pencapaian SAP')
+                ->assertDontSeeIn('#dashboardSidebar', 'Pencapaian SAP')
                 ->pause(self::SECTION_PAUSE_MS)
                 ->screenshot('PBI24-TC13a-employee-dashboard-rewards');
         });
@@ -337,11 +342,11 @@ class KonversiPoinSapTest extends DuskTestCase
                 ->assertPathIs('/login')
                 ->pause(self::STEP_PAUSE_MS);
 
-            // Karyawan Non-HSE hanya melihat miliknya di /dashboard tanpa menu Pencapaian SAP, dan ditolak saat membuka /sap
+            // Karyawan Non-HSE hanya melihat miliknya di /dashboard tanpa menu Pencapaian SAP di sidebar, dan ditolak saat membuka /sap
             $this->loginAs($browser, 'karyawan')
                 ->assertSee('Sepeda Pribadi')
                 ->assertDontSee('Target bulanan terpenuhi')
-                ->assertDontSee('Pencapaian SAP')
+                ->assertDontSeeIn('#dashboardSidebar', 'Pencapaian SAP')
                 ->assertDontSee('Khusus admin')
                 ->pause(self::STEP_PAUSE_MS)
                 ->visit('/sap')

@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\AturanKonversiPoin;
 use App\Models\DailyInspection;
 use App\Models\Department;
 use App\Models\HazardReport;
@@ -18,7 +19,9 @@ use Illuminate\Support\Facades\DB;
 class DashboardService
 {
     public const ROLE_ADMIN = 'admin';
+
     public const ROLE_HSE_EMPLOYEE = 'hse_employee';
+
     public const ROLE_EMPLOYEE = 'employee';
 
     private const ACTIVITY_LABELS = [
@@ -343,8 +346,8 @@ class DashboardService
             $totalPoints = (int) (clone $base)->sum('total_points');
             $totalRecapped = (int) (clone $base)->count();
             $participating = (int) (clone $base)->where('total_points', '>', 0)->count();
-            $targetMetCount = (int) (clone $base)->where('target_met', true)->count();
-            $rewardEligibleCount = (int) (clone $base)->where('reward_eligible', true)->count();
+            $targetMetCount = (int) (clone $base)->hseTargetMet()->count();
+            $rewardEligibleCount = (int) (clone $base)->rewardEligible()->count();
 
             $leaderboard = SapMonthlySummary::query()
                 ->with(['user:id,name', 'department:id,name'])
@@ -363,15 +366,17 @@ class DashboardService
                 'reward_eligible_count' => $rewardEligibleCount,
                 'leaderboard' => $leaderboard,
                 'targets' => [],
+                'conversions' => collect(),
                 'next_reward' => null,
             ];
         }
 
-        $summary = SapMonthlySummary::with('eligibleReward')
+        $summary = SapMonthlySummary::with(['eligibleReward', 'conversions.aturanKonversi'])
             ->where('user_id', $user->id)
             ->where('period', $periodDate)
             ->first();
 
+        $conversions = $summary?->conversions ?? collect();
         $totalPoints = (int) ($summary?->total_points ?? 0);
         $actualByActivity = [
             SapCalculationService::ACTIVITY_HAZARD => (int) ($summary?->hazard_count ?? $liveHazards),
@@ -415,27 +420,16 @@ class DashboardService
                     $targetMet = $allMet;
                 }
             }
-        }
 
-        // Progres reward berikutnya khusus Karyawan Non-HSE
-        $nextReward = null;
-        if ($roleType === self::ROLE_EMPLOYEE) {
-            $nextRewardModel = Reward::query()
-                ->where('is_active', true)
-                ->where('required_points', '>', $totalPoints)
-                ->orderBy('required_points')
-                ->first();
-
-            if ($nextRewardModel) {
-                $required = max(1, (int) $nextRewardModel->required_points);
-                $nextReward = [
-                    'name' => $nextRewardModel->name,
-                    'required_points' => $required,
-                    'remaining_points' => max(0, $required - $totalPoints),
-                    'percent' => min(100, (int) round(($totalPoints / $required) * 100)),
-                ];
+            if ($conversions->isNotEmpty()) {
+                $targetMet = true;
             }
         }
+
+        // Progres reward berikutnya khusus Karyawan Non-HSE (utamakan aturan_konversi_poin PBI-24, fallback ke rewards)
+        $nextReward = $roleType === self::ROLE_EMPLOYEE
+            ? $this->resolveNextRewardProgress($totalPoints)
+            : null;
 
         return [
             'summary' => $summary,
@@ -446,10 +440,66 @@ class DashboardService
             'resolution_count' => $actualByActivity[SapCalculationService::ACTIVITY_RESOLUTION],
             'target_met' => $targetMet,
             'targets' => $targetItems,
-            'reward_eligible' => (bool) ($summary?->reward_eligible ?? false),
+            'conversions' => $conversions,
+            'reward_eligible' => (bool) ($summary?->reward_eligible ?? false) || ($roleType === self::ROLE_EMPLOYEE && $conversions->isNotEmpty()),
             'eligible_reward' => $summary?->eligibleReward,
             'next_reward' => $nextReward,
             'leaderboard' => collect(),
+        ];
+    }
+
+    /**
+     * Menghitung progres reward berikutnya untuk karyawan non-HSE.
+     *
+     * @return array{name: string, required_points: int, remaining_points: int, percent: int}|null
+     */
+    private function resolveNextRewardProgress(int $totalPoints): ?array
+    {
+        $nextRule = AturanKonversiPoin::query()
+            ->where('kategori', AturanKonversiPoin::KATEGORI_NON_HSE)
+            ->where('aktif', true)
+            ->where('ambang_poin', '>', $totalPoints)
+            ->orderBy('ambang_poin')
+            ->orderBy('id')
+            ->first();
+
+        if ($nextRule) {
+            return $this->formatNextRewardProgress(
+                $nextRule->nama_reward ?: 'Reward',
+                (int) $nextRule->ambang_poin,
+                $totalPoints
+            );
+        }
+
+        $nextRewardModel = Reward::query()
+            ->where('is_active', true)
+            ->where('required_points', '>', $totalPoints)
+            ->orderBy('required_points')
+            ->first();
+
+        if ($nextRewardModel) {
+            return $this->formatNextRewardProgress(
+                $nextRewardModel->name,
+                (int) $nextRewardModel->required_points,
+                $totalPoints
+            );
+        }
+
+        return null;
+    }
+
+    /**
+     * @return array{name: string, required_points: int, remaining_points: int, percent: int}
+     */
+    private function formatNextRewardProgress(string $name, int $requiredPoints, int $totalPoints): array
+    {
+        $required = max(1, $requiredPoints);
+
+        return [
+            'name' => $name,
+            'required_points' => $required,
+            'remaining_points' => max(0, $required - $totalPoints),
+            'percent' => min(100, (int) round(($totalPoints / $required) * 100)),
         ];
     }
 }
