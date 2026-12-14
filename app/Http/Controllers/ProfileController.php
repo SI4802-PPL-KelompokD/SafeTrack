@@ -2,9 +2,11 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\User;
 use App\Services\AuditLogger;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
@@ -32,7 +34,99 @@ class ProfileController extends Controller
     ): RedirectResponse {
         $user = $request->user();
 
-        // Normalisasi input sebelum validasi.
+        $validated = $this->validateProfile($request, $user);
+        $isChangingPassword = isset($validated['password']);
+
+        $oldPhotoPath = $user->profile_photo_path;
+        $newPhotoPath = null;
+
+        $before = [
+            'name' => $user->name,
+            'email' => $user->email,
+            'profile_photo_path' => $oldPhotoPath,
+        ];
+
+        try {
+            // Simpan foto baru terlebih dahulu agar foto lama tetap aman.
+            if ($request->hasFile('profile_photo')) {
+                $newPhotoPath = $request->file('profile_photo')
+                    ->store('profile-photos', 'public');
+
+                if (! $newPhotoPath) {
+                    throw new RuntimeException('Gagal menyimpan foto profil.');
+                }
+            }
+
+            DB::transaction(function () use (
+                $user,
+                $validated,
+                $isChangingPassword,
+                $request,
+                $newPhotoPath,
+                $auditLogger,
+                $before
+            ): void {
+                $user->name = $validated['name'];
+                $user->email = $validated['email'];
+
+                if ($isChangingPassword) {
+                    $user->password = Hash::make($validated['password']);
+                }
+
+                if ($newPhotoPath) {
+                    $user->profile_photo_path = $newPhotoPath;
+                } elseif ($request->boolean('remove_photo')) {
+                    $user->profile_photo_path = null;
+                }
+
+                $user->save();
+
+                $after = [
+                    'name' => $user->name,
+                    'email' => $user->email,
+                    'profile_photo_path' => $user->profile_photo_path,
+                    'password_changed' => $isChangingPassword,
+                ];
+
+                // Tidak pernah mencatat password atau hash password.
+                $auditLogger->log(
+                    $user,
+                    'profile_updated',
+                    $user,
+                    $before,
+                    $after
+                );
+            });
+        } catch (Throwable $exception) {
+            if ($newPhotoPath) {
+                $this->deleteProfilePhoto($newPhotoPath);
+            }
+
+            report($exception);
+
+            return back()
+                ->withInput($request->except([
+                    'current_password',
+                    'password',
+                    'password_confirmation',
+                ]))
+                ->with('error', 'Terjadi kesalahan saat memperbarui profil. Silakan coba lagi.');
+        }
+
+        if ($oldPhotoPath && ($newPhotoPath || $request->boolean('remove_photo'))) {
+            $this->deleteProfilePhoto($oldPhotoPath);
+        }
+
+        return redirect()
+            ->route('profile.edit')
+            ->with('success', 'Profil berhasil diperbarui.');
+    }
+
+    /**
+     * @return array{name: string, email: string, profile_photo?: UploadedFile|null, remove_photo?: bool|string|int|null, current_password?: string, password?: string, password_confirmation?: string}
+     */
+    private function validateProfile(Request $request, User $user): array
+    {
         $request->merge([
             'name' => is_string($request->input('name'))
                 ? trim($request->input('name'))
@@ -92,7 +186,6 @@ class ProfileController extends Controller
             $rules['password_confirmation'] = ['required', 'string'];
         }
 
-        // Semua validasi dilakukan sebelum perubahan data.
         $validated = $request->validate($rules, $messages);
 
         if ($isChangingPassword && ! Hash::check(
@@ -104,104 +197,15 @@ class ProfileController extends Controller
             ]);
         }
 
-        $oldPhotoPath = $user->profile_photo_path;
-        $newPhotoPath = null;
+        return $validated;
+    }
 
-        $before = [
-            'name' => $user->name,
-            'email' => $user->email,
-            'profile_photo_path' => $oldPhotoPath,
-        ];
-
+    private function deleteProfilePhoto(string $path): void
+    {
         try {
-            // Simpan foto baru terlebih dahulu agar foto lama tetap aman.
-            if ($request->hasFile('profile_photo')) {
-                $newPhotoPath = $request->file('profile_photo')
-                    ->store('profile-photos', 'public');
-
-                if (! $newPhotoPath) {
-                    throw new RuntimeException('Gagal menyimpan foto profil.');
-                }
-            }
-
-            DB::transaction(function () use (
-                $user,
-                $validated,
-                $isChangingPassword,
-                $request,
-                $newPhotoPath,
-                $oldPhotoPath,
-                $auditLogger,
-                $before
-            ) {
-                $user->name = $validated['name'];
-                $user->email = $validated['email'];
-
-                if ($isChangingPassword) {
-                    $user->password = Hash::make($validated['password']);
-                }
-
-                if ($newPhotoPath) {
-                    $user->profile_photo_path = $newPhotoPath;
-                } elseif ($request->boolean('remove_photo')) {
-                    $user->profile_photo_path = null;
-                }
-
-                $user->save();
-
-                $after = [
-                    'name' => $user->name,
-                    'email' => $user->email,
-                    'profile_photo_path' => $user->profile_photo_path,
-                    'password_changed' => $isChangingPassword,
-                ];
-
-                // Tidak pernah mencatat password atau hash password.
-                $auditLogger->log(
-                    $user,
-                    'profile_updated',
-                    $user,
-                    $before,
-                    $after
-                );
-            });
+            Storage::disk('public')->delete($path);
         } catch (Throwable $exception) {
-            // Jika transaksi gagal, hapus foto baru yang telanjur disimpan.
-            if ($newPhotoPath) {
-                try {
-                    Storage::disk('public')->delete($newPhotoPath);
-                } catch (Throwable $cleanupException) {
-                    report($cleanupException);
-                }
-            }
-
             report($exception);
-
-            return back()
-                ->withInput($request->except([
-                    'current_password',
-                    'password',
-                    'password_confirmation',
-                ]))
-                ->with('error', 'Terjadi kesalahan saat memperbarui profil. Silakan coba lagi.');
         }
-
-        // Foto lama dihapus setelah transaksi berhasil.
-        $photoWasReplacedOrRemoved = $newPhotoPath
-            || ($request->boolean('remove_photo') && ! $newPhotoPath);
-
-        if ($oldPhotoPath && $photoWasReplacedOrRemoved) {
-            try {
-                Storage::disk('public')->delete($oldPhotoPath);
-            } catch (Throwable $exception) {
-                // Kegagalan menghapus file lama dicatat untuk ditangani,
-                // tetapi tidak membatalkan perubahan yang sudah berhasil.
-                report($exception);
-            }
-        }
-
-        return redirect()
-            ->route('profile.edit')
-            ->with('success', 'Profil berhasil diperbarui.');
     }
 }

@@ -14,6 +14,7 @@ use App\Services\DailyInspectionService;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -90,6 +91,70 @@ class DailyInspectionController extends Controller
     ): RedirectResponse {
         $validated = $request->validated();
 
+        $questions = $this->getValidatedQuestions($validated);
+
+        $this->ensurePicDepartmentIsActive(
+            (int) $validated['pic_department_id']
+        );
+
+        $storedPhotoPaths = [];
+
+        try {
+            DB::transaction(function () use (
+                $request,
+                $validated,
+                $questions,
+                $auditLogger,
+                &$storedPhotoPaths
+            ): void {
+                $inspection = $this->createInspection($request, $validated);
+
+                // Jika permintaan sudah pernah diproses, jangan membuat jawaban lagi.
+                if (! $inspection->wasRecentlyCreated) {
+                    return;
+                }
+
+                foreach ($validated['answers'] as $index => $answerData) {
+                    $question = $questions->get((int) $answerData['question_id']);
+
+                    $path = $this->saveAnswer(
+                        $inspection,
+                        $question,
+                        $answerData,
+                        $request->file("answers.$index.photo")
+                    );
+
+                    if ($path !== null) {
+                        $storedPhotoPaths[] = $path;
+                    }
+                }
+
+                $auditLogger->log(
+                    $request->user(),
+                    'tambah',
+                    $inspection,
+                    null,
+                    $inspection->fresh()->toArray()
+                );
+            });
+        } catch (Throwable $exception) {
+            // Hapus foto yang sempat tersimpan jika transaksi gagal.
+            $this->deleteStoredPhotos($storedPhotoPaths);
+
+            throw $exception;
+        }
+
+        return redirect()
+            ->route('daily-inspections.index')
+            ->with('success', 'Inspeksi harian berhasil disimpan.');
+    }
+
+    /**
+     * Mengambil pertanyaan aktif dan memastikan jawaban sesuai
+     * dengan daftar pertanyaan pada area kerja yang dipilih.
+     */
+    private function getValidatedQuestions(array $validated)
+    {
         $questions = InspectionQuestion::query()
             ->where('work_area_id', $validated['work_area_id'])
             ->activeOrdered()
@@ -111,9 +176,16 @@ class DailyInspectionController extends Controller
             ]);
         }
 
-        // Pastikan departemen PIC berstatus aktif (ON) sebelum digunakan oleh tabel child daily_inspection
+        return $questions;
+    }
+
+    /**
+     * Memastikan departemen PIC masih aktif.
+     */
+    private function ensurePicDepartmentIsActive(int $departmentId): void
+    {
         $departmentActive = DB::table('departments')
-            ->where('id', $validated['pic_department_id'])
+            ->where('id', $departmentId)
             ->where('is_active', true)
             ->exists();
 
@@ -122,106 +194,132 @@ class DailyInspectionController extends Controller
                 'pic_department_id' => 'Departemen yang dipilih sedang nonaktif sehingga tidak dapat digunakan untuk inspeksi baru.',
             ]);
         }
+    }
 
-        $storedPhotoPaths = [];
+    /**
+     * Membuat inspeksi baru atau mengambil inspeksi
+     * yang sudah dibuat berdasarkan client_request_id.
+     */
+    private function createInspection(
+        Request $request,
+        array $validated
+    ): DailyInspection {
+        return DailyInspection::firstOrCreate(
+            [
+                'client_request_id' => $validated['client_request_id']
+                    ?? (string) Str::uuid(),
+            ],
+            [
+                'inspector_id' => $request->user()->id,
+                'department_id' => $validated['pic_department_id'],
+                'work_area_id' => $validated['work_area_id'],
+                'shift_id' => $validated['shift_id'],
+                'inspection_date' => $validated['inspection_date'],
+                'status' => 'submitted',
+                'notes' => $validated['notes'] ?? null,
+            ]
+        );
+    }
+
+    /**
+     * Menyimpan satu jawaban inspeksi beserta temuan dan fotonya jika ada.
+     *
+     * Mengembalikan path foto jika foto tersedia, atau null jika tidak ada.
+     */
+    private function saveAnswer(
+        DailyInspection $inspection,
+        $question,
+        array $answerData,
+        ?UploadedFile $photo
+    ): ?string {
+        $answer = $inspection->answers()->create([
+            'inspection_question_id' => $question->id,
+            'question_snapshot' => $question->question,
+            'answer' => $answerData['answer'],
+            'notes' => $answerData['description'] ?? null,
+        ]);
+
+        if ($answerData['answer'] === 'no') {
+            $this->storeFinding(
+                $answer,
+                $answerData['description']
+            );
+        }
+
+        if ($photo !== null) {
+            return $this->storeAnswerPhoto(
+                $answer,
+                $photo,
+                $inspection->inspector_id
+            );
+        }
+
+        return null;
+    }
+
+    /**
+     * Menyimpan temuan inspeksi ke tabel detail_daily_inspection.
+     */
+    private function storeFinding($answer, string $description): void
+    {
+        DB::table('detail_daily_inspection')->insert([
+            'inspection_answer_id' => $answer->id,
+            'pic_id' => null,
+            'description' => $description,
+            'status' => 'open',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+    }
+
+    /**
+     * Menyimpan foto jawaban ke disk local dan mencatat
+     * informasinya ke tabel inspection_photos.
+     */
+    private function storeAnswerPhoto(
+        $answer,
+        UploadedFile $photo,
+        int $uploadedBy
+    ): string {
+        $path = $photo->store('inspection-photos', 'local');
+
+        if ($path === false) {
+            throw new \RuntimeException(
+                'Gagal menyimpan foto inspeksi.'
+            );
+        }
 
         try {
-            DB::transaction(function () use (
-                $request,
-                $validated,
-                $questions,
-                $auditLogger,
-                &$storedPhotoPaths
-            ): void {
-                $inspection = DailyInspection::firstOrCreate(
-                    [
-                        'client_request_id' => $validated['client_request_id']
-                            ?? (string) Str::uuid(),
-                    ],
-                    [
-                        'inspector_id' => $request->user()->id,
-                        'department_id' => $validated['pic_department_id'],
-                        'work_area_id' => $validated['work_area_id'],
-                        'shift_id' => $validated['shift_id'],
-                        'inspection_date' => $validated['inspection_date'],
-                        'status' => 'submitted',
-                        'notes' => $validated['notes'] ?? null,
-                    ]
-                );
-
-                // Jika permintaan sudah pernah diproses, jangan membuat jawaban lagi.
-                if (! $inspection->wasRecentlyCreated) {
-                    return;
-                }
-
-                foreach ($validated['answers'] as $index => $answerData) {
-                    $question = $questions->get($answerData['question_id']);
-
-                    $answer = $inspection->answers()->create([
-                        'inspection_question_id' => $question->id,
-                        'question_snapshot' => $question->question,
-                        'answer' => $answerData['answer'],
-                        'notes' => $answerData['description'] ?? null,
-                    ]);
-
-                    if ($answerData['answer'] === 'no') {
-                        DB::table('detail_daily_inspection')->insert([
-                            'inspection_answer_id' => $answer->id,
-                            'pic_id' => null,
-                            'description' => $answerData['description'],
-                            'status' => 'open',
-                            'created_at' => now(),
-                            'updated_at' => now(),
-                        ]);
-                    }
-
-                    if ($request->hasFile("answers.$index.photo")) {
-                        $photo = $request->file("answers.$index.photo");
-
-                        $path = $photo->store('inspection-photos', 'local');
-
-                        if ($path === false) {
-                            throw new \RuntimeException(
-                                'Gagal menyimpan foto inspeksi.'
-                            );
-                        }
-
-                        $storedPhotoPaths[] = $path;
-
-                        DB::table('inspection_photos')->insert([
-                            'inspection_answer_id' => $answer->id,
-                            'uploaded_by' => $request->user()->id,
-                            'disk' => 'local',
-                            'path' => $path,
-                            'original_name' => $photo->getClientOriginalName(),
-                            'mime_type' => $photo->getMimeType(),
-                            'size_bytes' => $photo->getSize(),
-                            'created_at' => now(),
-                            'updated_at' => now(),
-                        ]);
-                    }
-                }
-
-                $auditLogger->log(
-                    $request->user(),
-                    'tambah',
-                    $inspection,
-                    null,
-                    $inspection->fresh()->toArray()
-                );
-            });
+            DB::table('inspection_photos')->insert([
+                'inspection_answer_id' => $answer->id,
+                'uploaded_by' => $uploadedBy,
+                'disk' => 'local',
+                'path' => $path,
+                'original_name' => $photo->getClientOriginalName(),
+                'mime_type' => $photo->getMimeType(),
+                'size_bytes' => $photo->getSize(),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
         } catch (Throwable $exception) {
-            // Hapus foto yang sempat tersimpan jika transaksi gagal.
-            foreach ($storedPhotoPaths as $path) {
-                Storage::disk('local')->delete($path);
-            }
+            // Bersihkan foto jika pencatatan database gagal.
+            Storage::disk('local')->delete($path);
 
             throw $exception;
         }
 
-        return redirect()
-            ->route('daily-inspections.index')
-            ->with('success', 'Inspeksi harian berhasil disimpan.');
+        return $path;
+    }
+
+    /**
+     * Menghapus seluruh foto yang sudah tersimpan
+     * ketika transaksi inspeksi mengalami kegagalan.
+     */
+    private function deleteStoredPhotos(array $paths): void
+    {
+        foreach ($paths as $path) {
+            Storage::disk('local')->delete($path);
+        }
     }
 
     private function inspectionView(

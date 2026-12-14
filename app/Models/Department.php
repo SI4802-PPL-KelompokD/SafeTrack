@@ -30,7 +30,6 @@ class Department extends Model
 
     public function employeeRegistries(): HasMany
     {
-        $table = Schema::hasTable('nik') ? 'nik' : 'employee_registry';
         return $this->hasMany(EmployeeRegistry::class, 'department_id');
     }
 
@@ -45,34 +44,27 @@ class Department extends Model
     }
 
     /**
-     * Get definitions of all tables and columns referencing departments.
+     * Daftar pasangan [table, column] yang merujuk ke tabel departments.
      *
-     * @return array<int, array{table: string, column: string}>
+     * @return list<array{0: string, 1: string}>
      */
-    public static function getReferenceDefinitions(): array
+    public static function getReferencePairs(): array
     {
-        $nikTable = Schema::hasTable('nik') ? 'nik' : 'employee_registry';
-        $areaTable = Schema::hasTable('area_kerja') ? 'area_kerja' : 'work_areas';
-        $resolutionTable = Schema::hasTable('penyelesaian') ? 'penyelesaian' : 'hazard_resolutions';
-        $inspectionTable = Schema::hasTable('daily_inspection') ? 'daily_inspection' : 'daily_inspections';
-        $talkTable = Schema::hasTable('safety_talk') ? 'safety_talk' : 'safety_talks';
-        $sapTable = Schema::hasTable('history_sap') ? 'history_sap' : 'sap_monthly_summaries';
-
         return [
-            ['table' => 'users', 'column' => 'department_id'],
-            ['table' => $nikTable, 'column' => 'department_id'],
-            ['table' => $areaTable, 'column' => 'department_id'],
-            ['table' => 'hazard_reports', 'column' => 'reporter_department_id'],
-            ['table' => 'hazard_reports', 'column' => 'repair_department_id'],
-            ['table' => $resolutionTable, 'column' => 'department_id'],
-            ['table' => $inspectionTable, 'column' => 'department_id'],
-            ['table' => $talkTable, 'column' => 'department_id'],
-            ['table' => $sapTable, 'column' => 'department_id'],
+            ['users', 'department_id'],
+            [self::resolveTable('nik', 'employee_registry'), 'department_id'],
+            [self::resolveTable('area_kerja', 'work_areas'), 'department_id'],
+            ['hazard_reports', 'reporter_department_id'],
+            ['hazard_reports', 'repair_department_id'],
+            [self::resolveTable('penyelesaian', 'hazard_resolutions'), 'department_id'],
+            [self::resolveTable('daily_inspection', 'daily_inspections'), 'department_id'],
+            [self::resolveTable('safety_talk', 'safety_talks'), 'department_id'],
+            [self::resolveTable('history_sap', 'sap_monthly_summaries'), 'department_id'],
         ];
     }
 
     /**
-     * Check if this department is referenced by any other table in the system.
+     * Memeriksa apakah departemen sedang dirujuk oleh tabel lain.
      */
     public function isReferenced(): bool
     {
@@ -80,11 +72,9 @@ class Department extends Model
             return (bool) $this->attributes['is_referenced'];
         }
 
-        foreach (static::getReferenceDefinitions() as $ref) {
-            if (Schema::hasTable($ref['table']) && Schema::hasColumn($ref['table'], $ref['column'])) {
-                if (DB::table($ref['table'])->where($ref['column'], $this->id)->exists()) {
-                    return true;
-                }
+        foreach (static::getReferencePairs() as [$table, $column]) {
+            if (self::tableHasColumn($table, $column) && DB::table($table)->where($column, $this->id)->exists()) {
+                return true;
             }
         }
 
@@ -92,33 +82,36 @@ class Department extends Model
     }
 
     /**
-     * Scope to select whether each department is referenced, avoiding N+1 queries.
+     * Scope untuk menyertakan flag `is_referenced` tanpa N+1 query.
      */
     public function scopeWithIsReferenced(Builder $query): Builder
     {
         $subqueries = [];
-        $uniqueRefs = [];
+        $seen = [];
 
-        foreach (static::getReferenceDefinitions() as $ref) {
-            $key = $ref['table'] . '.' . $ref['column'];
-            if (isset($uniqueRefs[$key])) {
+        foreach (static::getReferencePairs() as [$table, $column]) {
+            $key = "{$table}.{$column}";
+            if (isset($seen[$key]) || ! self::tableHasColumn($table, $column)) {
                 continue;
             }
-            $uniqueRefs[$key] = true;
-
-            if (Schema::hasTable($ref['table']) && Schema::hasColumn($ref['table'], $ref['column'])) {
-                $table = $ref['table'];
-                $col = $ref['column'];
-                $subqueries[] = "EXISTS (SELECT 1 FROM `{$table}` WHERE `{$table}`.`{$col}` = `departments`.`id`)";
-            }
+            $seen[$key] = true;
+            $subqueries[] = "EXISTS (SELECT 1 FROM `{$table}` WHERE `{$table}`.`{$column}` = `departments`.`id`)";
         }
 
-        if (empty($subqueries)) {
-            return $query->selectRaw('departments.*, false as is_referenced');
-        }
+        $expression = empty($subqueries)
+            ? 'departments.*, false as is_referenced'
+            : 'departments.*, (' . implode(' OR ', $subqueries) . ') as is_referenced';
 
-        $rawSql = '(' . implode(' OR ', $subqueries) . ') as is_referenced';
+        return $query->selectRaw($expression);
+    }
 
-        return $query->select('departments.*')->selectRaw($rawSql);
+    private static function resolveTable(string $primary, string $fallback): string
+    {
+        return Schema::hasTable($primary) ? $primary : $fallback;
+    }
+
+    private static function tableHasColumn(string $table, string $column): bool
+    {
+        return Schema::hasTable($table) && Schema::hasColumn($table, $column);
     }
 }
