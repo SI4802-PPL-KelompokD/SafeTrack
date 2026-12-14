@@ -4,13 +4,14 @@ namespace Database\Seeders;
 
 use App\Models\EmployeeRegistry;
 use App\Models\EmploymentStatus;
+use App\Services\NikCodeService;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
 class RegistrationTestNikSeeder extends Seeder
 {
-    public function run(): void
+    public function run(NikCodeService $nikCodes): void
     {
         if (! app()->environment('local', 'testing')) {
             throw new RuntimeException('NIK uji registrasi hanya boleh ditambahkan pada lingkungan local/testing.');
@@ -28,21 +29,21 @@ class RegistrationTestNikSeeder extends Seeder
         }
 
         $employees = [
-            ['EMP-TEST-001', 'Andi Pratama', 'OPS', 'permanent'],
-            ['EMP-TEST-002', 'Budi Santoso', 'OPS', 'contract'],
-            ['EMP-TEST-003', 'Citra Lestari', 'HSE', 'permanent'],
-            ['EMP-TEST-004', 'Dinda Putri', 'OPS', 'permanent'],
-            ['EMP-TEST-005', 'Eko Saputra', 'HSE', 'contract'],
+            ['Andi Pratama', 'OPS', 'permanent'],
+            ['Budi Santoso', 'OPS', 'contract'],
+            ['Citra Lestari', 'HSE', 'permanent'],
+            ['Dinda Putri', 'OPS', 'permanent'],
+            ['Eko Saputra', 'HSE', 'contract'],
         ];
 
-        DB::transaction(function () use ($registryTable, $employees, $departments, $employmentStatuses): void {
-            foreach ($employees as [$nik, $fullName, $departmentCode, $statusCode]) {
-                if (DB::table($registryTable)->where('nik', $nik)->exists()) {
+        DB::transaction(function () use ($registryTable, $employees, $departments, $employmentStatuses, $nikCodes): void {
+            foreach ($employees as [$fullName, $departmentCode, $statusCode]) {
+                if (DB::table($registryTable)->where('full_name', $fullName)->exists()) {
                     continue;
                 }
 
                 DB::table($registryTable)->insert([
-                    'nik' => $nik,
+                    'nik' => $nikCodes->next('EMP'),
                     'full_name' => $fullName,
                     'department_id' => $departments[$departmentCode],
                     'employment_status_id' => $employmentStatuses[$statusCode],
@@ -57,7 +58,7 @@ class RegistrationTestNikSeeder extends Seeder
             ->join('departments', 'departments.id', '=', 'registry.department_id')
             ->join($statusTable.' as employment_status', 'employment_status.id', '=', 'registry.employment_status_id')
             ->leftJoin('users', 'users.employee_registry_id', '=', 'registry.id')
-            ->whereIn('registry.nik', array_column($employees, 0))
+            ->whereIn('registry.full_name', array_column($employees, 0))
             ->orderBy('registry.nik')
             ->get(['registry.nik', 'registry.full_name', 'departments.name as department', 'employment_status.name as employment_status', 'registry.is_active', 'users.id as user_id']);
 

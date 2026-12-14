@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\SapCalculationLog;
 use App\Services\SapCalculationService;
 use App\Services\SapMonitoringService;
+use App\Support\IdFormat;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -15,16 +16,21 @@ use Throwable;
 
 class SapController extends Controller
 {
+    public const TARGET_HAZARD = 4;
+
+    public const TARGET_INSPECTION = 3;
+
     public function __construct(
         protected SapCalculationService $sapService
     ) {}
 
     /**
-     * Tampilkan halaman Monitoring Pencapaian SAP Bulanan (Khusus Admin).
+     * Tampilkan halaman Monitoring Pencapaian SAP Bulanan.
+     * Khusus Admin (UC-24 langkah 3 & UC-28).
      */
     public function index(Request $request, SapMonitoringService $monitoringService): View
     {
-        $filter = $this->resolvePeriodRequest($request, true);
+        $filter = $this->resolvePeriodRequest($request, true, IdFormat::TZ);
         $periodDate = $filter['period']->format('Y-m-01');
 
         try {
@@ -45,6 +51,64 @@ class SapController extends Controller
             'periodDate' => $periodDate,
             'search' => $filter['search'],
         ]));
+    }
+
+    /**
+     * Tampilkan pencapaian SAP pribadi karyawan (UC-24 langkah 4-5 & UC-29).
+     */
+    public function mine(Request $request, SapMonitoringService $monitoringService): View|RedirectResponse
+    {
+        $user = $request->user();
+
+        if ($user->isAdmin()) {
+            return redirect()->route('sap.index', $request->only(['month', 'year']));
+        }
+
+        abort_unless($user->role === 'employee', 403);
+
+        $filter = $this->resolvePeriodRequest($request, false, IdFormat::TZ);
+        $periodDate = $filter['period']->format('Y-m-01');
+
+        $dataError = false;
+        $isHse = false;
+        $employeeSap = [];
+        $conversions = collect();
+
+        try {
+            $user->loadMissing('department');
+        } catch (Throwable $exception) {
+            report($exception);
+            $dataError = true;
+        }
+
+        if (! $dataError) {
+            abort_unless($user->department !== null, 403);
+            $isHse = (bool) $user->department->is_hse;
+
+            try {
+                $personal = $monitoringService->getEmployeePersonalData($user, $periodDate, $isHse);
+                $employeeSap = $personal['employeeSap'];
+                $conversions = $personal['conversions'];
+            } catch (Throwable $exception) {
+                Log::error('Gagal memuat pencapaian SAP pribadi karyawan.', [
+                    'user_id' => $user->id,
+                    'period' => $periodDate,
+                    'exception' => $exception,
+                ]);
+                $dataError = true;
+            }
+        }
+
+        return view('sap.mine', [
+            'user' => $user,
+            'userIsHse' => $isHse,
+            'selectedYear' => $filter['year'],
+            'selectedMonth' => $filter['month'],
+            'periodCarbon' => $filter['period'],
+            'employeeSap' => $employeeSap,
+            'conversions' => $conversions,
+            'dataError' => $dataError,
+        ]);
     }
 
     /**
@@ -89,7 +153,7 @@ class SapController extends Controller
      *
      * @return array{year: int, month: int, period: Carbon, search: string}
      */
-    private function resolvePeriodRequest(Request $request, bool $includeSearch = false): array
+    private function resolvePeriodRequest(Request $request, bool $includeSearch = false, ?string $timezone = null): array
     {
         $rules = [
             'month' => ['sometimes', 'required', 'integer', 'between:1,12'],
@@ -102,13 +166,14 @@ class SapController extends Controller
         }
 
         $validated = $request->validate($rules);
-        $year = (int) ($validated['year'] ?? Carbon::now()->year);
-        $month = (int) ($validated['month'] ?? Carbon::now()->month);
+        $now = Carbon::now($timezone);
+        $year = (int) ($validated['year'] ?? $now->year);
+        $month = (int) ($validated['month'] ?? $now->month);
 
         return [
             'year' => $year,
             'month' => $month,
-            'period' => Carbon::createFromDate($year, $month, 1)->startOfMonth(),
+            'period' => Carbon::createFromDate($year, $month, 1, $timezone)->startOfMonth(),
             'search' => $includeSearch ? trim((string) ($validated['search'] ?? '')) : '',
         ];
     }

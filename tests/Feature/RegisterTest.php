@@ -51,7 +51,7 @@ class RegisterTest extends TestCase
     public function test_employee_registration_succeeds_with_valid_data(): void
     {
         $response = $this->post('/register', [
-            'nik' => 'DEMO004',
+            'nik' => 'EMP-003',
             'username' => 'karyawan.baru',
             'email' => 'baru@safetrack.test',
             'password' => 'Password123!',
@@ -65,13 +65,13 @@ class RegisterTest extends TestCase
         $this->assertNotNull($user);
         $this->assertEquals('Calon Karyawan Tetap', $user->name);
         $this->assertEquals('employee', $user->role);
-        $this->assertEquals(2, $user->department_id); // OPS department
+        $this->assertSame(DB::table('departments')->where('code', 'OPS')->value('id'), $user->department_id);
         $this->assertTrue((bool) $user->is_active);
         $this->assertNotEquals('Password123!', $user->password);
         $this->assertTrue(Hash::check('Password123!', $user->password));
 
         // Registry link terhubung
-        $registry = DB::table('employee_registry')->where('nik', 'DEMO004')->first();
+        $registry = DB::table('nik')->where('nik', 'EMP-003')->first();
         $this->assertEquals($registry->id, $user->employee_registry_id);
     }
 
@@ -83,7 +83,7 @@ class RegisterTest extends TestCase
         $usersBefore = User::count();
 
         $response = $this->post('/register', [
-            'nik' => 'NIK_TIDAK_ADA_999',
+            'nik' => 'EMP-999999',
             'username' => 'user.baru',
             'email' => 'user.baru@safetrack.test',
             'password' => 'Password123!',
@@ -101,11 +101,11 @@ class RegisterTest extends TestCase
      */
     public function test_registration_fails_when_registry_is_inactive(): void
     {
-        DB::table('employee_registry')->where('nik', 'DEMO004')->update(['is_active' => false]);
+        DB::table('nik')->where('nik', 'EMP-003')->update(['is_active' => false]);
         $usersBefore = User::count();
 
         $response = $this->post('/register', [
-            'nik' => 'DEMO004',
+            'nik' => 'EMP-003',
             'username' => 'user.baru',
             'email' => 'user.baru@safetrack.test',
             'password' => 'Password123!',
@@ -126,7 +126,7 @@ class RegisterTest extends TestCase
         $usersBefore = User::count();
 
         $response = $this->post('/register', [
-            'nik' => 'DEMO001',
+            'nik' => 'EMP-001',
             'username' => 'admin.baru',
             'email' => 'admin.baru@safetrack.test',
             'password' => 'Password123!',
@@ -141,7 +141,7 @@ class RegisterTest extends TestCase
 
     public function test_registration_fails_when_nik_is_already_used_by_soft_deleted_user(): void
     {
-        // Soft delete user DEMO003
+        // Soft delete user EMP-002
         $user = User::where('username', 'karyawan')->first();
         $user->delete();
         $this->assertSoftDeleted('users', ['id' => $user->id]);
@@ -149,7 +149,7 @@ class RegisterTest extends TestCase
         $usersBefore = User::withTrashed()->count();
 
         $response = $this->post('/register', [
-            'nik' => 'DEMO003',
+            'nik' => 'EMP-002',
             'username' => 'karyawan.reborn',
             'email' => 'reborn@safetrack.test',
             'password' => 'Password123!',
@@ -162,31 +162,27 @@ class RegisterTest extends TestCase
         $this->assertEquals($usersBefore, User::withTrashed()->count());
     }
 
-    /**
-     * 5. Username diperbolehkan sama, email duplikat ditolak.
-     */
-    public function test_registration_allows_duplicate_username_with_different_email(): void
+    public function test_registration_rejects_duplicate_username_even_with_different_email(): void
     {
+        $usersBefore = User::count();
         $response = $this->post('/register', [
-            'nik' => 'DEMO004',
-            'username' => 'karyawan', // Sudah dipakai oleh DEMO003, tapi diperbolehkan sama
+            'nik' => 'EMP-003',
+            'username' => 'karyawan',
             'email' => 'karyawan.lain@safetrack.test',
             'password' => 'Password123!',
         ]);
 
         $this->assertGuest();
-        $response->assertRedirect(route('login'));
-        $response->assertSessionHas('success');
-
-        $this->assertEquals(2, User::where('username', 'karyawan')->count());
+        $response->assertSessionHasErrors(['username' => 'Username sudah digunakan.']);
+        $this->assertDatabaseCount('users', $usersBefore);
     }
 
     public function test_registration_fails_when_email_is_duplicated(): void
     {
         $response = $this->post('/register', [
-            'nik' => 'DEMO004',
+            'nik' => 'EMP-003',
             'username' => 'karyawan.beda',
-            'email' => 'karyawan@safetrack.test', // Sudah dipakai oleh DEMO003
+            'email' => 'karyawan@safetrack.test', // Sudah dipakai oleh EMP-002
             'password' => 'Password123!',
         ]);
 
@@ -210,7 +206,7 @@ class RegisterTest extends TestCase
     public function test_registration_fails_when_username_format_is_invalid(): void
     {
         $response = $this->post('/register', [
-            'nik' => 'DEMO004',
+            'nik' => 'EMP-003',
             'username' => 'user name with space!@#',
             'email' => 'email@safetrack.test',
             'password' => 'Password123!',
@@ -223,7 +219,7 @@ class RegisterTest extends TestCase
     public function test_registration_fails_when_password_is_too_short(): void
     {
         $response = $this->post('/register', [
-            'nik' => 'DEMO004',
+            'nik' => 'EMP-003',
             'username' => 'username.valid',
             'email' => 'email@safetrack.test',
             'password' => 'short', // < 8 karakter
@@ -242,7 +238,7 @@ class RegisterTest extends TestCase
     public function test_injected_role_and_department_id_are_ignored(): void
     {
         $response = $this->post('/register', [
-            'nik' => 'DEMO004', // Registry department_id = 2 (OPS)
+            'nik' => 'EMP-003', // Registry department_id = 2 (OPS)
             'username' => 'hacker.admin',
             'email' => 'hacker@safetrack.test',
             'password' => 'Password123!',
@@ -256,7 +252,7 @@ class RegisterTest extends TestCase
         $user = User::where('username', 'hacker.admin')->first();
         $this->assertNotNull($user);
         $this->assertEquals('employee', $user->role);
-        $this->assertEquals(2, $user->department_id); // Tetap OPS dari registry
+        $this->assertSame(DB::table('departments')->where('code', 'OPS')->value('id'), $user->department_id);
     }
 
     /**
@@ -274,7 +270,7 @@ class RegisterTest extends TestCase
         $this->app->instance(RegistrationService::class, $mockService);
 
         $response = $this->post('/register', [
-            'nik' => 'DEMO004',
+            'nik' => 'EMP-003',
             'username' => 'fail.user',
             'email' => 'fail@safetrack.test',
             'password' => 'Password123!',

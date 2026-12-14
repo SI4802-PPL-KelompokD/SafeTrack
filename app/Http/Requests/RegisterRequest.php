@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Services\NikCodeService;
 use Illuminate\Foundation\Http\FormRequest;
 
 class RegisterRequest extends FormRequest
@@ -14,13 +15,12 @@ class RegisterRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'nik' => ['required', 'string', 'max:40'],
+            'nik' => ['required', 'string', 'max:40', 'regex:'.NikCodeService::EMPLOYEE_PATTERN],
             'username' => ['required', 'string', 'min:3', 'max:60', 'regex:/^[a-zA-Z0-9._-]+$/', 'unique:users,username'],
             'email' => ['required', 'string', 'email', 'max:255', 'unique:users,email'],
             'password' => ['required', 'string', 'min:8'],
         ];
     }
-    
 
     public function messages(): array
     {
@@ -28,6 +28,7 @@ class RegisterRequest extends FormRequest
             'nik.required' => 'NIK wajib diisi.',
             'nik.string' => 'NIK harus berupa teks.',
             'nik.max' => 'NIK tidak boleh lebih dari 40 karakter.',
+            'nik.regex' => 'Gunakan NIK karyawan berformat EMP-001, EMP-002, dan seterusnya.',
             'username.required' => 'Username wajib diisi.',
             'username.string' => 'Username harus berupa teks.',
             'username.min' => 'Username minimal 3 karakter.',
@@ -53,4 +54,3 @@ class RegisterRequest extends FormRequest
         ]);
     }
 }
-

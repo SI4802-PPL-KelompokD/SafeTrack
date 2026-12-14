@@ -165,14 +165,16 @@ class KonversiPoinSapTest extends DuskTestCase
                 ->pause(self::SECTION_PAUSE_MS)
                 ->screenshot('PBI24-TC13a-admin-sap-non-hse-rewards');
 
-            // Karyawan Non-HSE melihat reward miliknya pada halaman Dashboard tanpa menu Pencapaian SAP di sidebar & tanpa emoji
+            // Karyawan Non-HSE melihat reward miliknya pada halaman Dashboard tanpa tautan Admin /sap di sidebar & tanpa emoji
             $this->loginAs($browser, 'karyawan')
                 ->assertSee('Hak Reward K3')
                 ->assertSee('Sepeda (1 pts)')
                 ->assertSee('Reward Lanjutan Helm (2 pts)')
                 ->assertDontSee('🎁')
                 ->assertDontSee('Khusus admin')
-                ->assertDontSeeIn('#dashboardSidebar', 'Pencapaian SAP')
+                ->assertDontSee('Aturan Konversi Poin dan Reward')
+                ->assertMissing('#dashboardSidebar a[href="'.route('sap.index').'"]')
+                ->assertPresent('#dashboardSidebar a[href="'.route('sap.mine').'"]')
                 ->pause(self::SECTION_PAUSE_MS)
                 ->screenshot('PBI24-TC13a-employee-dashboard-rewards');
         });
@@ -342,11 +344,13 @@ class KonversiPoinSapTest extends DuskTestCase
                 ->assertPathIs('/login')
                 ->pause(self::STEP_PAUSE_MS);
 
-            // Karyawan Non-HSE hanya melihat miliknya di /dashboard tanpa menu Pencapaian SAP di sidebar, dan ditolak saat membuka /sap
+            // Karyawan Non-HSE hanya melihat miliknya di /dashboard tanpa tautan Admin /sap di sidebar, dan ditolak saat membuka /sap
             $this->loginAs($browser, 'karyawan')
                 ->assertSee('Sepeda Pribadi')
                 ->assertDontSee('Target bulanan terpenuhi')
-                ->assertDontSeeIn('#dashboardSidebar', 'Pencapaian SAP')
+                ->assertDontSee('Aturan Konversi Poin dan Reward')
+                ->assertMissing('#dashboardSidebar a[href="'.route('sap.index').'"]')
+                ->assertPresent('#dashboardSidebar a[href="'.route('sap.mine').'"]')
                 ->assertDontSee('Khusus admin')
                 ->pause(self::STEP_PAUSE_MS)
                 ->visit('/sap')

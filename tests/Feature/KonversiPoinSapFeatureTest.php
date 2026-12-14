@@ -401,8 +401,10 @@ class KonversiPoinSapFeatureTest extends TestCase
             $sidebarMatches
         );
         $this->assertSame(1, $matchedSidebar);
-        $this->assertStringNotContainsString('Pencapaian SAP', $sidebarMatches[1]);
-        $this->assertStringNotContainsString(route('sap.index', [], false), $sidebarMatches[1]);
+        $this->assertStringNotContainsString('href="'.route('sap.index').'"', $sidebarMatches[1]);
+        $this->assertStringNotContainsString('href="'.route('sap.index', [], false).'"', $sidebarMatches[1]);
+        $this->assertStringContainsString(route('sap.mine'), $sidebarMatches[1]);
+        $this->assertStringNotContainsString('Aturan Konversi Poin dan Reward', $sidebarMatches[1]);
 
         $tokenA = $this->nonHseEmployee->createToken('test-token')->plainTextToken;
         $this->withHeader('Authorization', 'Bearer '.$tokenA)

@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use App\Queries\HazardReportFilter;
+use App\Services\AuditLogger;
 use App\Support\IdFormat;
 use Database\Factories\HazardReportFactory;
 use Illuminate\Database\Eloquent\Builder;
@@ -26,7 +28,7 @@ class HazardReport extends Model
 
     public const STATUS_CLOSED = 'closed';
 
-    private const RESOLVABLE_STATUSES = [self::STATUS_OPEN, self::STATUS_IN_PROGRESS];
+    public const RESOLVABLE_STATUSES = [self::STATUS_OPEN, self::STATUS_IN_PROGRESS];
 
     /** Label tampilan (UI) untuk nilai enum database. */
     public const STATUS_LABELS = [
@@ -59,6 +61,26 @@ class HazardReport extends Model
     protected $table = 'hazard_reports';
 
     protected $guarded = ['id'];
+
+    protected function performUpdate(Builder $query): bool
+    {
+        $actor = auth()->user();
+
+        if (! $this->isDirty('status') || ! $actor instanceof User) {
+            return parent::performUpdate($query);
+        }
+
+        return $this->getConnection()->transaction(function () use ($query, $actor): bool {
+            $before = $this->newModelQuery()->lockForUpdate()->findOrFail($this->getKey())->status;
+            $saved = parent::performUpdate($query);
+
+            if ($saved && $this->isDirty('status') && $before !== $this->status) {
+                app(AuditLogger::class)->log($actor, 'ubah', $this, ['status' => $before], ['status' => $this->status]);
+            }
+
+            return $saved;
+        });
+    }
 
     protected function casts(): array
     {
@@ -194,42 +216,6 @@ class HazardReport extends Model
     /** @param array<string, mixed> $filters */
     public function scopeFilter(Builder $query, array $filters): Builder
     {
-        return $query
-            ->when($filters['q'] ?? null, function (Builder $q, string $term) {
-                $like = '%'.IdFormat::escapeLike($term).'%';
-
-                $q->where(function (Builder $w) use ($like, $term) {
-                    $w->where('title', 'like', $like)
-                        ->orWhere('location', 'like', $like)
-                        ->orWhereHas('reporter', fn (Builder $r) => $r->where('name', 'like', $like));
-
-                    // Pencarian kode: "HZ-2026-0012" atau "HZ-12" -> id 12
-                    if (preg_match('/^HZ-(?:\d{4}-)?0*(\d+)$/i', trim($term), $m)) {
-                        $w->orWhere('id', (int) $m[1]);
-                    }
-                });
-            })
-            ->when($filters['status'] ?? null, fn (Builder $q, string $status) => $this->filterDisplayStatus($q, $status))
-            ->when($filters['department_id'] ?? null, fn (Builder $q, $v) => $q->where('reporter_department_id', $v))
-            ->when($filters['from'] ?? null, fn (Builder $q, string $v) => $q->where('reported_at', '>=', IdFormat::startOfDayUtc($v)))
-            ->when($filters['to'] ?? null, fn (Builder $q, string $v) => $q->where('reported_at', '<=', IdFormat::endOfDayUtc($v)));
-    }
-
-    private function filterDisplayStatus(Builder $query, string $status): Builder
-    {
-        if ($status === self::STATUS_PENDING) {
-            return $query->where(fn (Builder $reports) => $reports->where('status', self::STATUS_PENDING)
-                ->orWhere(fn (Builder $awaitingReview) => $awaitingReview
-                    ->whereIn('status', self::RESOLVABLE_STATUSES)
-                    ->whereNull('deleted_at')
-                    ->whereHas('pendingResolutions')));
-        }
-
-        $query->where('status', $status);
-
-        return $query->when(in_array($status, self::RESOLVABLE_STATUSES, true), fn (Builder $reports) => $reports
-            ->where(fn (Builder $matchingStatus) => $matchingStatus
-                ->whereNotNull('deleted_at')
-                ->orWhereDoesntHave('pendingResolutions')));
+        return (new HazardReportFilter)->apply($query, $filters);
     }
 }

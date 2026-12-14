@@ -14,4 +14,9 @@ class InspectionAnswer extends Model
     {
         return $this->hasMany(InspectionFinding::class);
     }
+
+    public function dailyInspection()
+    {
+        return $this->belongsTo(DailyInspection::class, 'daily_inspection_id');
+    }
 }

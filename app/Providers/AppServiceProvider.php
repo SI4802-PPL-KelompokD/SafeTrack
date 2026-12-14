@@ -7,6 +7,7 @@ use App\Models\HazardReport;
 use App\Models\HazardResolution;
 use App\Models\SafetyTalk;
 use App\Models\User;
+use App\Observers\AutomaticNotificationObserver;
 use App\Observers\DailyInspectionObserver;
 use App\Observers\HazardReportObserver;
 use App\Observers\HazardResolutionObserver;
@@ -34,6 +35,7 @@ class AppServiceProvider extends ServiceProvider
         // Global Gates Otorisasi Aplikasi (ST-8)
         Gate::define('access-application', fn (User $user): bool => $user->is_active && in_array($user->role, ['employee', 'admin', 'super_admin'], true));
         Gate::define('manage-administration', fn (User $user): bool => $user->can('access-application') && in_array($user->role, ['admin', 'super_admin'], true));
+        Gate::define('manage-user-roles', fn (User $user): bool => $user->is_active && ! $user->trashed() && $user->role === 'super_admin');
         Gate::define('submit-inspections', fn (User $user): bool => $user->can('access-application') && $user->role === 'employee');
 
         // Policies Modul (SPK-7)
@@ -45,5 +47,8 @@ class AppServiceProvider extends ServiceProvider
         DailyInspection::observe(DailyInspectionObserver::class);
         SafetyTalk::observe(SafetyTalkObserver::class);
         HazardResolution::observe(HazardResolutionObserver::class);
+        HazardReport::observe(AutomaticNotificationObserver::class);
+        HazardResolution::observe(AutomaticNotificationObserver::class);
+        DailyInspection::observe(AutomaticNotificationObserver::class);
     }
 }

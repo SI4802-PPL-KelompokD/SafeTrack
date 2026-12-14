@@ -2,17 +2,18 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Controllers\Concerns\RecordsMasterDataAudit;
 use App\Models\InspectionQuestion;
 use App\Models\WorkArea;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
 class InspectionQuestionController extends Controller
 {
+    use RecordsMasterDataAudit;
+
     public function index(WorkArea $workArea): JsonResponse
     {
         abort_unless($workArea->is_active, 404);
@@ -27,7 +28,7 @@ class InspectionQuestionController extends Controller
         $validated = $this->validateQuestion($request, $workArea);
         $validated['is_active'] = $request->boolean('is_active', true);
         $question = $workArea->questions()->create($validated);
-        $this->audit($request, 'inspection_question.created', $question, null, $question->toArray());
+        $this->audit('inspection_question.created', $question);
 
         return back()->with('success', 'Pertanyaan inspeksi berhasil ditambahkan.');
     }
@@ -41,7 +42,7 @@ class InspectionQuestionController extends Controller
         $action = $before['sort_order'] !== $question->sort_order
             ? 'inspection_question.order_changed'
             : 'inspection_question.updated';
-        $this->audit($request, $action, $question, $before, $question->fresh()->toArray());
+        $this->audit($action, $question, $before);
 
         return back()->with('success', 'Pertanyaan inspeksi berhasil diperbarui.');
     }
@@ -52,7 +53,7 @@ class InspectionQuestionController extends Controller
         $request->validate(['is_active' => ['required', 'boolean']]);
         $before = $question->toArray();
         $question->update(['is_active' => $request->boolean('is_active')]);
-        $this->audit($request, 'inspection_question.status_changed', $question, $before, $question->fresh()->toArray());
+        $this->audit('inspection_question.status_changed', $question, $before);
 
         return back()->with('success', 'Status pertanyaan berhasil diperbarui.');
     }
@@ -79,21 +80,5 @@ class InspectionQuestionController extends Controller
     private function ensureOwner(WorkArea $workArea, InspectionQuestion $question): void
     {
         abort_unless($question->work_area_id === $workArea->id, 404);
-    }
-
-    private function audit(Request $request, string $action, InspectionQuestion $question, ?array $before, array $after): void
-    {
-        DB::table('audit_logs')->insert([
-            'actor_id' => $request->user()->id,
-            'action' => $action,
-            'entity_type' => InspectionQuestion::class,
-            'entity_id' => $question->id,
-            'before_values' => $before ? json_encode($before) : null,
-            'after_values' => json_encode([...$after, 'admin_name' => $request->input('admin_name'), 'action_reason' => $request->input('action_reason')]),
-            'ip_address' => $request->ip(),
-            'user_agent' => Str::limit((string) $request->userAgent(), 1000),
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
     }
 }
