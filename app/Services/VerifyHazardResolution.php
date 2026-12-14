@@ -45,11 +45,11 @@ class VerifyHazardResolution
             }
 
             event(new HazardResolutionVerified(
-                $report->id,
-                $resolution->id,
-                $report->reporter_id,
-                $resolution->submitted_by,
-                $decision,
+                reportId: $report->id,
+                resolutionId: $resolution->id,
+                reporterId: $report->reporter_id,
+                submitterId: $resolution->submitted_by,
+                decision: $decision,
             ));
         }, 3);
     }
