@@ -28,6 +28,8 @@ class Pbi9EmployeeFixtureSeeder extends Seeder
         $status = DB::table('status_karyawan')->insertGetId([
             'code' => 'permanent', 'name' => 'Karyawan Tetap', 'created_at' => now(), 'updated_at' => now(),
         ]);
+        DB::table('status_karyawan')->insert(['code' => 'contract', 'name' => 'Karyawan Kontrak', 'created_at' => now(), 'updated_at' => now()]);
+        DB::table('departments')->insert(['code' => 'OLD', 'name' => 'Departemen Nonaktif', 'is_active' => false, 'is_hse' => false, 'created_at' => now(), 'updated_at' => now()]);
 
         $users = [];
         foreach ([
@@ -57,5 +59,11 @@ class Pbi9EmployeeFixtureSeeder extends Seeder
             'reporter_id' => $users['K3']->id, 'reporter_department_id' => $departments['OPS'],
             'title' => 'Laporan K3 untuk pengujian histori',
         ]);
+        foreach ([['EMP-005', 'Kevin M', true], ['EMP-006', 'Calon Karyawan Nonaktif', false]] as [$nik, $name, $active]) {
+            DB::table('nik')->insert(['nik' => $nik, 'full_name' => $name, 'department_id' => $departments['OPS'], 'employment_status_id' => $status, 'is_active' => $active, 'created_at' => now(), 'updated_at' => now()]);
+        }
+        foreach (['EMP' => 999, 'ADMIN' => 2] as $prefix => $number) {
+            DB::table('nik_sequences')->updateOrInsert(['prefix' => $prefix], ['last_number' => $number]);
+        }
     }
 }

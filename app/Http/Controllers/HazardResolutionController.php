@@ -3,9 +3,11 @@
 namespace App\Http\Controllers;
 
 use App\Http\Requests\StoreHazardResolutionRequest;
+use App\Http\Requests\VerifyHazardResolutionRequest;
 use App\Models\Department;
 use App\Models\HazardReport;
 use App\Models\HazardResolution;
+use App\Services\VerifyHazardResolution;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\RedirectResponse;
@@ -19,6 +21,24 @@ use Throwable;
 
 class HazardResolutionController extends Controller
 {
+    public function verify(
+        VerifyHazardResolutionRequest $request,
+        HazardReport $hazardReport,
+        HazardResolution $resolution,
+        VerifyHazardResolution $verifyHazardResolution,
+    ): RedirectResponse {
+        $verifyHazardResolution->handle(
+            $hazardReport,
+            $resolution,
+            $request->user(),
+            $request->validated('decision'),
+            $request->validated('review_notes'),
+        );
+
+        return redirect()->route('hazards.show', $hazardReport)
+            ->with('success', 'Hasil verifikasi penyelesaian berhasil disimpan.');
+    }
+
     public function create(HazardReport $hazardReport): RedirectResponse
     {
         Gate::authorize('submitResolution', $hazardReport);

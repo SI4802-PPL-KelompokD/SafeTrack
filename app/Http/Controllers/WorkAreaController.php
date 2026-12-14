@@ -131,7 +131,7 @@ class WorkAreaController extends Controller
             'entity_type' => WorkArea::class,
             'entity_id' => $workArea->id,
             'before_values' => $before ? json_encode($before) : null,
-            'after_values' => json_encode([...$after, 'admin_name' => $request->input('admin_name'), 'action_reason' => $request->input('action_reason')]),
+            'after_values' => json_encode([...$after, 'admin_name' => $request->user()->name]),
             'ip_address' => $request->ip(),
             'user_agent' => Str::limit((string) $request->userAgent(), 1000),
             'created_at' => now(),

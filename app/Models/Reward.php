@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Reward extends Model
 {
@@ -21,6 +22,11 @@ class Reward extends Model
     public function monthlySummaries()
     {
         return $this->hasMany(SapMonthlySummary::class, 'eligible_reward_id');
+    }
+
+    public function aturanKonversi(): HasOne
+    {
+        return $this->hasOne(AturanKonversiPoin::class, 'reward_id');
     }
 
     public function redemptions()

@@ -208,8 +208,6 @@
         .sidebar-link:hover svg {
             color: var(--text-heading);
         }
-
-        /* Active Sidebar Link (Navy Blue styling identical to user specification) */
         .sidebar-link.active {
             background-color: #0f2a4a;
             color: #ffffff;
@@ -625,28 +623,20 @@
             padding: 48px 24px;
             text-align: center;
         }
-        .empty-state svg {
-            width: 48px;
-            height: 48px;
-            color: #cbd5e1;
-            margin-bottom: 12px;
-        }
         .empty-title {
             font-size: 16px;
             font-weight: 700;
             color: var(--text-heading);
             margin-bottom: 6px;
         }
-        .empty-desc {
-            font-size: 13.5px;
-            color: var(--text-muted);
-            max-width: 420px;
-            margin: 0 auto 16px;
-        }
 
-        .pagination-container {
-            padding: 16px 20px;
+        .pager {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 14px 20px;
             border-top: 1px solid var(--border-light);
+            font-size: 13px;
         }
 
         @keyframes fadeIn {
@@ -743,7 +733,7 @@
             @endif
 
             @if ($dataError)
-                <div class="alert-box error" role="alert">Data pencapaian SAP gagal dimuat. Coba lagi.</div>
+                <div class="alert-box error" role="alert">Data pencapaian SAP tidak dapat ditampilkan. Silakan coba lagi nanti.</div>
             @endif
 
             <!-- Page Header -->
@@ -753,6 +743,7 @@
                     <h1 class="page-title">Pencapaian SAP Karyawan</h1>
                     <p class="page-desc">Rekapitulasi otomatis dan perhitungan poin keaktifan K3 bulanan dari Hazard Report, Inspeksi, Safety Talk, dan Resolusi.</p>
                 </div>
+                @unless ($dataError)
                 <div style="text-align:right;font-size:12.5px;color:var(--text-muted);margin-top:8px;">
                     <span style="font-weight:600;">Terakhir diperbarui:</span>
                     @if ($lastUpdatedAt)
@@ -761,6 +752,7 @@
                         <span id="lastUpdatedLabel" style="color:var(--text-light);font-style:italic;">belum pernah diperbarui</span>
                     @endif
                 </div>
+                @endunless
             </div>
 
             <!-- Filter & Action Card -->
@@ -776,19 +768,19 @@
                     </select>
 
                     <select name="year" class="filter-select" id="selectYear">
-                        @for ($y = Carbon\Carbon::now()->year + 1; $y >= Carbon\Carbon::now()->year - 2; $y--)
+                        @for ($y = 2050; $y >= 2000; $y--)
                             <option value="{{ $y }}" {{ $selectedYear === $y ? 'selected' : '' }}>
                                 {{ $y }}
                             </option>
                         @endfor
                     </select>
 
-                    <input type="text" name="search" value="{{ request('search') }}" placeholder="Cari nama atau NIK..." class="filter-search-input" id="inputSearch">
+                    <input type="text" name="search" value="{{ $search }}" placeholder="Cari nama atau NIK..." class="filter-search-input" id="inputSearch">
 
                     <button type="submit" class="btn-filter" id="btnFilterSubmit">
                         Tampilkan
                     </button>
-                    @if (request('search'))
+                    @if ($search !== '')
                         <a href="{{ route('sap.index', ['month' => $selectedMonth, 'year' => $selectedYear]) }}" class="btn-filter" style="text-decoration:none;">Reset</a>
                     @endif
                 </form>
@@ -807,6 +799,7 @@
                 </form>
             </div>
 
+            @unless ($dataError)
             <!-- Stats Grid -->
             <div class="stats-grid">
                 <div class="stat-card">
@@ -858,7 +851,9 @@
                 </div>
             </div>
 
-            <!-- Table Card -->
+            @endunless
+
+            <!-- Top 3 Non-HSE Table Card -->
             <div class="table-card">
                 <div class="table-header-bar">
                     <div>
@@ -877,7 +872,7 @@
                     </div>
                 @else
                     <div style="overflow-x:auto;">
-                        <table class="data-table">
+                        <table class="data-table" id="top3NonHseTable">
                             <thead>
                                 <tr>
                                     <th style="text-align:center;">Peringkat</th>
@@ -931,9 +926,17 @@
                                             </span>
                                         </td>
                                         <td style="text-align:center;">
+                                            @php
+                                                $summaryConversions = $summary->conversions ?? collect();
+                                            @endphp
                                             @if ($summary->is_hse_snapshot)
-                                                {{-- Karyawan Departemen HSE: Konversi Target Bulanan (KPI) --}}
-                                                @if ($summary->target_met === true)
+                                                @if ($summaryConversions->isNotEmpty())
+                                                    <div style="display:flex;flex-wrap:wrap;justify-content:center;gap:6px;">
+                                                        @foreach ($summaryConversions as $conversion)
+                                                            <span class="badge-target met" title="Tercapai pada {{ $conversion->poin_saat_konversi }} pts (ambang {{ $conversion->ambang_saat_konversi }} pts)">{{ $conversion->keterangan }} ({{ $conversion->ambang_saat_konversi }} pts)</span>
+                                                        @endforeach
+                                                    </div>
+                                                @elseif ($summary->target_met === true)
                                                     <span class="badge-target met" title="KPI / Target Bulanan HSE Terpenuhi">Target Terpenuhi</span>
                                                 @elseif ($summary->target_met === false)
                                                     <span class="badge-target unmet" title="Poin SAP belum mencapai ambang target HSE">Target Belum Terpenuhi</span>
@@ -941,9 +944,14 @@
                                                     <span class="badge-target none" title="Aturan konversi target HSE belum ditetapkan">-</span>
                                                 @endif
                                             @else
-                                                {{-- Karyawan Non-HSE: Konversi Reward --}}
-                                                @if ($summary->reward_eligible && $summary->eligibleReward)
-                                                    <span class="badge-reward eligible" title="Berhak atas reward sesuai ambang poin">🎁 {{ $summary->eligibleReward->name }} ({{ $summary->eligibleReward->required_points }} pts)</span>
+                                                @if ($summaryConversions->isNotEmpty())
+                                                    <div style="display:flex;flex-wrap:wrap;justify-content:center;gap:6px;">
+                                                        @foreach ($summaryConversions as $conversion)
+                                                            <span class="badge-reward eligible" title="Dikonversi pada {{ $conversion->poin_saat_konversi }} pts (ambang {{ $conversion->ambang_saat_konversi }} pts)">{{ $conversion->keterangan }} ({{ $conversion->ambang_saat_konversi }} pts)</span>
+                                                        @endforeach
+                                                    </div>
+                                                @elseif ($summary->reward_eligible && $summary->eligibleReward)
+                                                    <span class="badge-reward eligible" title="Berhak atas reward sesuai ambang poin">{{ $summary->eligibleReward->name }} ({{ $summary->eligibleReward->required_points }} pts)</span>
                                                 @else
                                                     <span class="badge-reward not-eligible" title="Poin belum mencapai ambang reward aktif">Belum Mencapai Ambang</span>
                                                 @endif
@@ -957,29 +965,27 @@
                             </tbody>
                         </table>
                     </div>
-
                 @endif
             </div>
 
+            <!-- Pencapaian HSE Table Card -->
             <div class="table-card" style="margin-top:24px;">
                 <div class="table-header-bar">
                     <div>
                         <div class="table-title">Pencapaian HSE: {{ $periodCarbon->translatedFormat('F Y') }}</div>
-                        <div class="table-subtitle">Jumlah aktivitas dibandingkan dengan target per karyawan HSE</div>
+                        <div class="table-subtitle">Jumlah aktivitas dibandingkan dengan target per karyawan Departemen HSE</div>
                     </div>
                 </div>
 
                 @if ($dataError)
                     <div class="empty-state"><h3 class="empty-title">Data pencapaian tidak tersedia</h3></div>
-                @elseif (! $hasTargetData)
-                    <div class="empty-state" id="sapTargetsEmpty">
+                @elseif (! $hasTargetData || $hseRows->isEmpty())
+                    <div class="empty-state" id="{{ $hasTargetData ? 'hseHistoryEmpty' : 'sapTargetsEmpty' }}">
                         <h3 class="empty-title">Belum terdapat data pencapaian untuk periode ini</h3>
                     </div>
-                @elseif ($hseRows->isEmpty())
-                    <div class="empty-state" id="hseHistoryEmpty">
-                        <h3 class="empty-title">Belum ada data pencapaian HSE untuk periode ini</h3>
-                    </div>
-                @else
+                @endif
+
+                @if (! $dataError && $hseRows->isNotEmpty())
                     <div style="overflow-x:auto;">
                         <table class="data-table" id="hseAchievementTable">
                             <thead>
@@ -989,25 +995,134 @@
                                     <th style="text-align:center;">Hazard (aktual / target)</th>
                                     <th style="text-align:center;">Inspeksi (aktual / target)</th>
                                     <th style="text-align:center;">Safety Talk (aktual / target)</th>
+                                    <th style="text-align:center;">Pencapaian</th>
+                                    <th style="text-align:center;">Total Poin SAP</th>
+                                    <th style="text-align:center;">Status Target Bulanan</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 @foreach ($hseRows as $row)
                                     <tr data-hse-name="{{ $row['name'] }}">
-                                        <td>{{ $row['name'] }}</td>
-                                        <td>{{ $row['department'] }}</td>
+                                        <td><strong>{{ $row['name'] }}</strong></td>
+                                        <td><span class="badge-dept">{{ $row['department'] }}</span></td>
                                         @foreach (['hazard', 'inspection', 'safety_talk'] as $activity)
-                                            <td style="text-align:center;">
-                                                <strong>{{ $row[$activity]['actual'] }} / {{ $row[$activity]['target'] ?? '-' }}</strong>
+                                            <td style="text-align:center;" data-col="{{ $activity }}">
+                                                <strong>{{ $row[$activity]['actual'] ?? '-' }} / {{ $row[$activity]['target'] ?? '-' }}</strong>
                                                 <div style="font-size:12px;color:var(--text-muted);">
                                                     @if ($row[$activity]['percentage'] === null)
                                                         -
                                                     @else
-                                                        {{ number_format($row[$activity]['percentage'], 1) }}%
+                                                        {{ number_format($row[$activity]['percentage'], 2, ',', '.') }}%
+                                                        &middot; sisa {{ $row[$activity]['remaining'] }}
                                                     @endif
                                                 </div>
                                             </td>
                                         @endforeach
+                                        <td style="text-align:center;">
+                                            @if (! $row['has_data'] || ! $row['has_target'])
+                                                <span>Belum terdapat data pencapaian</span>
+                                            @endif
+                                            @if ($row['percentage'] !== null)
+                                                <strong>{{ number_format($row['percentage'], 2, ',', '.') }}%</strong>
+                                            @endif
+                                        </td>
+                                        <td style="text-align:center;">
+                                            @if ($row['has_data'])
+                                                <span class="badge-points">{{ $row['total_points'] }} pts</span>
+                                            @else
+                                                -
+                                            @endif
+                                        </td>
+                                        <td style="text-align:center;">
+                                            @php
+                                                $hseConversions = $row['conversions'] ?? collect();
+                                            @endphp
+                                            @if ($hseConversions->isNotEmpty())
+                                                <div style="display:flex;flex-wrap:wrap;justify-content:center;gap:6px;">
+                                                    @foreach ($hseConversions as $conversion)
+                                                        <span class="badge-target met" title="Tercapai pada {{ $conversion->poin_saat_konversi }} pts (ambang {{ $conversion->ambang_saat_konversi }} pts)">{{ $conversion->keterangan }} ({{ $conversion->ambang_saat_konversi }} pts)</span>
+                                                    @endforeach
+                                                </div>
+                                            @elseif (($row['target_met'] ?? null) === true)
+                                                <span class="badge-target met" title="KPI / Target Bulanan HSE Terpenuhi">Target Terpenuhi</span>
+                                            @elseif (($row['target_met'] ?? null) === false)
+                                                <span class="badge-target unmet" title="Poin SAP belum mencapai ambang target HSE">Target Belum Terpenuhi</span>
+                                            @else
+                                                <span class="badge-target none" title="Aturan konversi target HSE belum ditetapkan">-</span>
+                                            @endif
+                                        </td>
+                                    </tr>
+                                @endforeach
+                            </tbody>
+                        </table>
+                    </div>
+                    @if ($hseRows instanceof \Illuminate\Contracts\Pagination\Paginator)
+                        @include('partials.pager', ['paginator' => $hseRows])
+                    @endif
+                @endif
+            </div>
+
+            <!-- Riwayat Hasil Konversi Poin SAP (UC-26 / PBI-24) -->
+            <div class="table-card" style="margin-top:24px;">
+                <div class="table-header-bar">
+                    <div>
+                        <div class="table-title">Hasil Konversi Poin SAP: {{ $periodCarbon->translatedFormat('F Y') }}</div>
+                        <div class="table-subtitle">Daftar reward Non-HSE dan pemenuhan target bulanan HSE hasil konversi otomatis sistem</div>
+                    </div>
+                </div>
+
+                @if ($dataError)
+                    <div class="empty-state"><h3 class="empty-title">Data pencapaian tidak tersedia</h3></div>
+                @elseif ($conversionRecords->isEmpty())
+                    <div class="empty-state" id="sapConversionsEmpty">
+                        <h3 class="empty-title">Belum ada hasil konversi poin SAP pada periode ini</h3>
+                    </div>
+                @else
+                    <div style="overflow-x:auto;">
+                        <table class="data-table" id="sapConversionTable">
+                            <thead>
+                                <tr>
+                                    <th>Karyawan</th>
+                                    <th>Departemen / Kategori</th>
+                                    <th style="text-align:center;">Poin Saat Konversi</th>
+                                    <th style="text-align:center;">Ambang Poin</th>
+                                    <th style="text-align:center;">Status Konversi (Reward / Target)</th>
+                                    <th>Waktu Konversi</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach ($conversionRecords as $record)
+                                    @php
+                                        $rekap = $record->rekapSap;
+                                        $recordIsHse = (bool) ($rekap?->is_hse_snapshot ?? ($record->aturanKonversi?->kategori === \App\Models\AturanKonversiPoin::KATEGORI_HSE));
+                                    @endphp
+                                    <tr>
+                                        <td>
+                                            <div class="user-cell">
+                                                <div class="user-circle">
+                                                    {{ strtoupper(substr($rekap?->user?->name ?? 'K', 0, 2)) }}
+                                                </div>
+                                                <div class="user-name-box">
+                                                    <span class="user-full-name">{{ $rekap?->user?->name ?? 'Karyawan' }}</span>
+                                                    <span class="user-nik">NIK: {{ $rekap?->user?->employeeRegistry?->nik ?? '-' }}</span>
+                                                </div>
+                                            </div>
+                                        </td>
+                                        <td>
+                                            <span class="badge-dept">{{ $rekap?->department?->name ?? '-' }} ({{ $recordIsHse ? 'HSE' : 'Non-HSE' }})</span>
+                                        </td>
+                                        <td style="text-align:center;font-weight:700;">{{ $record->poin_saat_konversi }} pts</td>
+                                        <td style="text-align:center;font-weight:600;color:var(--text-muted);">{{ $record->ambang_saat_konversi }} pts</td>
+                                        <td style="text-align:center;">
+                                            @if ($recordIsHse)
+                                                <span class="badge-target met">{{ $record->keterangan }}</span>
+                                            @else
+                                                <span class="badge-reward eligible">{{ $record->keterangan }}</span>
+                                            @endif
+                                        </td>
+                                        <td style="font-size:12px;color:var(--text-muted);">
+                                            {{ $record->dikonversi_at ? $record->dikonversi_at->format('d/m/Y H:i') : '-' }}
+                                        </td>
                                     </tr>
                                 @endforeach
                             </tbody>
