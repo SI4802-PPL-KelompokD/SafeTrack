@@ -2,7 +2,6 @@
 
 namespace Tests\Feature;
 
-use App\Models\InspectionQuestion;
 use App\Models\Shift;
 use App\Models\User;
 use App\Models\WorkArea;
@@ -10,10 +9,15 @@ use Database\Seeders\DemoSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Concerns\ActsAsMasterDataAdmin;
 use Tests\TestCase;
 
+/**
+ * PBI-03 (ST-5) Kelola Area Kerja.
+ */
 class WorkAreaManagementTest extends TestCase
 {
+    use ActsAsMasterDataAdmin;
     use RefreshDatabase;
 
     protected function setUp(): void
@@ -22,21 +26,11 @@ class WorkAreaManagementTest extends TestCase
         $this->seed(DemoSeeder::class);
     }
 
-    private function identity(array $data = []): array
-    {
-        return [...$data, 'admin_name' => 'Petugas Test', 'action_reason' => 'Penyesuaian checklist keselamatan kerja.'];
-    }
-
-    private function admin(): User
-    {
-        return User::where('username', 'admin')->firstOrFail();
-    }
-
     public function test_admin_opens_blade_pages_without_delete_buttons(): void
     {
         $area = WorkArea::firstOrFail();
         $this->actingAs($this->admin())->get(route('admin.work-areas.index'))->assertOk()->assertViewIs('work-areas.index')->assertSee('role="switch"', false)->assertDontSee('Hapus');
-        $this->get(route('admin.work-areas.show', $area))->assertOk()->assertViewIs('work-areas.show')->assertSee('Alasan perubahan')->assertDontSee('Hapus');
+        $this->get(route('admin.work-areas.show', $area))->assertOk()->assertViewIs('work-areas.show')->assertSee('Perubahan akan dicatat atas nama akun Anda')->assertSee($this->admin()->name)->assertDontSee('name="action_reason"', false)->assertDontSee('name="admin_name"', false)->assertDontSee('Hapus');
     }
 
     public function test_employee_roles_cannot_access_or_change_master_data(): void
@@ -75,14 +69,12 @@ class WorkAreaManagementTest extends TestCase
         $this->assertAudit('work_area.updated', $area->id);
     }
 
-    public function test_missing_or_short_operator_and_reason_leave_data_unchanged(): void
+    public function test_update_without_name_or_reason_still_saves_and_audits_logged_in_admin(): void
     {
         $area = WorkArea::firstOrFail();
-        foreach ([['admin_name' => '', 'action_reason' => 'Alasan lengkap perubahan.'], ['admin_name' => '  ', 'action_reason' => 'Alasan lengkap perubahan.'], ['admin_name' => 'Admin Test', 'action_reason' => ''], ['admin_name' => 'Admin Test', 'action_reason' => 'pendek']] as $identity) {
-            $this->actingAs($this->admin())->put(route('admin.work-areas.update', $area), [...$identity, 'name' => 'Tidak Tersimpan'])->assertSessionHasErrors();
-        }
-        $this->assertDatabaseMissing('area_kerja', ['name' => 'Tidak Tersimpan']);
-        $this->assertDatabaseMissing('audit_logs', ['action' => 'work_area.updated']);
+        $this->actingAs($this->admin())->put(route('admin.work-areas.update', $area), ['name' => 'Tanpa Alasan', 'admin_name' => 'Nama Palsu Di Form'])->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('area_kerja', ['id' => $area->id, 'name' => 'Tanpa Alasan']);
+        $this->assertAudit('work_area.updated', $area->id);
     }
 
     public function test_used_area_can_be_disabled_and_enabled_with_history_intact(): void
@@ -107,54 +99,24 @@ class WorkAreaManagementTest extends TestCase
         $this->assertFalse($area->fresh()->is_active);
     }
 
-    public function test_inactive_records_are_listed_last(): void
+    public function test_inactive_areas_are_listed_last(): void
     {
         WorkArea::factory()->create(['name' => 'AAA Nonaktif', 'is_active' => false]);
-        $enabled = WorkArea::factory()->create(['name' => 'AAA Aktif', 'is_active' => true]);
+        WorkArea::factory()->create(['name' => 'AAA Aktif', 'is_active' => true]);
         $this->actingAs($this->admin())->get(route('admin.work-areas.index'))->assertViewHas('workAreas', fn ($areas) => $areas->first()->is_active);
-        $off = InspectionQuestion::factory()->create(['work_area_id' => $enabled->id, 'sort_order' => 1, 'is_active' => false]);
-        $on = InspectionQuestion::factory()->create(['work_area_id' => $enabled->id, 'sort_order' => 9, 'is_active' => true]);
-        $this->get(route('admin.work-areas.show', $enabled))->assertViewHas('questions', fn ($questions) => $questions->pluck('id')->all() === [$on->id, $off->id]);
     }
 
-    public function test_add_update_and_disable_question_preserves_record_and_audit(): void
+    public function test_area_delete_endpoint_is_unavailable_and_record_remains(): void
     {
         $area = WorkArea::factory()->create();
-        $this->actingAs($this->admin())->post(route('admin.work-areas.questions.store', $area), $this->identity(['question' => 'APAR tersedia?', 'sort_order' => 1]))->assertSessionHas('success');
-        $question = $area->questions()->firstOrFail();
-        $this->patch(route('admin.work-areas.questions.toggle-status', [$area, $question]), $this->identity(['is_active' => false]))->assertSessionHas('success');
-        $this->put(route('admin.work-areas.questions.update', [$area, $question]), $this->identity(['question' => 'APAR layak?', 'sort_order' => 2]))->assertSessionHas('success');
-        $this->assertFalse($question->fresh()->is_active);
-        $this->assertNull($question->fresh()->deleted_at);
-        $this->assertAudit('inspection_question.status_changed', $question->id);
-    }
-
-    public function test_duplicate_question_order_and_owner_validation(): void
-    {
-        $question = InspectionQuestion::firstOrFail();
-        $data = $this->identity(['question' => $question->question, 'sort_order' => 1]);
-        $this->actingAs($this->admin())->post(route('admin.work-areas.questions.store', $question->workArea), $data)->assertSessionHasErrors('question');
-        $other = WorkArea::factory()->create();
-        $this->post(route('admin.work-areas.questions.store', $other), $data)->assertSessionHas('success');
-        $this->put(route('admin.work-areas.questions.update', [$question->workArea, $question]), $this->identity(['question' => 'Test?', 'sort_order' => 0]))->assertSessionHasErrors('sort_order');
-        $this->put(route('admin.work-areas.questions.update', [$other, $question]), $data)->assertNotFound();
-    }
-
-    public function test_delete_endpoints_are_unavailable_and_records_remain(): void
-    {
-        $area = WorkArea::factory()->create();
-        $question = InspectionQuestion::factory()->create(['work_area_id' => $area->id]);
         $this->actingAs($this->admin())->delete('/admin/work-areas/'.$area->id, $this->identity())->assertStatus(405);
-        $this->delete('/admin/work-areas/'.$area->id.'/questions/'.$question->id, $this->identity())->assertStatus(405);
         $this->assertNotSoftDeleted('area_kerja', ['id' => $area->id]);
-        $this->assertNotSoftDeleted('inspection_questions', ['id' => $question->id]);
     }
 
     public function test_employee_cannot_call_administrative_endpoints_or_change_data(): void
     {
         $employee = User::where('username', 'karyawan')->firstOrFail();
         $area = WorkArea::firstOrFail();
-        $question = $area->questions()->firstOrFail();
         $shift = Shift::firstOrFail();
         $before = [];
         foreach (['area_kerja', 'inspection_questions', 'shift', 'audit_logs'] as $table) {
@@ -171,24 +133,11 @@ class WorkAreaManagementTest extends TestCase
             ['POST', route('admin.work-areas.store')],
             ['PUT', route('admin.work-areas.update', $area)],
             ['PATCH', route('admin.work-areas.toggle-status', $area)],
-            ['POST', route('admin.work-areas.questions.store', $area)],
-            ['PUT', route('admin.work-areas.questions.update', [$area, $question])],
-            ['PATCH', route('admin.work-areas.questions.toggle-status', [$area, $question])],
         ] as [$method, $url]) {
             $this->json($method, $url, ['role' => 'super_admin', 'userId' => $employee->id + 1])->assertForbidden();
         }
         foreach ($before as $table => $snapshot) {
             $this->assertSame($snapshot, DB::table($table)->orderBy('id')->get()->toJson());
         }
-    }
-
-    private function assertAudit(string $action, int $id): void
-    {
-        $audit = DB::table('audit_logs')->where('action', $action)->where('entity_id', $id)->latest('id')->first();
-        $this->assertNotNull($audit);
-        $values = json_decode($audit->after_values, true);
-        $this->assertSame('Petugas Test', $values['admin_name']);
-        $this->assertSame('Penyesuaian checklist keselamatan kerja.', $values['action_reason']);
-        $this->assertEquals($this->admin()->id, $audit->actor_id);
     }
 }

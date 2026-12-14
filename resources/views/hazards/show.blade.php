@@ -1,10 +1,32 @@
-@extends('layouts.safetrack', ['title' => 'Detail Laporan', 'pageTitle' => 'Detail Laporan', 'inlineValidationErrors' => $openResolution])
+@php
+    $canVerifyResolution = auth()->user()->can('verifyResolution', $report);
+    $hasVerificationFieldErrors = $errors->hasAny(['decision', 'review_notes']);
+    $selectedVerificationId = $hasVerificationFieldErrors
+        ? old('verification_resolution_id')
+        : request()->query('verifikasi');
+    $verificationTarget = $canVerifyResolution
+        ? $report->resolutions->first(fn ($resolution) => (string) $resolution->id === $selectedVerificationId
+            && $resolution->status === \App\Models\HazardResolution::STATUS_PENDING)
+        : null;
+@endphp
+
+@extends('layouts.safetrack', [
+    'title' => 'Detail Laporan',
+    'pageTitle' => 'Detail Laporan',
+    'inlineValidationErrors' => $openResolution || ($verificationTarget && $hasVerificationFieldErrors),
+])
 
 @push('styles')
     <link rel="stylesheet" href="{{ asset('css/hazard-detail.css') }}">
 @endpush
 
 @section('content')
+    @php
+        $nextStatuses = $report->nextStatuses();
+        $showStatusForm = request()->boolean('ubah-status') || $errors->has('status');
+        $showPendingBadge = $hasPendingResolution && ! $isAdmin;
+    @endphp
+
     <div class="hazard-detail">
         <a class="hazard-back text-link" href="{{ route($isOwner ? 'hazards.mine' : 'hazards.index') }}">&larr; Kembali ke daftar</a>
 
@@ -14,13 +36,19 @@
                 <h1>{{ $report->title }}</h1>
                 <p>{{ $report->location }}</p>
                 <div class="hazard-badges">
-                    <span class="badge {{ $report->statusBadge($hasPendingResolution) }}" dusk="report-resolution-status">{{ $report->statusLabel($hasPendingResolution) }}</span>
+                    <span class="badge {{ $report->statusBadge($showPendingBadge) }}" dusk="report-resolution-status">{{ $report->statusLabel($showPendingBadge) }}</span>
                     <span class="badge {{ $report->riskBadge() }}">Risiko {{ $report->riskLabel() }}</span>
                     @if ($report->trashed())
                         <span class="badge gray">Diarsipkan</span>
                     @endif
                 </div>
             </div>
+
+            @if ($nextStatuses !== [] && ! $showStatusForm)
+                @can('updateStatus', $report)
+                    <a class="btn primary" href="{{ route('hazards.show', [$report, 'ubah-status' => 1]) }}#ubah-status">Ubah Status</a>
+                @endcan
+            @endif
 
             @if ($canSubmitResolution)
                 <a class="btn primary" dusk="open-resolution" id="open-resolution" href="{{ route('hazards.resolutions.create', $report) }}">
@@ -38,14 +66,52 @@
             </div>
         @endif
 
+        @if ($nextStatuses !== [] && $showStatusForm)
+            @can('updateStatus', $report)
+                <section class="panel hazard-panel" id="ubah-status" aria-labelledby="ubah-status-title">
+                    <h2 id="ubah-status-title">Ubah Status</h2>
+                    <form action="{{ route('hazards.status.update', $report) }}" method="POST">
+                        @csrf
+                        @method('PATCH')
+
+                        <div class="form-grid">
+                            <label class="full">
+                                Status Baru *
+                                <select name="status" required @error('status') aria-invalid="true" aria-describedby="status-error" @enderror>
+                                    <option value="">Pilih status</option>
+                                    @foreach ($nextStatuses as $nextStatus)
+                                        <option value="{{ $nextStatus }}" @selected(old('status') === $nextStatus)>
+                                            {{ \App\Models\HazardReport::STATUS_LABELS[$nextStatus] }}
+                                        </option>
+                                    @endforeach
+                                </select>
+                                @error('status')
+                                    <small id="status-error" class="field-error">{{ $message }}</small>
+                                @enderror
+                            </label>
+                        </div>
+
+                        <div class="form-actions">
+                            <a class="btn" href="{{ route('hazards.show', $report) }}">Batal</a>
+                            <button class="btn primary" type="submit">Simpan</button>
+                        </div>
+                    </form>
+                </section>
+            @endcan
+        @endif
+
         <div class="hazard-columns">
             <div class="hazard-stack">
                 @if ($report->resolutions->isNotEmpty())
                     <section class="panel hazard-panel" aria-labelledby="resolutions-title">
                         <h2 id="resolutions-title">Pengajuan Penyelesaian</h2>
                         @foreach ($report->resolutions as $resolution)
+                            @php
+                                $isPending = $resolution->status === \App\Models\HazardResolution::STATUS_PENDING;
+                                $isApproved = $resolution->status === \App\Models\HazardResolution::STATUS_ACCEPTED;
+                            @endphp
                             <article class="hazard-resolution" id="pengajuan-{{ $resolution->id }}" dusk="resolution-{{ $resolution->id }}">
-                                <span class="badge {{ $resolution->statusBadge() }}">{{ $resolution->statusLabel() }}</span>
+                                <span class="badge {{ $resolution->statusBadge() }}">{{ $isApproved ? 'Disetujui' : $resolution->statusLabel() }}</span>
                                 <dl class="hazard-facts">
                                     <div><dt>Penyelesai</dt><dd>{{ $resolution->submitter?->name ?? '—' }}</dd></div>
                                     <div><dt>Departemen penyelesai</dt><dd>{{ $resolution->department?->name ?? '—' }}</dd></div>
@@ -53,9 +119,6 @@
                                 </dl>
                                 @if (filled($resolution->description))
                                     <p class="hazard-copy">{{ $resolution->description }}</p>
-                                @endif
-                                @if ($resolution->review_notes)
-                                    <p class="hazard-copy">Catatan HSE{{ $resolution->reviewer ? ' ('.$resolution->reviewer->name.')' : '' }}: {{ $resolution->review_notes }}</p>
                                 @endif
                                 @if ($resolution->photos->isNotEmpty())
                                     <h3>Bukti perbaikan</h3>
@@ -67,6 +130,25 @@
                                             </a>
                                         @endforeach
                                     </div>
+                                @endif
+
+                                @if (! $isPending)
+                                    <dl class="hazard-facts">
+                                        <div><dt>Admin pemeriksa</dt><dd>{{ $resolution->reviewer?->name ?? '—' }}</dd></div>
+                                        <div><dt>Waktu verifikasi</dt><dd>{{ \App\Support\IdFormat::dateTime($resolution->reviewed_at) }}</dd></div>
+                                        <div class="hazard-review-notes"><dt>Alasan verifikasi</dt><dd>{{ $resolution->review_notes ?? '—' }}</dd></div>
+                                    </dl>
+                                @elseif ($canVerifyResolution)
+                                    @if ($verificationTarget === $resolution)
+                                        @include('hazards.verify-resolution', ['resolution' => $resolution])
+                                    @else
+                                        <div class="hazard-verification">
+                                            <a class="btn primary" dusk="verify-resolution-{{ $resolution->id }}"
+                                                href="{{ route('hazards.show', [$report, 'verifikasi' => $resolution->id]) }}#pengajuan-{{ $resolution->id }}">
+                                                Verifikasi
+                                            </a>
+                                        </div>
+                                    @endif
                                 @endif
                             </article>
                         @endforeach
@@ -105,7 +187,7 @@
                         <div><dt>PIC perbaikan</dt><dd>{{ $report->repairDepartment?->name ?? 'Belum ditetapkan' }}</dd></div>
                         <div><dt>Ditangani oleh</dt><dd>{{ $report->repairPic?->name ?? 'Belum diambil' }}</dd></div>
                         @if ($isAdmin)
-                            <div><dt>Admin penanggung jawab</dt><dd>{{ $report->assignedAdmin?->name ?? '—' }}</dd></div>
+                            <div><dt>Admin penanggung jawab</dt><dd>{{ $report->assignedAdmin?->name ?? 'Belum ada penanggap' }}</dd></div>
                             <div>
                                 <dt>Diverifikasi oleh</dt>
                                 <dd>{{ $report->verifier?->name ?? '—' }}@if ($report->verified_at) <span class="hazard-muted">· {{ \App\Support\IdFormat::dateTime($report->verified_at) }}</span>@endif</dd>

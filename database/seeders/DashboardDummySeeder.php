@@ -13,6 +13,7 @@ use App\Models\SapTarget;
 use App\Models\Shift;
 use App\Models\User;
 use App\Models\WorkArea;
+use App\Services\NikCodeService;
 use App\Services\SapCalculationService;
 use Carbon\Carbon;
 use Illuminate\Database\Seeder;
@@ -24,7 +25,7 @@ class DashboardDummySeeder extends Seeder
 {
     private const DUMMY_PREFIX = 'dash-dummy-';
 
-    public function run(): void
+    public function run(NikCodeService $nikCodes): void
     {
         if (! app()->environment('local', 'testing')) {
             throw new \RuntimeException('DashboardDummySeeder hanya boleh dijalankan di environment local/testing.');
@@ -35,7 +36,7 @@ class DashboardDummySeeder extends Seeder
             $this->call(DemoSeeder::class);
         }
 
-        DB::transaction(function () {
+        DB::transaction(function () use ($nikCodes) {
             $now = Carbon::now();
             $periodDate = $now->copy()->startOfMonth()->format('Y-m-01');
 
@@ -68,18 +69,18 @@ class DashboardDummySeeder extends Seeder
             ]);
 
             // Tambah 2 karyawan tambahan agar leaderboard Admin lebih lengkap
-            $extraUsers = $this->ensureExtraDemoEmployees($hseDept->id, $opsDept->id);
+            $extraUsers = $this->ensureExtraDemoEmployees($hseDept->id, $opsDept->id, $nikCodes);
             $allEmployees = collect([$hseUser, $karyawanUser])->merge($extraUsers)->values();
 
             // Bersihkan data dummy sebelumnya agar idempotent (aman dijalankan ulang)
-            $oldTalkIds = SafetyTalk::where('client_request_id', 'like', self::DUMMY_PREFIX . '%')->pluck('id');
+            $oldTalkIds = SafetyTalk::where('client_request_id', 'like', self::DUMMY_PREFIX.'%')->pluck('id');
             if ($oldTalkIds->isNotEmpty()) {
                 DB::table('safety_talk_attendees')->whereIn('safety_talk_id', $oldTalkIds)->delete();
                 DB::table('safety_talk_reads')->whereIn('safety_talk_id', $oldTalkIds)->delete();
                 SafetyTalk::whereIn('id', $oldTalkIds)->delete();
             }
-            HazardReport::where('client_request_id', 'like', self::DUMMY_PREFIX . '%')->delete();
-            DailyInspection::where('client_request_id', 'like', self::DUMMY_PREFIX . '%')->delete();
+            HazardReport::where('client_request_id', 'like', self::DUMMY_PREFIX.'%')->delete();
+            DailyInspection::where('client_request_id', 'like', self::DUMMY_PREFIX.'%')->delete();
 
             // 1. Seed Laporan Bahaya tersebar di 7 hari terakhir (variasi status & risiko)
             $hazardTemplates = [
@@ -133,7 +134,7 @@ class DashboardDummySeeder extends Seeder
                     $area = $workAreas[$hazardIndex % $workAreas->count()];
 
                     HazardReport::create([
-                        'client_request_id' => self::DUMMY_PREFIX . "hz-{$daysAgo}-{$h}",
+                        'client_request_id' => self::DUMMY_PREFIX."hz-{$daysAgo}-{$h}",
                         'reporter_id' => $reporter->id,
                         'reporter_department_id' => $reporter->department_id,
                         'repair_department_id' => $opsDept->id,
@@ -157,7 +158,7 @@ class DashboardDummySeeder extends Seeder
                     $status = ($daysAgo > 1) ? 'reviewed' : 'submitted';
 
                     DailyInspection::create([
-                        'client_request_id' => self::DUMMY_PREFIX . "ins-{$daysAgo}-{$ins}",
+                        'client_request_id' => self::DUMMY_PREFIX."ins-{$daysAgo}-{$ins}",
                         'inspector_id' => $inspector->id,
                         'department_id' => $inspector->department_id,
                         'work_area_id' => $area->id,
@@ -175,7 +176,7 @@ class DashboardDummySeeder extends Seeder
                     $creator = ($talkIndex % 2 === 0) ? $hseUser : $admin;
 
                     $talk = SafetyTalk::create([
-                        'client_request_id' => self::DUMMY_PREFIX . "st-{$daysAgo}-{$t}",
+                        'client_request_id' => self::DUMMY_PREFIX."st-{$daysAgo}-{$t}",
                         'created_by' => $creator->id,
                         'department_id' => $hseDept->id,
                         'topic' => $topic,
@@ -316,7 +317,7 @@ class DashboardDummySeeder extends Seeder
      *
      * @return array<int, User>
      */
-    private function ensureExtraDemoEmployees(int $hseDeptId, int $opsDeptId): array
+    private function ensureExtraDemoEmployees(int $hseDeptId, int $opsDeptId, NikCodeService $nikCodes): array
     {
         $statusTable = Schema::hasTable('status_karyawan') ? 'status_karyawan' : 'employment_statuses';
         $nikTable = Schema::hasTable('nik') ? 'nik' : 'employee_registry';
@@ -324,16 +325,22 @@ class DashboardDummySeeder extends Seeder
             ?? DB::table($statusTable)->value('id');
 
         $specs = [
-            ['DUMMY-HSE-01', 'Rina Safitri (HSE)', 'rina_hse', $hseDeptId],
-            ['DUMMY-OPS-02', 'Andi Pratama (OPS)', 'andi_ops', $opsDeptId],
+            ['Rina Safitri (HSE)', 'rina_hse', $hseDeptId],
+            ['Andi Pratama (OPS)', 'andi_ops', $opsDeptId],
         ];
 
         $users = [];
-        foreach ($specs as [$nik, $name, $username, $deptId]) {
-            $regId = DB::table($nikTable)->where('nik', $nik)->value('id');
+        foreach ($specs as [$name, $username, $deptId]) {
+            $existingUser = User::where('username', $username)->first();
+            if ($existingUser) {
+                $users[] = $existingUser;
+
+                continue;
+            }
+            $regId = DB::table($nikTable)->where('full_name', $name)->value('id');
             if (! $regId) {
                 $regId = DB::table($nikTable)->insertGetId([
-                    'nik' => $nik,
+                    'nik' => $nikCodes->next('EMP'),
                     'full_name' => $name,
                     'department_id' => $deptId,
                     'employment_status_id' => $permanentId,
@@ -350,7 +357,7 @@ class DashboardDummySeeder extends Seeder
                     'department_id' => $deptId,
                     'name' => $name,
                     'username' => $username,
-                    'email' => $username . '@safetrack.test',
+                    'email' => $username.'@safetrack.test',
                     'password' => Hash::make('DemoOnly!2026'),
                     'role' => 'employee',
                     'is_active' => true,

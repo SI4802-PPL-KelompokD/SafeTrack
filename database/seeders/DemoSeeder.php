@@ -2,86 +2,84 @@
 
 namespace Database\Seeders;
 
+use App\Services\NikCodeService;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Schema;
 
 class DemoSeeder extends Seeder
 {
-    public function run(): void
+    public function run(NikCodeService $nikCodes): void
     {
         if (! app()->environment('local', 'testing')) {
             throw new \RuntimeException('Demo hanya local/testing.');
         }
 
-        DB::transaction(function () {
+        DB::transaction(function () use ($nikCodes) {
             $this->call(MasterDataSeeder::class);
 
             $insert = function ($table, $key, $values) {
                 $id = DB::table($table)->where($key)->value('id');
+
                 return $id ?: DB::table($table)->insertGetId($key + $values + ['created_at' => now(), 'updated_at' => now()]);
             };
 
             $hse = $insert('departments', ['code' => 'HSE'], ['name' => 'HSE', 'is_hse' => true]);
             $ops = $insert('departments', ['code' => 'OPS'], ['name' => 'Operasional', 'is_hse' => false]);
 
-            $statusTable = \Illuminate\Support\Facades\Schema::hasTable('status_karyawan') ? 'status_karyawan' : 'employment_statuses';
-            $nikTable = \Illuminate\Support\Facades\Schema::hasTable('nik') ? 'nik' : 'employee_registry';
-            $areaTable = \Illuminate\Support\Facades\Schema::hasTable('area_kerja') ? 'area_kerja' : 'work_areas';
-            $shiftTable = \Illuminate\Support\Facades\Schema::hasTable('shift') ? 'shift' : 'shifts';
+            $statusTable = Schema::hasTable('status_karyawan') ? 'status_karyawan' : 'employment_statuses';
+            $nikTable = Schema::hasTable('nik') ? 'nik' : 'employee_registry';
+            $areaTable = Schema::hasTable('area_kerja') ? 'area_kerja' : 'work_areas';
+            $shiftTable = Schema::hasTable('shift') ? 'shift' : 'shifts';
 
             $permanent = DB::table($statusTable)->where('code', 'permanent')->value('id');
             $contract = DB::table($statusTable)->where('code', 'contract')->value('id');
 
             foreach ([
-                ['DEMO001', 'Admin Utama', 'super_admin', $hse, 'admin'],
-                ['DEMO002', 'Petugas HSE', 'employee', $hse, 'hse'],
-                ['DEMO003', 'Karyawan Demo', 'employee', $ops, 'karyawan'],
-            ] as [$nik, $name, $role, $dept, $username]) {
-                $reg = $insert($nikTable, ['nik' => $nik], [
+                ['Admin Utama', 'super_admin', $hse, 'admin'],
+                ['Petugas HSE', 'employee', $hse, 'hse'],
+                ['Karyawan Demo', 'employee', $ops, 'karyawan'],
+            ] as [$name, $role, $dept, $username]) {
+                if (DB::table('users')->where('username', $username)->where('email', $username.'@safetrack.test')->exists()) {
+                    continue;
+                }
+                $reg = DB::table($nikTable)->insertGetId([
+                    'nik' => $nikCodes->next($role === 'super_admin' ? 'ADMIN' : 'EMP'),
                     'full_name' => $name,
                     'department_id' => $dept,
                     'employment_status_id' => $permanent,
                     'is_active' => true,
+                    'created_at' => now(),
+                    'updated_at' => now(),
                 ]);
+                DB::table('users')->insert([
+                    'employee_registry_id' => $reg,
+                    'department_id' => $dept,
+                    'name' => $name,
+                    'username' => $username,
+                    'email' => $username.'@safetrack.test',
+                    'password' => Hash::make('DemoOnly!2026'),
+                    'role' => $role,
+                    'is_active' => true,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+            }
 
-                $user = DB::table('users')->where('employee_registry_id', $reg)->first();
-                if (! $user) {
-                    DB::table('users')->insert([
-                        'employee_registry_id' => $reg,
-                        'department_id' => $dept,
-                        'name' => $name,
-                        'username' => $username,
-                        'email' => $username . '@safetrack.test',
-                        'password' => Hash::make('DemoOnly!2026'),
-                        'role' => $role,
+            foreach ([['Calon Karyawan Tetap', $permanent], ['Calon Karyawan Kontrak', $contract]] as [$name, $employmentStatus]) {
+                if (! DB::table($nikTable)->where('full_name', $name)->exists()) {
+                    DB::table($nikTable)->insert([
+                        'nik' => $nikCodes->next('EMP'),
+                        'full_name' => $name,
+                        'department_id' => $ops,
+                        'employment_status_id' => $employmentStatus,
                         'is_active' => true,
                         'created_at' => now(),
                         'updated_at' => now(),
                     ]);
                 }
             }
-
-            DB::table('users')->where('username', 'hse')->where('email', 'hse@safetrack.test')->update([
-                'role' => 'employee',
-                'department_id' => $hse,
-                'updated_at' => now(),
-            ]);
-
-            // NIK contoh yang BELUM punya akun untuk pengujian registrasi
-            $insert($nikTable, ['nik' => 'DEMO004'], [
-                'full_name' => 'Calon Karyawan Tetap',
-                'department_id' => $ops,
-                'employment_status_id' => $permanent,
-                'is_active' => true,
-            ]);
-
-            $insert($nikTable, ['nik' => 'DEMO005'], [
-                'full_name' => 'Calon Karyawan Kontrak',
-                'department_id' => $ops,
-                'employment_status_id' => $contract,
-                'is_active' => true,
-            ]);
 
             $this->call(WorkAreaSeeder::class);
             $area = DB::table($areaTable)->where('name', 'PIT/Front Loading')->value('id');
