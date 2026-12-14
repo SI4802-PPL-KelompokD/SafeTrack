@@ -14,4 +14,48 @@ class DailyInspection extends Model
     {
         return $this->hasMany(InspectionAnswer::class);
     }
+
+    public function inspector()
+    {
+        return $this->belongsTo(User::class, 'inspector_id');
+    }
+
+    public function department()
+    {
+        return $this->belongsTo(Department::class, 'department_id');
+    }
+
+    public function workArea()
+    {
+        return $this->belongsTo(WorkArea::class, 'work_area_id');
+    }
+
+    public const STATUS_LABELS = [
+        'submitted' => 'Menunggu Review',
+        'reviewed' => 'Direview',
+        'closed' => 'Selesai',
+    ];
+
+    protected function casts(): array
+    {
+        return [
+            'inspection_date' => 'date',
+            'reviewed_at' => 'datetime',
+        ];
+    }
+
+    public function reviewer()
+    {
+        return $this->belongsTo(User::class, 'reviewed_by');
+    }
+
+    public function statusLabel(): string
+    {
+        return self::STATUS_LABELS[$this->status] ?? $this->status;
+    }
+
+    public function shift()
+    {
+        return $this->belongsTo(Shift::class, 'shift_id');
+    }
 }

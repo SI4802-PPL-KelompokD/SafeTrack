@@ -17,10 +17,6 @@ class AuthController extends Controller
     public function showLoginForm(): View|RedirectResponse
     {
         if (Auth::check()) {
-            $user = Auth::user();
-            if (in_array($user->role, ['super_admin', 'admin'], true)) {
-                return redirect()->route('shifts.index');
-            }
             return redirect()->route('dashboard');
         }
 
@@ -69,18 +65,36 @@ class AuthController extends Controller
                 ]);
         }
 
+        abort_unless($user->can('access-application'), 403, 'Akses ditolak.');
+
         // 3. Mulai sesi pengguna
         Auth::login($user, $request->boolean('remember'));
         $request->session()->regenerate();
 
-        // 4. Arahkan pengguna sesuai dengan role masing-masing
-        if ($user->role === 'employee') {
-            return redirect()->route('dashboard')
-                ->with('success', 'Selamat datang di SafeTrack, ' . $user->name . '.');
+        // 4. Semua role (Karyawan maupun Admin) diarahkan ke halaman Ringkasan
+        return redirect()->route('dashboard')
+            ->with('success', 'Selamat datang di SafeTrack, '.$user->name.'.');
+    }
+
+    public function demoLogin(Request $request, string $account): RedirectResponse
+    {
+        abort_unless(config('app.demo_login') === true, 404);
+
+        if (Auth::check()) {
+            return redirect()->route('dashboard');
         }
 
-        return redirect()->route('shifts.index')
-            ->with('success', 'Selamat datang di SafeTrack, ' . $user->name . '.');
+        $email = match ($account) {
+            'karyawan' => 'karyawan@safetrack.test',
+            'admin' => 'admin@safetrack.test',
+            default => abort(404),
+        };
+        $user = User::where('email', $email)->firstOrFail();
+        abort_unless($user->can('access-application'), 403);
+        Auth::login($user);
+        $request->session()->regenerate();
+
+        return redirect()->route('dashboard');
     }
 
     /**

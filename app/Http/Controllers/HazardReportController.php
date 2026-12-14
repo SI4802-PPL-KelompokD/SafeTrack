@@ -9,6 +9,12 @@ use App\Models\HazardCategory;
 use App\Models\HazardReport;
 use App\Models\WorkArea;
 use App\Services\HazardReportService;
+use App\Http\Requests\DeleteHazardReportRequest;
+use App\Http\Requests\UpdateHazardStatusRequest;
+use App\Models\HazardResolution;
+use App\Services\AuditLogger;
+use App\Services\UpdateHazardStatus;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -18,6 +24,7 @@ use Illuminate\Support\Str;
 
 /**
  * PBI-13 — Laporan Saya, Daftar Pelaporan, Detail Laporan, dan Buat Laporan.
+ * PBI-14/16 — Ubah status, hapus, dan pulihkan laporan (dari main).
  */
 class HazardReportController extends Controller
 {
@@ -106,14 +113,114 @@ class HazardReportController extends Controller
             'resolutions' => fn ($q) => $q->latest('submitted_at')->latest('id'),
             'resolutions.photos',
             'resolutions.submitter:id,name',
+            'resolutions.department:id,name',
             'resolutions.reviewer:id,name',
         ]);
+
+        $resolutionAccess = Gate::inspect('submitResolution', $hazardReport);
+        $canSubmitResolution = $resolutionAccess->allowed();
 
         return view('hazards.show', [
             'report' => $hazardReport,
             'isAdmin' => $request->user()->isAdmin(),
             'isOwner' => $hazardReport->reporter_id === $request->user()->id,
+            'canSubmitResolution' => $canSubmitResolution,
+            'openResolution' => $canSubmitResolution && $request->boolean('pengajuan'),
+            'resolutionDepartment' => $canSubmitResolution ? $request->user()->department : null,
+            'resolutionDenialMessage' => $resolutionAccess->message(),
+            'hasPendingResolution' => $hazardReport->resolutions->contains('status', HazardResolution::STATUS_PENDING),
         ]);
+    }
+
+    public function updateStatus(
+        UpdateHazardStatusRequest $request,
+        HazardReport $hazardReport,
+        UpdateHazardStatus $updateHazardStatus,
+    ): RedirectResponse {
+        $updateHazardStatus->handle(
+            $hazardReport,
+            $request->user(),
+            $request->validated('status'),
+        );
+
+        return redirect()->route('hazards.show', $hazardReport)
+            ->with('success', 'Status laporan berhasil diperbarui.');
+    }
+
+    /** PBI-16 — Menghapus (soft delete) laporan bahaya. */
+    public function destroy(
+        DeleteHazardReportRequest $request,
+        HazardReport $hazardReport,
+        AuditLogger $auditLogger
+    ): RedirectResponse {
+        DB::transaction(function () use ($request, $hazardReport, $auditLogger) {
+            // Menyimpan data laporan sebelum dihapus.
+            $before = $hazardReport->toArray();
+
+            // Menyimpan informasi penghapusan.
+            $hazardReport->deleted_by = $request->user()->id;
+            $hazardReport->deletion_reason = $request->validated('deletion_reason');
+            $hazardReport->save();
+
+            // Melakukan soft delete.
+            $hazardReport->delete();
+
+            // Mengambil data laporan setelah soft delete.
+            $after = HazardReport::withTrashed()
+                ->find($hazardReport->id)
+                ->toArray();
+
+            // Mencatat aktivitas penghapusan ke audit log.
+            $auditLogger->log(
+                $request->user(),
+                'arsip',
+                $hazardReport,
+                $before,
+                $after
+            );
+        });
+
+        return redirect()
+            ->route('hazards.index')
+            ->with('success', 'Laporan bahaya berhasil dihapus.');
+    }
+
+    /** PBI-16 — Memulihkan laporan bahaya dari arsip. */
+    public function restore(
+        Request $request,
+        HazardReport $hazardReport,
+        AuditLogger $auditLogger
+    ): RedirectResponse {
+        // Memastikan laporan memang sudah terhapus.
+        if (! $hazardReport->trashed()) {
+            abort(404);
+        }
+
+        DB::transaction(function () use ($request, $hazardReport, $auditLogger) {
+            // Menyimpan data laporan sebelum dipulihkan.
+            $before = $hazardReport->toArray();
+
+            // Memulihkan laporan.
+            $hazardReport->restore();
+
+            // Mengosongkan informasi penghapusan.
+            $hazardReport->deleted_by = null;
+            $hazardReport->deletion_reason = null;
+            $hazardReport->save();
+
+            // Mencatat aktivitas pemulihan ke audit log.
+            $auditLogger->log(
+                $request->user(),
+                'pulihkan',
+                $hazardReport,
+                $before,
+                $hazardReport->fresh()->toArray()
+            );
+        });
+
+        return redirect()
+            ->route('hazards.index')
+            ->with('success', 'Laporan bahaya berhasil dipulihkan.');
     }
 
     private function baseQuery()
@@ -122,7 +229,8 @@ class HazardReportController extends Controller
             'reporter:id,name',
             'reporterDepartment:id,name',
             'repairPic:id,name',
-        ]);
+            'repairDepartment:id,name',
+        ])->withCount('photos')->withExists('pendingResolutions as has_pending_resolution');
     }
 
     private function viewData(Request $request, $reports, string $mode, bool $archive): array

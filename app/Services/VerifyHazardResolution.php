@@ -1,0 +1,52 @@
+<?php
+
+namespace App\Services;
+
+use App\Events\HazardResolutionVerified;
+use App\Models\HazardReport;
+use App\Models\HazardResolution;
+use App\Models\User;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\ValidationException;
+use RuntimeException;
+
+class VerifyHazardResolution
+{
+    public function __construct(private HazardClaimService $claimService) {}
+
+    public function handle(HazardReport $report, HazardResolution $resolution, User $actor, string $decision, string $reviewNotes): void
+    {
+        DB::transaction(function () use ($report, $resolution, $actor, $decision, $reviewNotes): void {
+            $report = HazardReport::query()->lockForUpdate()->findOrFail($report->id);
+            Gate::forUser($actor)->authorize('verifyResolution', $report);
+
+            $resolution = $report->resolutions()->lockForUpdate()->findOrFail($resolution->id);
+
+            if ($resolution->status !== HazardResolution::STATUS_PENDING) {
+                throw ValidationException::withMessages(['resolution' => 'Pengajuan penyelesaian ini sudah diverifikasi.']);
+            }
+
+            $this->claimService->claim($report->id, $actor);
+
+            $saved = $resolution->update([
+                'status' => $decision,
+                'review_notes' => $reviewNotes,
+                'reviewed_by' => $actor->id,
+                'reviewed_at' => now(),
+            ]);
+
+            if (! $saved) {
+                throw new RuntimeException('Hasil verifikasi penyelesaian gagal disimpan.');
+            }
+
+            event(new HazardResolutionVerified(
+                $report->id,
+                $resolution->id,
+                $report->reporter_id,
+                $resolution->submitted_by,
+                $decision,
+            ));
+        }, 3);
+    }
+}

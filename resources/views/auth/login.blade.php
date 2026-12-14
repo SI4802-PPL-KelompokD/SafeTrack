@@ -375,6 +375,7 @@
             }
         }
     </style>
+    @include('partials.favicon')
 </head>
 <body>
 
@@ -478,8 +479,10 @@
 
             <!-- Sublinks: Akun demonstrasi & Lupa password -->
             <div class="form-sublinks">
-                <span class="demo-hint-text">Akun demonstrasi</span>
-                <a href="#" class="link-forgot-pass" onclick="alert('Silakan hubungi tim Admin/HSE untuk reset password akun lokal.')">Lupa password?</a>
+                @if (config('app.demo_login') === true)
+                    <span class="demo-hint-text">Akun demonstrasi</span>
+                @endif
+                <a href="{{ route('password.request') }}" class="link-forgot-pass">Lupa password?</a>
             </div>
 
             <!-- Submit Button -->
@@ -489,6 +492,7 @@
             </button>
         </form>
 
+        @if (config('app.demo_login') === true)
         <!-- Demo Divider -->
         <div class="demo-divider">
             <span>atau jelajahi dengan akun demo</span>
@@ -509,15 +513,17 @@
                 <span>Admin / HSE</span>
             </button>
         </div>
+        @endif
 
         <!-- Footer Link -->
         <div class="register-footer-text">
-            Belum punya akun? <a href="#">Daftar akun</a>
+            Belum punya akun? <a href="{{ route('register') }}">Daftar akun</a>
         </div>
     </div>
 
 </div>
 
+@if (config('app.demo_login') === true)
 <script>
     function fillDemo(type) {
         var loginInput = document.getElementById('login');
@@ -533,6 +539,8 @@
         loginInput.focus();
     }
 </script>
+@endif
 
 </body>
 </html>
+

@@ -32,7 +32,9 @@ return new class extends Migration
     public function up(): void
     {
         foreach ($this->tableRenames as $currentName => $erdName) {
-            Schema::rename($currentName, $erdName);
+            if (Schema::hasTable($currentName)) {
+                Schema::rename($currentName, $erdName);
+            }
         }
 
         Schema::create('status_company', function (Blueprint $table) {
@@ -106,7 +108,10 @@ return new class extends Migration
         Schema::dropIfExists('status_company');
 
         foreach (array_reverse($this->tableRenames, true) as $currentName => $erdName) {
-            Schema::rename($erdName, $currentName);
+            // Sama seperti up(): hanya rename tabel yang memang ada (mis. companies sudah tidak dibuat lagi).
+            if (Schema::hasTable($erdName)) {
+                Schema::rename($erdName, $currentName);
+            }
         }
     }
 };
