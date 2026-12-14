@@ -44,11 +44,6 @@ class DailyInspection extends Model
         ];
     }
 
-    public function department()
-    {
-        return $this->belongsTo(Department::class, 'department_id');
-    }
-
     public function reviewer()
     {
         return $this->belongsTo(User::class, 'reviewed_by');
