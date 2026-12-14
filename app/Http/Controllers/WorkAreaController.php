@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Controllers\Concerns\RecordsMasterDataAudit;
 use App\Models\Department;
 use App\Models\HazardCategory;
 use App\Models\Shift;
@@ -9,12 +10,13 @@ use App\Models\WorkArea;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
 class WorkAreaController extends Controller
 {
+    use RecordsMasterDataAudit;
+
     public function index(Request $request): View
     {
         $workAreas = WorkArea::query()
@@ -62,7 +64,7 @@ class WorkAreaController extends Controller
 
             return $workArea;
         });
-        $this->audit($request, 'work_area.created', $workArea, null, $workArea->toArray());
+        $this->audit('work_area.created', $workArea);
 
         return redirect()->route('admin.work-areas.index')->with('success', 'Area kerja berhasil ditambahkan.');
     }
@@ -87,7 +89,7 @@ class WorkAreaController extends Controller
         $before = $workArea->toArray();
         $validated = $this->validateWorkArea($request, $workArea);
         $workArea->update($validated);
-        $this->audit($request, 'work_area.updated', $workArea, $before, $workArea->fresh()->toArray());
+        $this->audit('work_area.updated', $workArea, $before);
 
         return back()->with('success', 'Area kerja berhasil diperbarui.');
     }
@@ -97,7 +99,7 @@ class WorkAreaController extends Controller
         $request->validate(['is_active' => ['required', 'boolean']]);
         $before = $workArea->toArray();
         $workArea->update(['is_active' => $request->boolean('is_active')]);
-        $this->audit($request, 'work_area.status_changed', $workArea, $before, $workArea->fresh()->toArray());
+        $this->audit('work_area.status_changed', $workArea, $before);
 
         return back()->with('success', 'Status area kerja berhasil diperbarui.');
     }
@@ -120,22 +122,6 @@ class WorkAreaController extends Controller
             'questions.size' => 'Tiga pertanyaan awal wajib diisi.',
             'questions.*.required' => 'Semua pertanyaan awal wajib diisi.',
             'questions.*.distinct' => 'Pertanyaan awal tidak boleh sama.',
-        ]);
-    }
-
-    private function audit(Request $request, string $action, WorkArea $workArea, ?array $before, array $after): void
-    {
-        DB::table('audit_logs')->insert([
-            'actor_id' => $request->user()->id,
-            'action' => $action,
-            'entity_type' => WorkArea::class,
-            'entity_id' => $workArea->id,
-            'before_values' => $before ? json_encode($before) : null,
-            'after_values' => json_encode([...$after, 'admin_name' => $request->user()->name]),
-            'ip_address' => $request->ip(),
-            'user_agent' => Str::limit((string) $request->userAgent(), 1000),
-            'created_at' => now(),
-            'updated_at' => now(),
         ]);
     }
 }
