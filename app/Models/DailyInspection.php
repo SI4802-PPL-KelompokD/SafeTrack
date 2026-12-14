@@ -20,6 +20,11 @@ class DailyInspection extends Model
         return $this->belongsTo(User::class, 'inspector_id');
     }
 
+    public function department()
+    {
+        return $this->belongsTo(Department::class, 'department_id');
+    }
+
     public function workArea()
     {
         return $this->belongsTo(WorkArea::class, 'work_area_id');
