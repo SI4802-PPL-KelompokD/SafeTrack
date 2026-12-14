@@ -3,14 +3,17 @@
 namespace Tests\Feature;
 
 use App\Models\User;
-use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\TestWith;
 use Tests\TestCase;
 
 class UserRoleManagementTest extends TestCase
 {
-    use DatabaseTransactions;
+    use RefreshDatabase;
 
+    #[Group('TS06-11')]
+    #[Group('TC06-18')]
     public function test_super_admin_can_list_promote_and_demote_accounts(): void
     {
         $superAdmin = User::factory()->create(['role' => 'super_admin']);
@@ -37,6 +40,8 @@ class UserRoleManagementTest extends TestCase
 
     #[TestWith(['employee'])]
     #[TestWith(['admin'])]
+    #[Group('TS06-11')]
+    #[Group('TC06-18')]
     public function test_only_super_admin_can_open_role_management_or_change_roles(string $role): void
     {
         $actor = User::factory()->create(['role' => $role]);
@@ -49,6 +54,8 @@ class UserRoleManagementTest extends TestCase
         $this->assertDatabaseMissing('audit_logs', ['action' => 'update_role', 'entity_type' => 'user', 'entity_id' => $employee->id]);
     }
 
+    #[Group('TS06-11')]
+    #[Group('TC06-18')]
     public function test_super_admin_role_cannot_be_assigned_or_changed_here(): void
     {
         $superAdmin = User::factory()->create(['role' => 'super_admin']);

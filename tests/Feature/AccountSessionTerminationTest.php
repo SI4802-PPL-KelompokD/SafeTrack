@@ -6,8 +6,10 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use PHPUnit\Framework\Attributes\Group;
 use Tests\TestCase;
 
+#[Group('ST-8-Integration')]
 class AccountSessionTerminationTest extends TestCase
 {
     use RefreshDatabase;
@@ -19,6 +21,8 @@ class AccountSessionTerminationTest extends TestCase
         config(['session.driver' => 'database', 'session.table' => 'user_sessions']);
     }
 
+    #[Group('TS06-07')]
+    #[Group('TC06-13')]
     public function test_tc06_13_inactive_account_redirects_to_login_and_records_session_end(): void
     {
         $this->freezeTime();
@@ -34,6 +38,8 @@ class AccountSessionTerminationTest extends TestCase
         $this->assertEndedSession($sessionId, $user);
     }
 
+    #[Group('TS06-07')]
+    #[Group('TC06-14')]
     public function test_tc06_14_soft_deleted_account_redirects_to_login_and_records_session_end(): void
     {
         $this->freezeTime();
@@ -49,6 +55,8 @@ class AccountSessionTerminationTest extends TestCase
         $this->assertEndedSession($sessionId, $user);
     }
 
+    #[Group('TS06-07')]
+    #[Group('TC06-13')]
     public function test_inactive_account_ends_other_active_sessions_without_changing_other_users_or_history(): void
     {
         $this->freezeTime();
@@ -72,6 +80,8 @@ class AccountSessionTerminationTest extends TestCase
         $this->assertDatabaseHas('user_sessions', ['id' => 'historical', 'logout_at' => now()->subDay()->toDateTimeString()]);
     }
 
+    #[Group('TS06-07')]
+    #[Group('TC06-13')]
     public function test_replaying_ended_session_after_reactivation_keeps_user_logged_out_and_preserves_audit(): void
     {
         $this->freezeTime();
@@ -89,6 +99,8 @@ class AccountSessionTerminationTest extends TestCase
         $this->assertEndedSession($sessionId, $user);
     }
 
+    #[Group('TS06-07')]
+    #[Group('TC06-13')]
     public function test_active_account_keeps_session_and_normal_logout_still_removes_it(): void
     {
         $user = User::factory()->create(['role' => 'employee']);

@@ -106,7 +106,11 @@ abstract class DuskTestCase extends BaseTestCase
 
         $edge = $usingCustomDuskEnv && config('dusk.browser') === 'edge';
         $capabilities = $edge ? DesiredCapabilities::microsoftEdge() : DesiredCapabilities::chrome();
-        $capabilities->setCapability($edge ? 'ms:edgeOptions' : 'goog:chromeOptions', ['args' => $arguments, 'prefs' => $this->additionalBrowserPreferences]);
+        $browserOptions = ['args' => $arguments];
+        if ($this->additionalBrowserPreferences !== []) {
+            $browserOptions['prefs'] = $this->additionalBrowserPreferences;
+        }
+        $capabilities->setCapability($edge ? 'ms:edgeOptions' : 'goog:chromeOptions', $browserOptions);
         $capabilities->setCapability('pageLoadStrategy', 'eager');
 
         $driverUrl = $usingCustomDuskEnv

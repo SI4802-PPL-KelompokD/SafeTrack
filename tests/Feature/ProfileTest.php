@@ -104,8 +104,8 @@ class ProfileTest extends TestCase
      */
     public function test_duplicate_email_is_rejected(): void
     {
-        $user = User::where('username', 'admin')->first();
-        $otherUser = User::where('username', 'hse')->first();
+        $user = User::where('username', 'admin')->firstOrFail();
+        $otherUser = User::where('username', 'hse')->firstOrFail();
 
         $response = $this->actingAs($user)->put('/profile', [
             'name' => 'Admin Gagal Email',
@@ -113,7 +113,11 @@ class ProfileTest extends TestCase
         ]);
 
         $response->assertSessionHasErrors(['email' => 'Email sudah digunakan.']);
-        $this->assertNotSame('Admin Gagal Email', $user->fresh()->name);
+        $this->assertDatabaseHas('users', [
+            'id' => $user->id,
+            'name' => $user->name,
+            'email' => $user->email,
+        ]);
     }
 
     /**
