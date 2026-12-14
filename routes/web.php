@@ -133,11 +133,6 @@ Route::middleware(['auth', 'active'])->group(function () {
             Route::resource('departments', DepartmentController::class)->only(['index', 'store', 'update']);
             Route::patch('departments/{department}/toggle-status', [DepartmentController::class, 'toggleStatus'])
                 ->name('departments.toggle-status');
-<<<<<<< Updated upstream
-
-            // Work Areas & Inspection Questions (Data Master)
-=======
->>>>>>> Stashed changes
             Route::resource('work-areas', WorkAreaController::class)->only(['index', 'store', 'show', 'update']);
             Route::patch('work-areas/{workArea}/toggle-status', [WorkAreaController::class, 'toggleStatus'])
                 ->name('work-areas.toggle-status');
