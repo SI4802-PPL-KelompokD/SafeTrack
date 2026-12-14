@@ -307,8 +307,8 @@ class Pbi13HazardResolutionTest extends TestCase
         $pendingReport = HazardReport::factory()->open()->create();
         $openReport = HazardReport::factory()->open()->create();
         $this->submit($employee, $pendingReport, 'bukti.jpg');
-        $pendingLink = 'dusk="report-detail-'.$pendingReport->id.'"';
-        $openLink = 'dusk="report-detail-'.$openReport->id.'"';
+        $pendingLink = 'href="'.route('hazards.show', $pendingReport).'"';
+        $openLink = 'href="'.route('hazards.show', $openReport).'"';
 
         $this->get(route('hazards.index', ['status' => HazardReport::STATUS_PENDING]))
             ->assertOk()

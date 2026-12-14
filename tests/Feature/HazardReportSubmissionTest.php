@@ -7,7 +7,7 @@ use App\Models\HazardReport;
 use App\Models\User;
 use App\Models\WorkArea;
 use App\Services\AuditLogger;
-use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Foundation\Testing\DatabaseTruncation;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -19,13 +19,15 @@ use Tests\TestCase;
  */
 class HazardReportSubmissionTest extends TestCase
 {
-    use RefreshDatabase;
+    use DatabaseTruncation;
 
     /** PNG 1x1 valid, agar tes tidak bergantung pada ekstensi GD. */
     private const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
     private User $admin;
+
     private User $alice;
+
     private int $categoryId;
 
     protected function setUp(): void
