@@ -55,7 +55,7 @@ class PenggunaManagementTest extends TestCase
         $response->assertSee('Akun aktif');
         $response->assertSee('Departemen');
         $response->assertSee('Karyawan Demo');
-        $response->assertSee('DEMO003');
+        $response->assertSee('EMP-002');
     }
 
     public function test_administrator_accounts_are_excluded_from_employee_list_and_counts(): void
@@ -109,17 +109,13 @@ class PenggunaManagementTest extends TestCase
         $this->assertFalse($this->employeeUser->employeeRegistry->fresh()->is_active);
     }
 
-    public function test_delete_response_counts_only_remaining_employees(): void
+    public function test_status_switch_keeps_employee_in_list_without_soft_deleting(): void
     {
-        $response = $this->actingAs($this->adminUser)
-            ->deleteJson(route('admin.pengguna.destroy', $this->employeeUser), [
-                'deletion_reason' => 'Karyawan sudah tidak bekerja di perusahaan.',
-            ]);
-
-        $response->assertOk()
-            ->assertJsonPath('stats.totalUsers', 1)
-            ->assertJsonPath('stats.activeUsers', 1);
-        $this->assertSoftDeleted($this->employeeUser);
+        $this->actingAs($this->adminUser)
+            ->patchJson(route('admin.pengguna.status', $this->employeeUser), ['is_active' => false])
+            ->assertOk()->assertJsonPath('is_active', false);
+        $this->assertNotSoftDeleted($this->employeeUser);
+        $this->get(route('admin.pengguna.index'))->assertOk()->assertSee($this->employeeUser->name);
     }
 
     /**
@@ -157,7 +153,7 @@ class PenggunaManagementTest extends TestCase
 
         // 2. Cari berdasarkan NIK
         $resNik = $this->actingAs($this->adminUser)
-            ->get(route('admin.pengguna.index', ['search' => 'DEMO002']));
+            ->get(route('admin.pengguna.index', ['search' => 'EMP-001']));
         $resNik->assertStatus(200);
         $resNik->assertSee('Petugas HSE');
         $resNik->assertDontSee('Karyawan Demo');
@@ -287,62 +283,33 @@ class PenggunaManagementTest extends TestCase
         $this->assertTrue($this->adminUser->fresh()->is_active);
     }
 
-    /**
-     * Admin dapat menghapus (soft delete) akun pengguna dengan mencatat alasan dan pelaku.
-     */
-    public function test_admin_can_soft_delete_user_with_reason(): void
+    public function test_admin_can_deactivate_and_reactivate_same_employee_without_deletion_metadata(): void
     {
-        $reason = 'Karyawan telah mengundurkan diri (resign) per akhir bulan.';
-
-        $response = $this->actingAs($this->adminUser)
-            ->delete(route('admin.pengguna.destroy', $this->employeeUser), [
-                'deletion_reason' => $reason,
-            ]);
-
-        $response->assertRedirect();
-        $response->assertSessionHas('success', 'Akun karyawan berhasil dihapus.');
-
-        $this->assertSoftDeleted('users', [
-            'id' => $this->employeeUser->id,
-            'deleted_by' => $this->adminUser->id,
-            'deletion_reason' => $reason,
-            'is_active' => false,
-        ]);
-
-        // NIK di tabel nik tidak terhapus (tetap tercatat)
-        $this->assertDatabaseHas('nik', [
-            'id' => $this->employeeUser->employee_registry_id,
-            'nik' => 'DEMO003',
-        ]);
+        foreach ([false, true] as $active) {
+            $this->actingAs($this->adminUser)
+                ->patchJson(route('admin.pengguna.status', $this->employeeUser), ['is_active' => $active])
+                ->assertOk()->assertJsonPath('is_active', $active);
+            $this->assertSame($active, $this->employeeUser->fresh()->is_active);
+            $this->assertNotSoftDeleted($this->employeeUser);
+            $this->assertNull($this->employeeUser->fresh()->deleted_by);
+            $this->assertNull($this->employeeUser->fresh()->deletion_reason);
+        }
     }
 
-    /**
-     * Soft delete akun tanpa alasan ditolak oleh validasi (UC-33 alternatif 5').
-     */
-    public function test_soft_delete_without_reason_is_rejected(): void
+    public function test_status_switch_requires_boolean_status(): void
     {
-        $response = $this->actingAs($this->adminUser)
-            ->delete(route('admin.pengguna.destroy', $this->employeeUser), [
-                'deletion_reason' => '',
-            ]);
-
-        $response->assertSessionHasErrors('deletion_reason');
-        $this->assertNotSoftDeleted('users', ['id' => $this->employeeUser->id]);
+        $this->actingAs($this->adminUser)
+            ->patchJson(route('admin.pengguna.status', $this->employeeUser), ['is_active' => 'invalid'])
+            ->assertUnprocessable()->assertJsonValidationErrors('is_active');
+        $this->assertTrue($this->employeeUser->fresh()->is_active);
     }
 
-    /**
-     * Admin tidak boleh menghapus akunnya sendiri.
-     */
-    public function test_admin_cannot_delete_own_account(): void
+    public function test_admin_cannot_switch_own_account_status(): void
     {
-        $response = $this->actingAs($this->adminUser)
-            ->delete(route('admin.pengguna.destroy', $this->adminUser), [
-                'deletion_reason' => 'Mencoba menghapus diri sendiri.',
-            ]);
-
-        $response->assertRedirect();
-        $response->assertSessionHas('error');
-        $this->assertNotSoftDeleted('users', ['id' => $this->adminUser->id]);
+        $this->actingAs($this->adminUser)
+            ->patchJson(route('admin.pengguna.status', $this->adminUser), ['is_active' => false])
+            ->assertUnprocessable()->assertJsonValidationErrors('target');
+        $this->assertTrue($this->adminUser->fresh()->is_active);
     }
 
     /**
@@ -360,7 +327,7 @@ class PenggunaManagementTest extends TestCase
             ->get(route('admin.pengguna.index'));
 
         $response->assertStatus(200);
-        $response->assertDontSee('DEMO003');
+        $response->assertDontSee('user-row-'.$this->employeeUser->id, false);
     }
 
     /**

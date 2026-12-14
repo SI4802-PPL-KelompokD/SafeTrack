@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd" bootstrap="vendor/autoload.php" colors="true">
     <testsuites>
+        <testsuite name="PBI26 Browser">
+            <file>tests/Browser/Pbi26AutomaticNotificationBrowserTest.php</file>
+        </testsuite>
         <testsuite name="PBI9 Browser">
             <file>tests/Browser/Pbi9EmployeeBrowserTest.php</file>
         </testsuite>
@@ -10,6 +13,9 @@
         <testsuite name="PBI14 Browser"><file>tests/Browser/Pbi14HazardStatusBrowserTest.php</file></testsuite>
         <testsuite name="PBI15 Browser">
             <file>tests/Browser/Pbi15HazardResolutionBrowserTest.php</file>
+        </testsuite>
+        <testsuite name="PBI22 Browser">
+            <file>tests/Browser/Pbi22AturanKonversiBrowserTest.php</file>
         </testsuite>
     </testsuites>
     <php>

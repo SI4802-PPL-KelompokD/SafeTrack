@@ -98,7 +98,7 @@ try {
     if (file_exists('bootstrap/cache/config.php')) {
         throw new RuntimeException('Jalankan php artisan config:clear sebelum pengujian.');
     }
-    if (! in_array($options['browser'] ?? 'edge', ['edge', 'chrome'], true)) {
+    if (! in_array($options['browser'] ?? 'chrome', ['edge', 'chrome'], true)) {
         throw new RuntimeException('Pilihan browser yang didukung: edge atau chrome.');
     }
     $source = Dotenv::parse(file_get_contents('.env'));
@@ -136,7 +136,7 @@ try {
         'started_at' => (new DateTimeImmutable('now', new DateTimeZone('Asia/Jakarta')))->format(DATE_ATOM), 'timezone' => 'Asia/Jakarta', 'php' => PHP_VERSION,
         'commit' => commandOutput(['git', 'rev-parse', 'HEAD'], $root),
         'working_tree' => commandOutput(['git', 'status', '--short'], $root),
-        'browser' => $options['browser'] ?? 'edge', 'headless' => isset($options['headless']),
+        'browser' => $options['browser'] ?? 'chrome', 'headless' => isset($options['headless']),
         'filter' => $options['filter'] ?? null,
     ];
     file_put_contents($artifacts.'/metadata.json', json_encode($metadata, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
@@ -196,6 +196,9 @@ try {
     }
     $totals = ['passed' => 0, 'failed' => 0, 'skipped' => 0];
     $caseRows = [];
+    $suiteCounts = [];
+    $coverage = [];
+    $assertions = 0;
     foreach (['feature', 'browser'] as $suite) {
         if (! is_file($artifacts.'/'.$suite.'.xml')) {
             continue;
@@ -207,11 +210,29 @@ try {
 
             continue;
         }
+        $suiteCounts[$suite] = ['tests' => 0, 'passed' => 0, 'failed' => 0, 'skipped' => 0, 'errors' => 0, 'assertions' => 0];
         foreach ($xml->xpath('//testcase') as $test) {
             $status = isset($test->failure) || isset($test->error) ? 'failed' : (isset($test->skipped) ? 'skipped' : 'passed');
             $totals[$status]++;
+            $suiteCounts[$suite]['tests']++;
+            $suiteCounts[$suite][$status]++;
+            $suiteCounts[$suite]['errors'] += isset($test->error) ? 1 : 0;
+            $suiteCounts[$suite]['assertions'] += (int) $test['assertions'];
+            $assertions += (int) $test['assertions'];
+            if (preg_match('/tc(\d+)_(\d+)_/', (string) $test['name'], $matches)) {
+                $coverage['TC'.$matches[1].'-'.$matches[2]][$suite] = ($coverage['TC'.$matches[1].'-'.$matches[2]][$suite] ?? 0) + 1;
+            }
             $caseRows[] = '| '.$suite.' | '.str_replace('|', '/', (string) $test['name']).' | '.$status.' | '.(string) $test['time'].' |';
         }
+    }
+    ksort($coverage);
+    $suiteRows = [];
+    foreach ($suiteCounts as $suite => $counts) {
+        $suiteRows[] = '| '.$suite.' | '.$counts['tests'].' | '.$counts['passed'].' | '.$counts['failed'].' | '.$counts['errors'].' | '.$counts['skipped'].' | '.$counts['assertions'].' |';
+    }
+    $coverageRows = [];
+    foreach ($coverage as $id => $counts) {
+        $coverageRows[] = '| '.$id.' | '.($counts['feature'] ?? 0).' | '.($counts['browser'] ?? 0).' |';
     }
     $sha = $metadata['commit'] ?? 'Tidak tersedia';
     $report = "# Hasil pengujian PBI-{$pbi}\n\n| Informasi | Hasil |\n|---|---|\n"
@@ -220,10 +241,15 @@ try {
         .'| SHA commit yang diuji | `'.$sha."` + perubahan lokal pada source.patch/source-sha256.json |\n"
         ."| Bukti | Screenshot, source halaman, log, metadata dan JUnit XML dalam folder ini |\n\n"
         ."## Perintah\n\n```text\n".implode("\n", $commands)."\n```\n\n"
+        ."## Ringkasan suite\n\n| Suite | Eksekusi | Passed | Failed | Error | Skipped | Assertion |\n|---|---|---|---|---|---|---|\n".implode("\n", $suiteRows)."\n\n"
+        ."## Pemetaan testcase Jira\n\n| Testcase | PHPUnit | Dusk |\n|---|---|---|\n".implode("\n", $coverageRows)."\n\n"
         ."## Kasus\n\n| Suite | Kasus | Hasil | Detik |\n|---|---|---|---|\n".implode("\n", $caseRows)."\n";
     if (isset($metadata)) {
         $metadata['finished_at'] = (new DateTimeImmutable('now', new DateTimeZone('Asia/Jakarta')))->format(DATE_ATOM);
         $metadata['counts'] = $totals;
+        $metadata['suites'] = $suiteCounts;
+        $metadata['assertions'] = $assertions;
+        $metadata['jira_coverage'] = $coverage;
         $metadata['exit_code'] = $exitCode;
         file_put_contents($artifacts.'/metadata.json', json_encode($metadata, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
     }
@@ -234,7 +260,7 @@ try {
         $name = basename($screenshot);
         $gallery .= '<details><summary>'.$escape($name).'</summary><a href="screenshots/'.rawurlencode($name).'"><img loading="lazy" src="screenshots/'.rawurlencode($name).'" alt="'.$escape($name).'"></a></details>';
     }
-    $html = '<!doctype html><html lang="id"><meta charset="utf-8"><title>Hasil PBI-9</title><style>body{font:16px system-ui;max-width:1200px;margin:32px auto;padding:0 20px;color:#102b46}table{border-collapse:collapse;width:100%}td,th{border:1px solid #ccd5df;padding:10px;text-align:left}details{margin:12px 0;border:1px solid #ccd5df;padding:12px}summary{cursor:pointer;overflow-wrap:anywhere}img{max-width:100%;height:auto}code,pre{overflow-wrap:anywhere;white-space:pre-wrap}</style><h1>Hasil pengujian PBI-9</h1><table><tr><th>Informasi</th><th>Hasil</th></tr><tr><td>Status eksekusi</td><td>'.($exitCode === 0 ? 'Selesai' : 'Gagal / perlu diperiksa').'</td></tr><tr><td>Passed</td><td>'.$totals['passed'].'</td></tr><tr><td>Failed</td><td>'.$totals['failed'].'</td></tr><tr><td>Skipped/pending</td><td>'.$totals['skipped'].'</td></tr><tr><td>SHA commit</td><td><code>'.$escape($sha).'</code> + perubahan lokal pada source.patch/source-sha256.json</td></tr></table><h2>Perintah pengujian</h2><pre>'.$escape(implode("\n", $commands)).'</pre><p><a href="report.md">Hasil setiap kasus</a> | <a href="metadata.json">Metadata</a> | <a href="browser.xml">JUnit browser</a> | <a href="feature.xml">JUnit feature</a></p><h2>Bukti screenshot</h2>'.$gallery.'</html>';
+    $html = '<!doctype html><html lang="id"><meta charset="utf-8"><title>Hasil PBI-9</title><style>body{font:16px system-ui;max-width:1200px;margin:32px auto;padding:0 20px;color:#102b46}table{border-collapse:collapse;width:100%}td,th{border:1px solid #ccd5df;padding:10px;text-align:left}details{margin:12px 0;border:1px solid #ccd5df;padding:12px}summary{cursor:pointer;overflow-wrap:anywhere}img{max-width:100%;height:auto}code,pre{overflow-wrap:anywhere;white-space:pre-wrap}</style><h1>Hasil pengujian PBI-9</h1><table><tr><th>Informasi</th><th>Hasil</th></tr><tr><td>Status eksekusi</td><td>'.($exitCode === 0 ? 'Selesai' : 'Gagal / perlu diperiksa').'</td></tr><tr><td>Passed</td><td>'.$totals['passed'].'</td></tr><tr><td>Failed</td><td>'.$totals['failed'].'</td></tr><tr><td>Skipped/pending</td><td>'.$totals['skipped'].'</td></tr><tr><td>SHA commit</td><td><code>'.$escape($sha).'</code> + perubahan lokal pada source.patch/source-sha256.json</td></tr><tr><td>Assertion</td><td>'.$assertions.'</td></tr></table><h2>Perintah pengujian</h2><pre>'.$escape(implode("\n", $commands)).'</pre><p><a href="report.md">Hasil setiap kasus</a> | <a href="metadata.json">Metadata</a> | <a href="browser.xml">JUnit browser</a> | <a href="feature.xml">JUnit feature</a></p><h2>Bukti screenshot</h2>'.$gallery.'</html>';
     file_put_contents($artifacts.'/report.html', str_replace('PBI-9', 'PBI-'.$pbi, $html));
     file_put_contents($evidenceDirectory.'/latest.txt', $relativeArtifacts);
     echo PHP_EOL.'Bukti dan laporan: '.$relativeArtifacts.'/report.md'.PHP_EOL;

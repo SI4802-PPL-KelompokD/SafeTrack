@@ -75,53 +75,18 @@ class PenggunaService
         });
     }
 
-    /**
-     * Melakukan soft delete akun pengguna dengan mencatat waktu, pelaku, dan alasan (FR-07 / UC-33).
-     *
-     * @throws ValidationException
-     */
-    public function delete(User $user, string $reason, User $actor): bool
+    public function setStatus(User $user, bool $isActive): void
     {
-        // Aturan: Hanya akun karyawan yang dapat dihapus
-        if ($user->role !== 'employee') {
-            throw ValidationException::withMessages([
-                'deletion_reason' => 'Hanya akun karyawan yang dapat dihapus. Akun Admin tidak dapat dihapus di sini.',
-            ]);
-        }
-
-        $trimmedReason = trim($reason);
-        if ($trimmedReason === '') {
-            throw ValidationException::withMessages([
-                'deletion_reason' => 'Alasan penghapusan akun wajib diisi.',
-            ]);
-        }
-
-        // Aturan keamanan: Admin tidak boleh menghapus akunnya sendiri
-        if ($actor->id === $user->id) {
-            throw ValidationException::withMessages([
-                'deletion_reason' => 'Anda tidak dapat menghapus akun Anda sendiri.',
-            ]);
-        }
-
-        return DB::transaction(function () use ($user, $trimmedReason, $actor) {
-            // Simpan informasi alasan dan admin yang melakukan penghapusan
-            $user->deleted_by = $actor->id;
-            $user->deletion_reason = $trimmedReason;
-            $user->is_active = false;
+        DB::transaction(function () use ($user, $isActive): void {
+            $user->is_active = $isActive;
             $user->save();
-
             if ($user->employeeRegistry) {
-                $user->employeeRegistry->is_active = false;
+                $user->employeeRegistry->is_active = $isActive;
                 $user->employeeRegistry->save();
             }
-
-            // Jalankan SoftDeletes Eloquent
-            $deleted = (bool) $user->delete();
-
-            // Putuskan sesi yang sedang berjalan
-            $this->revokeUserSessions($user);
-
-            return $deleted;
+            if (! $isActive) {
+                $this->revokeUserSessions($user);
+            }
         });
     }
 

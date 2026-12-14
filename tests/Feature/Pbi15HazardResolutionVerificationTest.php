@@ -299,7 +299,7 @@ class Pbi15HazardResolutionVerificationTest extends TestCase
         $this->actingAs($admin)->patch($this->url($resolution), $this->decision($decision))->assertSessionHas('success');
 
         foreach ([$report->reporter, $resolution->submitter] as $recipient) {
-            $notification = $recipient->notifications()->sole();
+            $notification = $recipient->notifications()->where('type', 'resolution_verified')->sole();
             $this->assertMatchesRegularExpression($expectedResult, json_encode($notification->data, JSON_THROW_ON_ERROR));
         }
     }
@@ -309,6 +309,8 @@ class Pbi15HazardResolutionVerificationTest extends TestCase
         $admin = User::factory()->create(['role' => 'admin']);
         $report = HazardReport::factory()->open()->create();
         $resolution = $this->submission($report);
+        $reporterNotificationCount = $report->reporter->notifications()->count();
+        $submitterNotificationCount = $resolution->submitter->notifications()->count();
         Bus::fake([CalculateSapForUserJob::class]);
         Event::fake([HazardResolutionVerified::class]);
         Event::listen('eloquent.updating: '.HazardResolution::class, fn (): bool => false);
@@ -319,8 +321,8 @@ class Pbi15HazardResolutionVerificationTest extends TestCase
         $this->assertSame('open', $report->refresh()->status);
         $this->assertDatabaseMissing('audit_logs', ['entity_type' => 'hazard_report', 'entity_id' => $report->id]);
         $this->assertDatabaseMissing('hazard_history_status', ['hazard_report_id' => $report->id]);
-        $this->assertSame(0, $report->reporter->notifications()->count());
-        $this->assertSame(0, $resolution->submitter->notifications()->count());
+        $this->assertSame($reporterNotificationCount, $report->reporter->notifications()->count());
+        $this->assertSame($submitterNotificationCount, $resolution->submitter->notifications()->count());
         Event::assertNotDispatched(HazardResolutionVerified::class);
         Bus::assertNotDispatched(CalculateSapForUserJob::class);
     }

@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\NikCodeService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -22,20 +23,26 @@ class UserRoleController extends Controller
         ]);
     }
 
-    public function update(Request $request, User $user, AuditLogger $auditLogger): RedirectResponse
+    public function update(Request $request, User $user, AuditLogger $auditLogger, NikCodeService $nikCodes): RedirectResponse
     {
         $validated = $request->validate([
             'role' => ['required', 'string', Rule::in(array_keys(self::ROLES))],
         ]);
 
-        DB::transaction(function () use ($user, $request, $validated, $auditLogger): void {
+        DB::transaction(function () use ($user, $request, $validated, $auditLogger, $nikCodes): void {
             $account = User::query()->whereIn('role', array_keys(self::ROLES))->lockForUpdate()->findOrFail($user->id);
             $previousRole = $account->role;
             $account->role = $validated['role'];
 
             if ($account->isDirty('role')) {
+                $registry = $account->employeeRegistry()->lockForUpdate()->first();
+                $previousNik = $registry?->nik;
+                if ($registry) {
+                    $registry->nik = $nikCodes->next($account->role === 'admin' ? 'ADMIN' : 'EMP');
+                    $registry->save();
+                }
                 $account->save();
-                $auditLogger->log($request->user(), 'update_role', $account, ['role' => $previousRole], ['role' => $account->role]);
+                $auditLogger->log($request->user(), 'update_role', $account, ['role' => $previousRole, 'nik' => $previousNik], ['role' => $account->role, 'nik' => $registry?->nik]);
             }
         });
 

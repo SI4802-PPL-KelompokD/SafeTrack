@@ -18,8 +18,10 @@ use App\Http\Controllers\PasswordResetController;
 use App\Http\Controllers\PenggunaController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\RegisterController;
+use App\Http\Controllers\RewardNonHseController;
 use App\Http\Controllers\SapController;
 use App\Http\Controllers\ShiftController;
+use App\Http\Controllers\TargetHseController;
 use App\Http\Controllers\UserRoleController;
 use App\Http\Controllers\WorkAreaController;
 use App\Http\Middleware\RequireAdminActionIdentity;
@@ -129,6 +131,16 @@ Route::middleware(['auth', 'active'])->group(function () {
         // PBI-23: Perhitungan ulang SAP khusus admin
         Route::post('/sap/recalculate', [SapController::class, 'recalculate'])
             ->name('sap.recalculate');
+
+        Route::prefix('sap/aturan-konversi')->name('sap.aturan-konversi.')->group(function () {
+            Route::view('/', 'sap.aturan-konversi.index')->name('index');
+            Route::apiResource('reward', RewardNonHseController::class)
+                ->where(['reward' => '[0-9]+']);
+            Route::apiResource('target-hse', TargetHseController::class)
+                ->parameters(['target-hse' => 'targetHse'])
+                ->where(['targetHse' => '[0-9]+']);
+        });
+
         // PBI-16 Penghapusan dan pemulihan laporan bahaya.
         Route::delete('/laporan-bahaya/{hazardReport}', [HazardReportController::class, 'destroy'])
             ->name('hazards.destroy');
@@ -156,8 +168,14 @@ Route::middleware(['auth', 'active'])->group(function () {
 
             // Pengguna Management
             Route::get('pengguna', [PenggunaController::class, 'index'])->name('pengguna.index');
+            Route::post('pengguna', [PenggunaController::class, 'store'])->name('pengguna.store');
+            Route::get('pengguna/export/all', [PenggunaController::class, 'exportAll'])->name('pengguna.export.all');
+            Route::post('pengguna/export/selected', [PenggunaController::class, 'exportSelected'])->name('pengguna.export.selected');
+            Route::post('pengguna/import/preview', [PenggunaController::class, 'previewImport'])->name('pengguna.import.preview');
+            Route::post('pengguna/import/confirm', [PenggunaController::class, 'confirmImport'])->name('pengguna.import.confirm');
+            Route::delete('pengguna/import', [PenggunaController::class, 'cancelImport'])->name('pengguna.import.cancel');
+            Route::patch('pengguna/{pengguna}/status', [PenggunaController::class, 'status'])->name('pengguna.status');
             Route::put('pengguna/{pengguna}', [PenggunaController::class, 'update'])->name('pengguna.update');
-            Route::delete('pengguna/{pengguna}', [PenggunaController::class, 'destroy'])->name('pengguna.destroy');
             Route::post('pengguna/{pengguna}/reset-password', [PenggunaController::class, 'resetPassword'])->name('pengguna.reset-password');
 
             // PBI-28: Export Data ke Excel (.xlsx)
@@ -165,12 +183,11 @@ Route::middleware(['auth', 'active'])->group(function () {
             Route::post('exports/download', [DataExportController::class, 'download'])->name('exports.download');
         });
 
-        Route::prefix('admin')->name('admin.')->middleware(RequireAdminActionIdentity::class)->group(function () {
-            // Departments (Data Master)
+        // Departemen, Area Kerja & Pertanyaan Inspeksi: tanpa form identitas/alasan admin, audit memakai akun Admin yang login.
+        Route::prefix('admin')->name('admin.')->group(function () {
             Route::resource('departments', DepartmentController::class)->only(['index', 'store', 'update']);
             Route::patch('departments/{department}/toggle-status', [DepartmentController::class, 'toggleStatus'])
                 ->name('departments.toggle-status');
-
         });
 
         // Area Kerja & Pertanyaan Inspeksi: konfirmasi tanpa isian, audit memakai akun Admin yang login.
