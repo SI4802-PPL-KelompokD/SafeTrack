@@ -8,11 +8,12 @@ use App\Models\HazardResolution;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Str;
 use Throwable;
 
 class AutomaticNotificationService
 {
+    public function __construct(private readonly AutomaticNotificationDelivery $delivery) {}
+
     /** @param array<string, mixed> $context */
     public function schedule(string $type, int $entityId, array $context = []): void
     {
@@ -41,29 +42,56 @@ class AutomaticNotificationService
         $resolution = in_array($type, ['resolution_submitted', 'resolution_verified'], true)
             ? HazardResolution::findOrFail($entityId) : null;
         $report = HazardReport::findOrFail($resolution?->hazard_report_id ?? $entityId);
-        $title = match ($type) {
-            'hazard_created' => 'Laporan bahaya baru',
-            'hazard_status_changed' => 'Status laporan diperbarui',
-            'resolution_submitted' => 'Pengajuan penyelesaian baru',
-            'resolution_verified' => 'Hasil verifikasi penyelesaian',
+        $content = $this->resolveHazardContent($type, $report, $context);
+        $recipientIds = $this->resolveHazardRecipients($type, $report, $resolution);
+        $url = route('hazards.show', $report).($resolution ? '#pengajuan-'.$resolution->id : '');
+
+        $this->delivery->store($recipientIds, $type, $entityId, [
+            'title' => $content['title'],
+            'message' => $content['message'],
+            'url' => $url,
+            'context' => [
+                'hazard_report_id' => $report->id,
+                ...$context,
+            ],
+        ]);
+    }
+
+    /**
+     * @param  array<string, mixed>  $context
+     * @return array{title: string, message: string}
+     */
+    private function resolveHazardContent(string $type, HazardReport $report, array $context): array
+    {
+        return match ($type) {
+            'hazard_created' => [
+                'title' => 'Laporan bahaya menunggu verifikasi',
+                'message' => 'Laporan bahaya baru: '.$report->title.'.',
+            ],
+            'hazard_status_changed' => [
+                'title' => 'Status laporan diperbarui',
+                'message' => 'Status laporan '.$report->title.' berubah menjadi '.(HazardReport::STATUS_LABELS[$context['status']] ?? $context['status']).'.',
+            ],
+            'resolution_submitted' => [
+                'title' => 'Pengajuan penyelesaian baru',
+                'message' => 'Pengajuan penyelesaian untuk laporan '.$report->title.' menunggu verifikasi.',
+            ],
+            'resolution_verified' => [
+                'title' => 'Hasil verifikasi penyelesaian',
+                'message' => 'Pengajuan penyelesaian laporan '.$report->title.' dinyatakan '.($context['decision'] === HazardResolution::STATUS_ACCEPTED ? 'Valid (Disetujui)' : 'Tidak Valid (Ditolak)').'.',
+            ],
         };
-        $message = match ($type) {
-            'hazard_created' => 'Laporan bahaya baru: '.$report->title.'.',
-            'hazard_status_changed' => 'Status laporan '.$report->title.' berubah menjadi '.(HazardReport::STATUS_LABELS[$context['status']] ?? $context['status']).'.',
-            'resolution_submitted' => 'Pengajuan penyelesaian untuk laporan '.$report->title.' menunggu verifikasi.',
-            'resolution_verified' => 'Pengajuan penyelesaian laporan '.$report->title.' dinyatakan '.($context['decision'] === HazardResolution::STATUS_ACCEPTED ? 'Valid (Disetujui)' : 'Tidak Valid (Ditolak)').'.',
-        };
-        $recipientIds = match ($type) {
-            'hazard_created' => $this->administrators(),
+    }
+
+    /** @return list<int> */
+    private function resolveHazardRecipients(string $type, HazardReport $report, ?HazardResolution $resolution): array
+    {
+        return match ($type) {
+            'hazard_created' => array_values(array_diff($this->administrators(), [$report->reporter_id])),
             'hazard_status_changed' => [$report->reporter_id],
             'resolution_submitted' => [$report->reporter_id, ...$this->administrators()],
             'resolution_verified' => [$report->reporter_id, $resolution->submitted_by],
         };
-        $url = route('hazards.show', $report).($resolution ? '#pengajuan-'.$resolution->id : '');
-        $this->store($recipientIds, $type, $entityId, $title, $message, $url, [
-            'hazard_report_id' => $report->id,
-            ...$context,
-        ]);
     }
 
     /** @return list<int> */
@@ -84,58 +112,24 @@ class AutomaticNotificationService
 
                 $recipients = $finding->pic_id !== null
                     ? [(int) $finding->pic_id]
-                    : User::query()->where('is_active', true)->where('role', 'employee')
-                        ->where('department_id', $inspection->department_id)->pluck('id')->all();
-                $this->store($recipients, 'inspection_follow_up', $finding->id,
-                    'Tindak lanjut temuan inspeksi',
-                    'Temuan inspeksi perlu ditindaklanjuti: '.$finding->description,
-                    route('daily-inspections.index'), [
+                    : $this->departmentEmployees((int) $inspection->department_id);
+                $this->delivery->store($recipients, 'inspection_follow_up', $finding->id, [
+                    'title' => 'Tindak lanjut temuan inspeksi',
+                    'message' => 'Temuan inspeksi perlu ditindaklanjuti: '.$finding->description,
+                    'url' => route('daily-inspections.index'),
+                    'context' => [
                         'daily_inspection_id' => $inspection->id,
                         'inspection_finding_id' => $finding->id,
-                    ]);
+                    ],
+                ]);
             }
         }
     }
 
-    /**
-     * @param  list<int>  $recipientIds
-     * @param  array<string, mixed>  $context
-     */
-    private function store(array $recipientIds, string $type, int $entityId, string $title, string $message, string $url, array $context): void
+    /** @return list<int> */
+    private function departmentEmployees(int $departmentId): array
     {
-        $recipients = User::query()->where('is_active', true)->whereIn('id', array_unique($recipientIds))->get();
-        $missing = array_diff(array_unique($recipientIds), $recipients->modelKeys());
-        if ($recipients->isEmpty() || $missing !== []) {
-            Log::warning('Penerima notifikasi otomatis tidak ditemukan.', [
-                'notification_type' => $type,
-                'related_entity_id' => $entityId,
-                'missing_recipient_ids' => array_values($missing),
-            ]);
-        }
-
-        foreach ($recipients as $recipient) {
-            try {
-                $recipient->notifications()->create([
-                    'id' => (string) Str::uuid(),
-                    'type' => $type,
-                    'data' => [
-                        'title' => $title,
-                        'message' => $message,
-                        'notification_type' => $type,
-                        'related_entity_id' => $entityId,
-                        'url' => $url,
-                        ...$context,
-                    ],
-                    'read_at' => null,
-                ]);
-            } catch (Throwable $exception) {
-                Log::error('Penyimpanan notifikasi otomatis gagal.', [
-                    'notification_type' => $type,
-                    'related_entity_id' => $entityId,
-                    'recipient_id' => $recipient->id,
-                    'reason' => $exception->getMessage(),
-                ]);
-            }
-        }
+        return User::query()->where('is_active', true)->where('role', 'employee')
+            ->where('department_id', $departmentId)->pluck('id')->all();
     }
 }

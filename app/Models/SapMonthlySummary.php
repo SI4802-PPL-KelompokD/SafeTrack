@@ -2,12 +2,37 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class SapMonthlySummary extends Model
 {
+    /**
+     * Kolom hitungan dan poin pada history_sap yang bertipe integer.
+     *
+     * @var list<string>
+     */
+    private const INTEGER_COLUMNS = [
+        'hazard_count',
+        'inspection_count',
+        'resolution_count',
+        'safety_talk_count',
+        'total_points',
+    ];
+
+    /**
+     * Kolom penanda status pada history_sap yang bertipe boolean.
+     *
+     * @var list<string>
+     */
+    private const BOOLEAN_COLUMNS = [
+        'is_hse_snapshot',
+        'target_met',
+        'reward_eligible',
+    ];
+
     protected $table = 'history_sap';
 
     protected $guarded = ['id'];
@@ -19,15 +44,9 @@ class SapMonthlySummary extends Model
     {
         return [
             'period' => 'date',
-            'is_hse_snapshot' => 'boolean',
-            'hazard_count' => 'integer',
-            'inspection_count' => 'integer',
-            'resolution_count' => 'integer',
-            'safety_talk_count' => 'integer',
-            'total_points' => 'integer',
-            'target_met' => 'boolean',
-            'reward_eligible' => 'boolean',
             'calculated_at' => 'datetime',
+            ...array_fill_keys(self::INTEGER_COLUMNS, 'integer'),
+            ...array_fill_keys(self::BOOLEAN_COLUMNS, 'boolean'),
         ];
     }
 
@@ -53,6 +72,16 @@ class SapMonthlySummary extends Model
             ->orderBy('id');
     }
 
+    public function scopeHseTargetMet(Builder $query): Builder
+    {
+        return $this->filterByAchievementOrConversion($query, 'target_met', true);
+    }
+
+    public function scopeRewardEligible(Builder $query): Builder
+    {
+        return $this->filterByAchievementOrConversion($query, 'reward_eligible', false);
+    }
+
     /**
      * Total kontribusi = hazard + inspeksi + safety talk (sesuai FR-26).
      * Resolusi dan poin SAP tidak ikut karena itu hasil perhitungan PBI-23.
@@ -62,5 +91,16 @@ class SapMonthlySummary extends Model
         return (int) $this->hazard_count
             + (int) $this->inspection_count
             + (int) $this->safety_talk_count;
+    }
+
+    private function filterByAchievementOrConversion(Builder $query, string $flagColumn, bool $isHse): Builder
+    {
+        return $query->where(function (Builder $subQuery) use ($flagColumn, $isHse): void {
+            $subQuery->where($flagColumn, true)
+                ->orWhere(function (Builder $conversionQuery) use ($isHse): void {
+                    $conversionQuery->where('is_hse_snapshot', $isHse)
+                        ->whereHas('conversions');
+                });
+        });
     }
 }

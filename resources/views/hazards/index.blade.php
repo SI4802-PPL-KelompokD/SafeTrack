@@ -2,21 +2,11 @@
 
 @php
     $isMine = $mode === 'mine';
-    $pageTitle = $isMine ? 'Laporan Saya' : 'Daftar Pelaporan';
-    $listRoute = $isMine ? 'hazards.mine' : 'hazards.index';
-    $formAction = route($listRoute);
-    $searchTerm = $filters['q'] ?? '';
-    $filterFields = $isMine ? ['status', 'from', 'to'] : ['status', 'department_id', 'from', 'to'];
-    $activeFilters = collect($filters)->only($filterFields)->filter(fn ($value) => filled($value));
-    $activeFilterCount = $activeFilters->count();
-    $resetFilterUrl = route($listRoute, array_filter(['q' => $searchTerm, 'archive' => $archive ? 1 : null], fn ($value) => filled($value)));
+    $pageTitle = $isMine ? 'Laporan Saya' : 'Laporan Bahaya';
+    $formAction = $isMine ? route('hazards.mine') : route('hazards.index');
 @endphp
 
 @section('title', $pageTitle)
-
-@push('styles')
-    <link rel="stylesheet" href="{{ asset('css/hazard-detail.css') }}">
-@endpush
 
 @section('content')
     <div class="page-head">
@@ -29,17 +19,16 @@
                 @elseif ($isAdmin)
                     Verifikasi laporan dan bukti perbaikan sebelum menutup temuan.
                 @else
-                    Laporan yang belum selesai dan dapat dilihat sesuai hak akses Anda.
+                    Semua laporan terverifikasi dapat dilihat dan ditangani bersama.
                 @endif
             </p>
         </div>
-
-        <a href="{{ route('hazards.create') }}" class="btn btn-primary">
-            + Buat Laporan
-        </a>
+        @can('create', \App\Models\HazardReport::class)
+            <a class="btn btn-primary" href="{{ route('hazards.create') }}">+ Buat laporan</a>
+        @endcan
     </div>
 
-    <section class="panel hazard-list">
+    <section class="panel">
         @if (! $isMine && $isAdmin)
             <div class="tabs">
                 <a class="tab {{ ! $archive ? 'active' : '' }}" href="{{ route('hazards.index') }}">Laporan aktif</a>
@@ -47,83 +36,54 @@
             </div>
         @endif
 
-        <div class="hazard-list-controls">
-            <form method="GET" action="{{ $formAction }}" class="hazard-report-search" role="search" aria-label="Pencarian laporan">
-                @if ($archive)
-                    <input type="hidden" name="archive" value="1">
-                @endif
-                @foreach ($activeFilters as $field => $value)
-                    <input type="hidden" name="{{ $field }}" value="{{ $value }}">
-                @endforeach
-                <input id="q" type="search" name="q" value="{{ $searchTerm }}" placeholder="Cari laporan..." aria-label="Cari laporan">
-                <button type="submit" aria-label="Cari" title="Cari">
-                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
-                        <circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/>
-                    </svg>
-                </button>
-            </form>
-
-            <details class="hazard-filters" @if ($errors->hasAny($filterFields)) open @endif>
-                <summary class="btn hazard-filter-toggle" title="Filter laporan"
-                         aria-label="{{ $activeFilterCount ? 'Filter laporan, '.$activeFilterCount.' aktif' : 'Filter laporan' }}">
-                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true">
-                        <path d="M3 5h18l-7 8v5l-4 2v-7L3 5z"/>
-                    </svg>
-                    @if ($activeFilterCount)
-                        <span class="hazard-filter-count" aria-hidden="true">{{ $activeFilterCount }}</span>
-                    @endif
-                </summary>
-
-                <form method="GET" action="{{ $formAction }}" class="hazard-filter-form" aria-label="Filter laporan">
-                    @if ($archive)
-                        <input type="hidden" name="archive" value="1">
-                    @endif
-                    @if (filled($searchTerm))
-                        <input type="hidden" name="q" value="{{ $searchTerm }}">
-                    @endif
-                    <div class="hazard-filter-fields">
-                        <div class="hazard-filter-field">
-                            <label for="status">Status</label>
-                            <select id="status" name="status">
-                                <option value="">Semua status</option>
-                                @foreach ($statuses as $value => $label)
-                                    <option value="{{ $value }}" @selected(($filters['status'] ?? null) === $value)>{{ $label }}</option>
-                                @endforeach
-                            </select>
-                        </div>
-                        @unless ($isMine)
-                            <div class="hazard-filter-field">
-                                <label for="department_id">Departemen</label>
-                                <select id="department_id" name="department_id">
-                                    <option value="">Semua departemen</option>
-                                    @foreach ($departments as $department)
-                                        <option value="{{ $department->id }}" @selected((string) ($filters['department_id'] ?? '') === (string) $department->id)>{{ $department->name }}</option>
-                                    @endforeach
-                                </select>
-                            </div>
-                        @endunless
-                        <div class="hazard-filter-field">
-                            <label for="from">Dari tanggal</label>
-                            <input id="from" type="date" name="from" value="{{ $filters['from'] ?? '' }}">
-                        </div>
-                        <div class="hazard-filter-field">
-                            <label for="to">Sampai tanggal</label>
-                            <input id="to" type="date" name="to" value="{{ $filters['to'] ?? '' }}">
-                        </div>
-                    </div>
-                    <div class="hazard-filter-actions">
-                        <a class="btn" href="{{ $resetFilterUrl }}">Reset</a>
-                        <button class="btn primary" type="submit">Terapkan</button>
-                    </div>
-                </form>
-            </details>
-        </div>
+        <form method="GET" action="{{ $formAction }}" class="toolbar">
+            @if ($archive)
+                <input type="hidden" name="archive" value="1">
+            @endif
+            <div class="field grow">
+                <label for="q">Cari</label>
+                <input class="input" id="q" type="search" name="q" value="{{ $filters['q'] ?? '' }}" placeholder="Cari laporan...">
+            </div>
+            <div class="field">
+                <label for="status">Status</label>
+                <select class="select" id="status" name="status">
+                    <option value="">Semua status</option>
+                    @foreach ($statuses as $value => $label)
+                        <option value="{{ $value }}" @selected(($filters['status'] ?? null) === $value)>{{ $label }}</option>
+                    @endforeach
+                </select>
+            </div>
+            @unless ($isMine)
+                <div class="field">
+                    <label for="department_id">Departemen</label>
+                    <select class="select" id="department_id" name="department_id">
+                        <option value="">Semua departemen</option>
+                        @foreach ($departments as $department)
+                            <option value="{{ $department->id }}" @selected((string) ($filters['department_id'] ?? '') === (string) $department->id)>{{ $department->name }}</option>
+                        @endforeach
+                    </select>
+                </div>
+            @endunless
+            <div class="field">
+                <label for="from">Dari tanggal</label>
+                <input class="input" id="from" type="date" name="from" value="{{ $filters['from'] ?? '' }}">
+            </div>
+            <div class="field">
+                <label for="to">Sampai tanggal</label>
+                <input class="input" id="to" type="date" name="to" value="{{ $filters['to'] ?? '' }}">
+            </div>
+            <div style="display:flex;gap:8px;">
+                <button class="btn btn-primary" type="submit">Terapkan</button>
+                <a class="btn btn-ghost" href="{{ $archive ? route('hazards.index', ['archive' => 1]) : $formAction }}">Reset</a>
+            </div>
+        </form>
 
         @if ($reports->isEmpty())
             <div class="empty">
                 @if ($isMine)
                     <strong>Anda belum membuat laporan</strong>
                     Laporan bahaya yang Anda kirim akan tampil di sini.
+                    <div style="margin-top:14px;"><a class="btn btn-primary" href="{{ route('hazards.create') }}">+ Buat laporan</a></div>
                 @else
                     <strong>Belum ada laporan</strong>
                     Laporan Hazard Report akan tampil di sini.
@@ -134,15 +94,15 @@
                 <table class="data-table">
                     <thead>
                         <tr>
-                            <th scope="col">Laporan &amp; lokasi</th>
+                            <th>Laporan &amp; lokasi</th>
                             @unless ($isMine)
-                                <th scope="col">Pelapor</th>
+                                <th>Pelapor</th>
                             @endunless
-                            <th scope="col">Risiko</th>
-                            <th scope="col">Penanganan</th>
-                            <th scope="col">Status</th>
-                            <th scope="col">Tanggal</th>
-                            <th scope="col">Aksi</th>
+                            <th>Risiko</th>
+                            <th>Penanganan</th>
+                            <th>Status</th>
+                            <th>Tanggal</th>
+                            <th>Aksi</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -150,9 +110,7 @@
                             <tr>
                                 <td>
                                     <a class="cell-title" href="{{ route('hazards.show', $report) }}">{{ $report->title }}</a>
-                                    <small>{{ $report->code() }} · {{ $report->location }} · {{ $report->photos_count }} foto</small>
-                                    <small>{{ \Illuminate\Support\Str::limit($report->description, 100) }}</small>
-
+                                    <div class="muted">{{ $report->code() }} · {{ $report->location }}</div>
                                     @if ($isAdmin && ! $isMine && $archive)
                                         <small class="muted">Alasan dihapus: {{ $report->deletion_reason }}</small>
                                     @endif
@@ -163,15 +121,10 @@
                                         <div class="muted">{{ $report->reporterDepartment?->name ?? '—' }}</div>
                                     </td>
                                 @endunless
-                                <td><span class="badge {{ $report->riskBadge() }}">{{ $report->riskLabel() }}</span></td>
+                                <td><span class="badge badge-{{ $report->riskBadge() }}">{{ $report->riskLabel() }}</span></td>
+                                <td>{{ $report->repairPic?->name ?? '—' }}</td>
                                 <td>
-                                    {{ $report->repairDepartment?->name ?? 'Belum ditetapkan' }}
-                                    @if ($report->repairPic)
-                                        <small>{{ $report->repairPic->name }}</small>
-                                    @endif
-                                </td>
-                                <td>
-                                    <span class="badge {{ $report->statusBadge($report->has_pending_resolution) }}">{{ $report->statusLabel($report->has_pending_resolution) }}</span>
+                                    <span class="badge badge-{{ $report->statusBadge() }}">{{ $report->statusLabel() }}</span>
                                     @if ($report->status === \App\Models\HazardReport::STATUS_REJECTED && $report->verification_notes)
                                         <div class="muted" style="margin-top:4px;">Alasan: {{ \Illuminate\Support\Str::limit($report->verification_notes, 80) }}</div>
                                     @endif
@@ -218,14 +171,22 @@
             </div>
         @endif
 
-        @if ($reports->total() > 0)
-            <footer class="hazard-list-footer">
-                <span>{{ $reports->total() }} laporan</span>
-                @include('partials.pager', ['paginator' => $reports])
-            </footer>
-        @endif
+        <div class="table-foot">
+            <span>
+                {{ $reports->total() }} laporan
+                @if ($isMine)
+                    · hanya laporan Anda
+                @elseif ($isAdmin)
+                    · {{ $archive ? 'arsip' : 'semua laporan aktif' }}
+                @else
+                    · laporan Anda dan laporan terverifikasi
+                @endif
+            </span>
+            @include('partials.pager', ['paginator' => $reports])
+        </div>
     </section>
 @endsection
+
 @push('modals')
     {{-- Modal Hapus Laporan --}}
     <div class="modal-layer" id="deleteModal" style="display: none;">
@@ -234,17 +195,14 @@
                 <h2 id="deleteModalTitle">Hapus laporan bahaya</h2>
                 <button type="button" aria-label="Tutup modal" onclick="closeDeleteModal()">×</button>
             </header>
-
             <div class="modal-body">
                 <p>
                     Anda akan menghapus laporan:
                     <strong id="deleteReportTitle"></strong>
                 </p>
-
                 <form id="deleteForm" method="POST">
                     @csrf
                     @method('DELETE')
-
                     <div>
                         <label for="deleteReason" style="display: block; font-weight: bold; margin-bottom: 8px;">
                             Alasan penghapusan *
@@ -258,12 +216,10 @@
                             placeholder="Masukkan alasan penghapusan laporan"
                             style="width: 100%; min-height: 90px; padding: 10px; border: 1px solid #ccc; border-radius: 6px; box-sizing: border-box; resize: vertical;"></textarea>
                     </div>
-
                     <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px;">
                         <button type="button" class="btn" dusk="cancel-delete" onclick="closeDeleteModal()">
                             Batal
                         </button>
-
                         <button type="submit" class="btn danger" dusk="confirm-delete">
                             Hapus
                         </button>
@@ -280,24 +236,19 @@
                 <h2 id="restoreModalTitle">Pulihkan laporan bahaya</h2>
                 <button type="button" aria-label="Tutup modal" onclick="closeRestoreModal()">×</button>
             </header>
-
             <div class="modal-body">
                 <p>
                     Anda akan memulihkan laporan:
                     <strong id="restoreReportTitle"></strong>
                 </p>
-
                 <p>Laporan akan kembali ke daftar aktif.</p>
-
                 <form id="restoreForm" method="POST">
                     @csrf
                     @method('PATCH')
-
                     <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px;">
                         <button type="button" class="btn" dusk="cancel-restore" onclick="closeRestoreModal()">
                             Batal
                         </button>
-
                         <button type="submit" class="btn primary" dusk="confirm-restore">
                             Pulihkan
                         </button>

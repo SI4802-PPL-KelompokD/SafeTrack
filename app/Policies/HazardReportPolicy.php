@@ -14,6 +14,12 @@ class HazardReportPolicy
         return (bool) $user->is_active;
     }
 
+    /** Semua pengguna aktif (karyawan maupun admin) boleh membuat laporan bahaya. */
+    public function create(User $user): bool
+    {
+        return (bool) $user->is_active;
+    }
+
     public function updateStatus(User $user, HazardReport $report): Response
     {
         if ($report->trashed()) {

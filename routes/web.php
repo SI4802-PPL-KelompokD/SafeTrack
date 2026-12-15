@@ -19,6 +19,8 @@ use App\Http\Controllers\PenggunaController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\RegisterController;
 use App\Http\Controllers\RewardNonHseController;
+use App\Http\Controllers\SafetyTalkController;
+use App\Http\Controllers\SafetyTalkManagementController;
 use App\Http\Controllers\SapController;
 use App\Http\Controllers\ShiftController;
 use App\Http\Controllers\TargetHseController;
@@ -65,8 +67,10 @@ Route::middleware('guest')->group(function () {
 // Authenticated Routes (UC-03 Logout & Dashboards)
 Route::post('/demo/login/{account}', [AuthController::class, 'demoLogin'])->middleware('throttle:6,1')->name('demo.login');
 
-Route::middleware(['auth', 'active'])->group(function () {
-    Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
+Route::post('/logout', [AuthController::class, 'logout'])
+    ->middleware(['auth', 'active'])->name('logout');
+
+Route::middleware(['auth', 'active', 'can:access-application'])->group(function () {
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::put('/profile', [ProfileController::class, 'update'])->name('profile.update');
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
@@ -122,8 +126,23 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::get('/laporan-bahaya/{hazardReport}/bukti/{photo}', [HazardPhotoController::class, 'resolution'])
         ->withTrashed()->name('hazards.resolution-photos.show');
 
+    // ---- PBI-20: Pencatatan Safety Talk (route statis SEBELUM {safetyTalk}) ----
+    Route::get('/safety-talk', [SafetyTalkController::class, 'index'])->name('safety-talks.index');
+    Route::get('/safety-talk/create', [SafetyTalkController::class, 'create'])->name('safety-talks.create');
+    Route::post('/safety-talk', [SafetyTalkController::class, 'store'])->name('safety-talks.store');
+    Route::get('/safety-talk/{safetyTalk}', [SafetyTalkController::class, 'show'])
+        ->withTrashed()->name('safety-talks.show');
+
     // Admin & Super Admin Only Routes
     Route::middleware('admin')->group(function () {
+        // ---- PBI-21: Verifikasi dan Kelola Safety Talk ----
+        Route::post('/safety-talk/{safetyTalk}/verifikasi', [SafetyTalkManagementController::class, 'verify'])
+            ->name('safety-talks.verify');
+        Route::delete('/safety-talk/{safetyTalk}', [SafetyTalkManagementController::class, 'archive'])
+            ->name('safety-talks.archive');
+        Route::post('/safety-talk/{safetyTalk}/pulihkan', [SafetyTalkManagementController::class, 'restore'])
+            ->withTrashed()->name('safety-talks.restore');
+
         Route::get('/jejak-audit', [HazardAuditController::class, 'index'])->name('audit.index');
         Route::get('/jejak-audit/{id}', [HazardAuditController::class, 'show'])->whereNumber('id')->name('audit.show');
 

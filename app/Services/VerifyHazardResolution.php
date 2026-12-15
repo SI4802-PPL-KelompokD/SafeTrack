@@ -15,8 +15,12 @@ class VerifyHazardResolution
 {
     public function __construct(private HazardClaimService $claimService) {}
 
-    public function handle(HazardReport $report, HazardResolution $resolution, User $actor, string $decision, string $reviewNotes): void
+    /** @param array{decision: string, review_notes: string} $verification */
+    public function handle(HazardReport $report, HazardResolution $resolution, User $actor, array $verification): void
     {
+        $decision = $verification['decision'];
+        $reviewNotes = $verification['review_notes'];
+
         DB::transaction(function () use ($report, $resolution, $actor, $decision, $reviewNotes): void {
             $report = HazardReport::query()->lockForUpdate()->findOrFail($report->id);
             Gate::forUser($actor)->authorize('verifyResolution', $report);
@@ -41,11 +45,11 @@ class VerifyHazardResolution
             }
 
             event(new HazardResolutionVerified(
-                $report->id,
-                $resolution->id,
-                $report->reporter_id,
-                $resolution->submitted_by,
-                $decision,
+                reportId: $report->id,
+                resolutionId: $resolution->id,
+                reporterId: $report->reporter_id,
+                submitterId: $resolution->submitted_by,
+                decision: $decision,
             ));
         }, 3);
     }

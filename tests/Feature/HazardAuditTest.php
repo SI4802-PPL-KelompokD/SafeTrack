@@ -164,6 +164,7 @@ class HazardAuditTest extends TestCase
             'reporter_department_id' => $employee->department_id,
             'repair_department_id' => $department->id,
             'immediate_action' => 'Memasang tanda peringatan.',
+            'risk_level' => 'high',
             'photos' => [UploadedFile::fake()->image('foto.jpg')],
         ])->assertInternalServerError()->assertSee('Aktivitas laporan bahaya gagal disimpan.');
 
