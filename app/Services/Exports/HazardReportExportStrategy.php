@@ -5,8 +5,9 @@ namespace App\Services\Exports;
 use App\Data\ExportFilter;
 use App\Models\HazardReport;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
 
-class HazardReportExportStrategy implements ExportStrategyInterface
+class HazardReportExportStrategy extends AbstractExportStrategy
 {
     public function key(): string
     {
@@ -32,26 +33,30 @@ class HazardReportExportStrategy implements ExportStrategyInterface
     public function query(ExportFilter $filter): Builder
     {
         $query = HazardReport::query();
-
-        if ($start = $filter->startCarbon()) {
-            $query->where('reported_at', '>=', $start);
-        }
-        if ($end = $filter->endCarbon()) {
-            $query->where('reported_at', '<=', $end);
-        }
-        if ($filter->departmentId !== null) {
-            $query->where('reporter_department_id', $filter->departmentId);
-        }
-        if ($filter->status !== null) {
-            $query->where('status', $filter->status);
-        }
+        $this->applyDateRange($query, 'reported_at', $filter);
+        $this->applyDepartment($query, 'reporter_department_id', $filter);
+        $this->applyExactStatus($query, $filter);
 
         return $query;
     }
 
-    public function buildDataset(ExportFilter $filter, string $timestamp): array
+    protected function sheetName(): string
     {
-        $records = $this->query($filter)
+        return 'Hazard Report';
+    }
+
+    protected function headers(): array
+    {
+        return [
+            'No', 'Kode Laporan', 'Tanggal Lapor', 'Judul Temuan', 'Pelapor',
+            'Departemen Pelapor', 'Departemen Perbaikan', 'Kategori',
+            'Area Kerja', 'Lokasi Detail', 'Tingkat Risiko', 'Status',
+        ];
+    }
+
+    protected function fetchRecords(ExportFilter $filter): Collection
+    {
+        return $this->query($filter)
             ->with([
                 'reporter:id,name',
                 'reporterDepartment:id,name',
@@ -62,42 +67,24 @@ class HazardReportExportStrategy implements ExportStrategyInterface
             ->latest('reported_at')
             ->latest('id')
             ->get();
-
-        $rows = [];
-        foreach ($records as $index => $report) {
-            $rows[] = $this->formatRow($index + 1, $report);
-        }
-
-        return [
-            'sheet_name' => 'Hazard Report',
-            'filename' => "safetrack_hazard_reports_{$timestamp}.xlsx",
-            'headers' => [
-                'No', 'Kode Laporan', 'Tanggal Lapor', 'Judul Temuan', 'Pelapor',
-                'Departemen Pelapor', 'Departemen Perbaikan', 'Kategori',
-                'Area Kerja', 'Lokasi Detail', 'Tingkat Risiko', 'Status',
-            ],
-            'rows' => $rows,
-        ];
     }
 
-    /**
-     * @return array<int, mixed>
-     */
-    private function formatRow(int $number, HazardReport $report): array
+    protected function formatRecord(int $number, mixed $record): array
     {
+        /** @var HazardReport $record */
         return [
             $number,
-            $report->code(),
-            optional($report->reported_at)->format('Y-m-d H:i') ?? '-',
-            $report->title ?? '-',
-            $report->reporter?->name ?? '-',
-            $report->reporterDepartment?->name ?? '-',
-            $report->repairDepartment?->name ?? '-',
-            $report->category?->name ?? '-',
-            $report->workArea?->name ?? '-',
-            $report->location ?? '-',
-            $report->riskLabel(),
-            $report->statusLabel(),
+            $record->code(),
+            optional($record->reported_at)->format('Y-m-d H:i') ?? '-',
+            $record->title ?? '-',
+            $record->reporter?->name ?? '-',
+            $record->reporterDepartment?->name ?? '-',
+            $record->repairDepartment?->name ?? '-',
+            $record->category?->name ?? '-',
+            $record->workArea?->name ?? '-',
+            $record->location ?? '-',
+            $record->riskLabel(),
+            $record->statusLabel(),
         ];
     }
 }
