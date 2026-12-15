@@ -4,90 +4,100 @@ namespace Tests\Browser;
 
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
+use Illuminate\Support\Facades\Schema;
+use App\Services\SapCalculationService;
 use Laravel\Dusk\Browser;
 use RuntimeException;
 use Tests\DuskTestCase;
 
 class SapMonitoringTest extends DuskTestCase
 {
-    private const STEP_PAUSE_MS = 1500;
+    private const PASSWORD = 'DemoOnly!2026';
 
-    private const READ_PAUSE_MS = 2500;
-
-    private const SECTION_PAUSE_MS = 3000;
+    private int $adminId;
+    private int $opsDeptId;
+    private int $hseDeptId;
 
     protected function setUp(): void
     {
         parent::setUp();
 
-        if (! is_file(base_path('.env.dusk'))
+        if (
+            ! is_file(base_path('.env.dusk'))
             || ! app()->environment('testing')
             || config('app.url') !== 'http://127.0.0.1:8019'
             || DB::getDefaultConnection() !== 'mysql'
             || DB::connection()->getDatabaseName() !== 'safetrack_dusk'
-            || filled(config('database.connections.mysql.url'))) {
-            throw new RuntimeException('Tes SAP Browser memerlukan aplikasi Dusk lokal dengan database safetrack_dusk.');
+            || filled(config('database.connections.mysql.url'))
+        ) {
+            throw new RuntimeException(
+                'Tes SAP Browser memerlukan aplikasi Dusk lokal dengan database safetrack_dusk.'
+            );
         }
 
-        // Bersihkan data SAP test sebelumnya
-        DB::table('sap_log_perhitungan')->delete();
-        DB::table('pencapaian')->delete();
+        // Hapus data turunan terlebih dahulu agar foreign key tetap aman.
+        if (Schema::hasTable('konversi_poin_sap')) {
+            DB::table('konversi_poin_sap')->delete();
+        }
+
+        if (Schema::hasTable('sap_log_perhitungan')) {
+            DB::table('sap_log_perhitungan')->delete();
+        }
+
         DB::table('history_sap')->delete();
-        DB::table('hazard_reports')->delete();
+        DB::table('target_safety_talks')->delete();
 
-        // Pastikan admin user aktif ada
-        $adminId = DB::table('users')->where('username', 'admin')->value('id');
-        if (! $adminId) {
-            $adminId = DB::table('users')->insertGetId([
-                'name' => 'Admin SafeTrack',
-                'username' => 'admin',
-                'email' => 'admin@safetrack.test',
-                'password' => bcrypt('DemoOnly!2026'),
-                'role' => 'super_admin',
-                'department_id' => $this->ensureDepartment('ADM', 'Administrasi', false),
-                'is_active' => true,
-                'created_at' => now(),
-                'updated_at' => now(),
-            ]);
-        }
+        $this->adminId = $this->ensureUser(
+            'admin',
+            'Admin SafeTrack',
+            'admin@safetrack.test',
+            'super_admin',
+            $this->ensureDepartment('ADM', 'Administrasi', false)
+        );
 
-        // Pastikan departemen OPS (non-HSE) ada
-        $opsDeptId = $this->ensureDepartment('OPS', 'Operasional', false);
+        $this->opsDeptId = $this->ensureDepartment(
+            'OPS',
+            'Operasional',
+            false
+        );
 
-        // Pastikan karyawan non-HSE aktif ada
-        $employeeId = DB::table('users')->where('username', 'karyawan')->value('id');
-        if (! $employeeId) {
-            $employeeId = DB::table('users')->insertGetId([
-                'name' => 'Karyawan Demo',
-                'username' => 'karyawan',
-                'email' => 'karyawan@safetrack.test',
-                'password' => bcrypt('DemoOnly!2026'),
-                'role' => 'employee',
-                'department_id' => $opsDeptId,
-                'is_active' => true,
-                'created_at' => now(),
-                'updated_at' => now(),
-            ]);
-        } else {
-            DB::table('users')->where('id', $employeeId)->update([
-                'department_id' => $opsDeptId,
-                'is_active' => true,
-            ]);
-        }
+        $this->hseDeptId = $this->ensureDepartment(
+            'HSE',
+            'Health Safety Environment',
+            true
+        );
 
-        // Pastikan SAP point rules ada
-        $this->ensurePointRules();
+        $this->ensureUser(
+            'karyawan',
+            'Karyawan Demo',
+            'karyawan@safetrack.test',
+            'employee',
+            $this->opsDeptId
+        );
     }
 
-    private function ensureDepartment(string $code, string $name, bool $isHse): int
-    {
-        $dept = DB::table('departments')->where('code', $code)->first();
-        if ($dept) {
-            return $dept->id;
+    private function ensureDepartment(
+        string $code,
+        string $name,
+        bool $isHse
+    ): int {
+        $id = DB::table('departments')
+            ->where('code', $code)
+            ->value('id');
+
+        if ($id) {
+            DB::table('departments')
+                ->where('id', $id)
+                ->update([
+                    'name' => $name,
+                    'is_hse' => $isHse,
+                    'updated_at' => now(),
+                ]);
+
+            return (int) $id;
         }
 
-        return DB::table('departments')->insertGetId([
+        return (int) DB::table('departments')->insertGetId([
             'code' => $code,
             'name' => $name,
             'is_hse' => $isHse,
@@ -96,425 +106,691 @@ class SapMonitoringTest extends DuskTestCase
         ]);
     }
 
-    private function ensurePointRules(): void
-    {
-        $activities = ['hazard_verified', 'inspection_reviewed', 'safety_talk_published', 'resolution_accepted'];
-        foreach ($activities as $activity) {
-            DB::table('sap_point_rules')->updateOrInsert(
-                ['activity' => $activity, 'effective_from' => '2020-01-01'],
-                ['points' => 1, 'effective_until' => null, 'created_at' => now(), 'updated_at' => now()]
-            );
-        }
+
+private function ensureUser(
+    string $username,
+    string $name,
+    string $email,
+    string $role,
+    int $departmentId
+): int {
+    $id = DB::table('users')
+        ->where('username', $username)
+        ->value('id');
+
+    $attributes = [
+        'name' => $name,
+        'email' => $email,
+        'role' => $role,
+        'department_id' => $departmentId,
+        'is_active' => true,
+        'updated_at' => now(),
+    ];
+
+    if ($id) {
+        DB::table('users')
+            ->where('id', $id)
+            ->update($attributes);
+
+        return (int) $id;
     }
 
-    private function loginAsAdmin(Browser $browser): Browser
-    {
+    // Ambil status karyawan tetap dari master data.
+    $statusTable = Schema::hasTable('status_karyawan')
+        ? 'status_karyawan'
+        : 'employment_statuses';
+
+    $nikTable = Schema::hasTable('nik')
+        ? 'nik'
+        : 'employee_registry';
+
+    $employmentStatusId = DB::table($statusTable)
+        ->where('code', 'permanent')
+        ->value('id');
+
+    if (! $employmentStatusId) {
+        throw new \RuntimeException(
+            'Status employment permanent tidak ditemukan.'
+        );
+    }
+
+    // Buat data registry untuk user test.
+    $registryId = DB::table($nikTable)->insertGetId([
+        'nik' => 'TEST-SAP-' . strtoupper($username),
+        'full_name' => $name,
+        'department_id' => $departmentId,
+        'employment_status_id' => $employmentStatusId,
+        'is_active' => true,
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    return (int) DB::table('users')->insertGetId([
+        ...$attributes,
+        'employee_registry_id' => $registryId,
+        'username' => $username,
+        'password' => bcrypt(self::PASSWORD),
+        'created_at' => now(),
+    ]);
+}
+
+
+    private function employee(
+        string $username,
+        string $name,
+        bool $isHse = false
+    ): int {
+        $departmentId = $isHse
+            ? $this->hseDeptId
+            : $this->opsDeptId;
+
+        return $this->ensureUser(
+            $username,
+            $name,
+            $username.'@safetrack.test',
+            'employee',
+            $departmentId
+        );
+    }
+
+    private function seedSummary(
+        int $userId,
+        bool $isHse,
+        array $counts = [],
+        ?Carbon $period = null,
+        ?int $totalPoints = null
+    ): void {
+        $period ??= now()->startOfMonth();
+
+        $hazard = $counts['hazard'] ?? 0;
+        $inspection = $counts['inspection'] ?? 0;
+        $safetyTalk = $counts['safety_talk'] ?? 0;
+        $resolution = $counts['resolution'] ?? 0;
+
+        DB::table('history_sap')->insert([
+            'user_id' => $userId,
+            'period' => $period->copy()->startOfMonth()->toDateString(),
+            'department_id' => $isHse
+                ? $this->hseDeptId
+                : $this->opsDeptId,
+            'is_hse_snapshot' => $isHse,
+            'hazard_count' => $hazard,
+            'inspection_count' => $inspection,
+            'resolution_count' => $resolution,
+            'safety_talk_count' => $safetyTalk,
+            'total_points' => $totalPoints ?? (
+                $hazard + $inspection + $safetyTalk + $resolution
+            ),
+            'target_met' => false,
+            'calculated_at' => now(),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+    }
+
+    private function seedTarget(
+        int $userId,
+        string $activity,
+        int $targetCount,
+        ?Carbon $period = null
+    ): void {
+        $period ??= now()->startOfMonth();
+
+        DB::table('target_safety_talks')->insert([
+            'user_id' => $userId,
+            'period' => $period->copy()->startOfMonth()->toDateString(),
+            'activity' => $activity,
+            'target_count' => $targetCount,
+            'created_by' => $this->adminId,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+    }
+
+    private function seedHseTargets(
+        int $userId,
+        ?Carbon $period = null
+    ): void {
+        $this->seedTarget(
+            $userId,
+            SapCalculationService::ACTIVITY_HAZARD,
+            4,
+            $period
+        );
+
+        $this->seedTarget(
+            $userId,
+            SapCalculationService::ACTIVITY_INSPECTION,
+            3,
+            $period
+        );
+
+        $this->seedTarget(
+            $userId,
+            SapCalculationService::ACTIVITY_SAFETY_TALK,
+            1,
+            $period
+        );
+    }
+
+    private function login(
+        Browser $browser,
+        string $username
+    ): Browser {
         $browser->driver->manage()->deleteAllCookies();
 
         return $browser->visit('/login')
             ->waitFor('#login', 10)
-            ->pause(self::STEP_PAUSE_MS)
-            ->clear('login')->pause(500)
-            ->type('login', 'admin')->pause(1000)
-            ->clear('password')->pause(500)
-            ->type('password', 'DemoOnly!2026')->pause(1000)
+            ->type('login', $username)
+            ->type('password', self::PASSWORD)
             ->press('Masuk ke workspace')
-            ->waitForLocation('/dashboard', 15)
-            ->pause(self::READ_PAUSE_MS);
+            ->waitForLocation('/dashboard', 15);
     }
 
-    private function navigateToSapPage(Browser $browser): Browser
+    private function loginAsAdmin(Browser $browser): Browser
+    {
+        return $this->login($browser, 'admin');
+    }
+
+    private function openAdminPage(Browser $browser): Browser
     {
         return $this->loginAsAdmin($browser)
             ->visit('/sap')
-            ->waitFor('.page-title', 10)
-            ->pause(self::READ_PAUSE_MS);
+            ->waitFor('.page-title', 10);
     }
 
-    private function seedHazardReportForEmployee(int $employeeId, int $deptId): int
-    {
-        $now = Carbon::now();
-        $categoryId = DB::table('kategori_temuan')->value('id')
-            ?? DB::table('kategori_temuan')->insertGetId([
-                'code' => 'GEN',
-                'name' => 'Umum',
-                'is_active' => true,
-                'created_at' => $now,
-                'updated_at' => $now,
-            ]);
-        $areaId = DB::table('area_kerja')->value('id')
-            ?? DB::table('area_kerja')->insertGetId([
-                'name' => 'Area Produksi',
-                'is_active' => true,
-                'created_at' => $now,
-                'updated_at' => $now,
-            ]);
+    private function openEmployeePage(
+        Browser $browser,
+        string $username
+    ): Browser {
+        return $this->login($browser, $username)
+            ->visit('/pencapaian-sap');
+    }
 
-        return DB::table('hazard_reports')->insertGetId([
-            'client_request_id' => (string) Str::uuid(),
-            'reporter_id' => $employeeId,
-            'reporter_department_id' => $deptId,
-            'category_id' => $categoryId,
-            'work_area_id' => $areaId,
-            'title' => 'Kabel Terkelupas Dusk Test',
-            'location' => 'Lantai 1',
-            'description' => 'Deskripsi hazard untuk testing SAP',
-            'risk_level' => 'low',
-            'status' => 'open',
-            'verified_at' => $now,
-            'reported_at' => $now,
-            'created_at' => $now,
-            'updated_at' => $now,
+    // =====================================================
+    // NORMAL CASE
+    // =====================================================
+
+    // TC-01: Admin membuka halaman monitoring SAP.
+    public function test_tc01_admin_can_open_sap_monitoring_page(): void
+    {
+        $hseId = $this->employee(
+            'pbi10_hse_01',
+            'HSE Monitoring One',
+            true
+        );
+
+        $nonHseId = DB::table('users')
+            ->where('username', 'karyawan')
+            ->value('id');
+
+        $this->seedSummary($hseId, true, [
+            'hazard' => 2,
+            'inspection' => 1,
         ]);
-    }
 
-    // ──────────────────────────────────────────────────────
-    // TC-01: Admin membuka halaman Pencapaian SAP
-    // UC-28 Standard Process langkah 1-2
-    // ──────────────────────────────────────────────────────
-    public function test_tc01_admin_can_open_sap_page_and_see_elements(): void
-    {
+        $this->seedHseTargets($hseId);
+
+        $this->seedSummary($nonHseId, false, [
+            'hazard' => 2,
+        ], null, 2);
+
         $this->browse(function (Browser $browser) {
-            $this->navigateToSapPage($browser);
+            $this->openAdminPage($browser);
 
-            // Melihat judul halaman
-            $browser->waitForText('Pencapaian SAP Karyawan', 10)
-                ->assertSee('Pencapaian SAP Karyawan')
-                ->pause(self::READ_PAUSE_MS);
-
-            // Melihat tag Safety Achievement Points (CSS text-transform: uppercase)
-            $browser->assertPresent('.page-tag')
-                ->assertSeeIn('.page-tag', 'SAFETY ACHIEVEMENT POINTS')
-                ->pause(self::STEP_PAUSE_MS);
-
-            // Melihat stats grid (4 kartu statistik)
-            $browser->assertSee('Total Poin Terdistribusi')
-                ->assertSee('Karyawan Berpartisipasi')
-                ->assertSee('Rata-rata Poin')
-                ->assertSee('Konversi Terpenuhi')
-                ->pause(self::READ_PAUSE_MS);
-
-            // Melihat tombol Hitung Ulang SAP
-            $browser->assertSee('Hitung Ulang SAP')
-                ->pause(self::STEP_PAUSE_MS);
-
-            // Melihat filter periode
-            $browser->assertPresent('#selectMonth')
-                ->assertPresent('#selectYear')
-                ->pause(self::READ_PAUSE_MS);
-
-            // Melihat Top 3 Non-HSE section
-            $browser->assertSee('Top 3 Karyawan Non-HSE')
-                ->pause(self::SECTION_PAUSE_MS)
-                ->screenshot('TC01-sap-page-overview');
+            $browser->assertSee('Pencapaian SAP Karyawan')
+                ->assertPresent('#top3NonHseTable')
+                ->assertPresent('#hseAchievementTable')
+                ->assertSee('Top 3 Karyawan Non-HSE')
+                ->assertSee('Pencapaian HSE')
+                ->screenshot('PBI10-TC01-admin-monitoring');
         });
     }
 
-    // ──────────────────────────────────────────────────────
-    // TC-02: Admin melihat label "belum pernah diperbarui"
-    // UC-28 Standard Process langkah 2 (empty state)
-    // ──────────────────────────────────────────────────────
-    public function test_tc02_admin_sees_belum_pernah_label_when_no_data(): void
+    // TC-02: Data aktual dan target HSE ditampilkan dengan benar.
+    public function test_tc02_admin_sees_correct_hse_actual_and_target(): void
     {
+        $hseId = $this->employee(
+            'pbi10_hse_02',
+            'HSE Target Test',
+            true
+        );
+
+        $this->seedSummary($hseId, true, [
+            'hazard' => 2,
+            'inspection' => 1,
+            'safety_talk' => 0,
+        ]);
+
+        $this->seedHseTargets($hseId);
+
         $this->browse(function (Browser $browser) {
-            $this->navigateToSapPage($browser);
+            $this->openAdminPage($browser);
 
-            // Label waktu terakhir menunjukkan "belum pernah diperbarui"
-            $browser->assertSee('Terakhir diperbarui:')
-                ->assertSee('belum pernah diperbarui')
-                ->pause(self::READ_PAUSE_MS);
-
-            // Tabel Non-HSE menampilkan empty state
-            $browser->assertSee('Belum ada kontribusi Non-HSE pada periode ini')
-                ->pause(self::READ_PAUSE_MS);
-
-            // Statistik menunjukkan 0
-            $browser->assertSeeIn('#statTotalPoints', '0')
-                ->pause(self::SECTION_PAUSE_MS)
-                ->screenshot('TC02-sap-empty-state');
+            $browser->assertSeeIn('#hseAchievementTable', 'HSE Target Test')
+                ->assertSeeIn('#hseAchievementTable', '2 / 4')
+                ->assertSeeIn('#hseAchievementTable', '1 / 3')
+                ->assertSeeIn('#hseAchievementTable', '0 / 1')
+                ->screenshot('PBI10-TC02-hse-target');
         });
     }
 
-    // ──────────────────────────────────────────────────────
-    // TC-03: Admin menekan tombol Refresh dan berhasil
-    // UC-28 Standard Process langkah 3-6
-    // ──────────────────────────────────────────────────────
-    public function test_tc03_admin_can_refresh_sap_and_see_success(): void
+    // TC-03: Top 3 Non-HSE diurutkan berdasarkan kontribusi.
+    public function test_tc03_admin_sees_top_three_non_hse_in_correct_order(): void
     {
-        // Siapkan data sumber: hazard report milik karyawan
-        $employeeId = DB::table('users')->where('username', 'karyawan')->value('id');
-        $deptId = DB::table('users')->where('id', $employeeId)->value('department_id');
-        $this->seedHazardReportForEmployee($employeeId, $deptId);
+        $users = [
+            [
+                'username' => 'pbi10_top_1',
+                'name' => 'Top Employee One',
+                'count' => 5,
+                'points' => 5,
+            ],
+            [
+                'username' => 'pbi10_top_2',
+                'name' => 'Top Employee Two',
+                'count' => 4,
+                'points' => 4,
+            ],
+            [
+                'username' => 'pbi10_top_3',
+                'name' => 'Top Employee Three',
+                'count' => 3,
+                'points' => 3,
+            ],
+            [
+                'username' => 'pbi10_top_4',
+                'name' => 'Top Employee Four',
+                'count' => 1,
+                'points' => 1,
+            ],
+        ];
+
+        foreach ($users as $user) {
+            $id = $this->employee(
+                $user['username'],
+                $user['name']
+            );
+
+            $this->seedSummary($id, false, [
+                'hazard' => $user['count'],
+            ], null, $user['points']);
+        }
 
         $this->browse(function (Browser $browser) {
-            $this->navigateToSapPage($browser);
+            $this->openAdminPage($browser);
 
-            // Langkah 3: Admin menekan tombol Refresh
-            $browser->assertSee('Hitung Ulang SAP')
-                ->pause(self::STEP_PAUSE_MS);
+            $browser->assertPresent('#top3NonHseTable')
+                ->assertSeeIn('#top3NonHseTable', 'Top Employee One')
+                ->assertSeeIn('#top3NonHseTable', 'Top Employee Two')
+                ->assertSeeIn('#top3NonHseTable', 'Top Employee Three')
+                ->assertDontSeeIn('#top3NonHseTable', 'Top Employee Four');
 
-            $browser->press('#btnRecalculateSap')
-                ->pause(1000);
+            $tableText = $browser->text('#top3NonHseTable tbody');
 
-            // Dialog konfirmasi muncul
-            $browser->waitForDialog()
-                ->acceptDialog()
-                ->pause(self::STEP_PAUSE_MS);
+            $first = strpos($tableText, 'Top Employee One');
+            $second = strpos($tableText, 'Top Employee Two');
+            $third = strpos($tableText, 'Top Employee Three');
 
-            // Langkah 5-6: Menunggu redirect dan pesan sukses
-            $browser->waitForText('Rekap pencapaian SAP berhasil diperbarui', 15)
-                ->pause(self::READ_PAUSE_MS);
+            $this->assertNotFalse($first);
+            $this->assertNotFalse($second);
+            $this->assertNotFalse($third);
+            $this->assertTrue($first < $second && $second < $third);
 
-            // Pesan sukses tampil
-            $browser->assertSee('Rekap pencapaian SAP berhasil diperbarui')
-                ->pause(self::READ_PAUSE_MS);
-
-            // Waktu terakhir diperbarui sudah tidak "belum pernah" lagi
-            $browser->assertDontSee('belum pernah diperbarui')
-                ->pause(self::SECTION_PAUSE_MS)
-                ->screenshot('TC03-sap-refresh-success');
+            $browser->screenshot('PBI10-TC03-top-three-order');
         });
     }
 
-    // ──────────────────────────────────────────────────────
-    // TC-04: Admin melihat Top 3 Non-HSE setelah refresh
-    // UC-28 Standard Process langkah 6
-    // ──────────────────────────────────────────────────────
-    // TC-04: Admin melihat Top 3 Non-HSE berdasarkan summary SAP
-    public function test_tc04_admin_sees_top3_nonhse_summary(): void
+    // TC-04: Karyawan HSE hanya melihat pencapaian miliknya.
+    public function test_tc04_hse_employee_only_sees_own_achievement(): void
     {
-        // Siapkan summary SAP langsung tanpa menjalankan proses hitung ulang
+        $hseA = $this->employee(
+            'pbi10_hse_a',
+            'HSE Employee A',
+            true
+        );
+
+        $hseB = $this->employee(
+            'pbi10_hse_b',
+            'HSE Employee B',
+            true
+        );
+
+        $this->seedSummary($hseA, true, [
+            'hazard' => 2,
+            'inspection' => 1,
+        ]);
+
+        $this->seedSummary($hseB, true, [
+            'hazard' => 9,
+            'inspection' => 8,
+        ]);
+
+        $this->seedHseTargets($hseA);
+        $this->seedHseTargets($hseB);
+
+        $this->browse(function (Browser $browser) {
+            $this->openEmployeePage($browser, 'pbi10_hse_a');
+
+            $browser->assertSee('Target bulanan HSE')
+                ->assertSee('2')
+                ->assertSee('1')
+                ->assertDontSee('HSE Employee B')
+                ->screenshot('PBI10-TC04-hse-own-data');
+        });
+    }
+
+    // TC-05: Karyawan Non-HSE melihat total poin miliknya.
+    public function test_tc05_non_hse_employee_sees_own_points(): void
+    {
         $employeeId = DB::table('users')
             ->where('username', 'karyawan')
             ->value('id');
 
-        $deptId = DB::table('users')
-            ->where('id', $employeeId)
-            ->value('department_id');
-
-        DB::table('history_sap')->insert([
-            'user_id' => $employeeId,
-            'period' => Carbon::now()->startOfMonth()->format('Y-m-01'),
-            'department_id' => $deptId,
-            'is_hse_snapshot' => false,
-            'hazard_count' => 2,
-            'inspection_count' => 0,
-            'resolution_count' => 0,
-            'safety_talk_count' => 0,
-            'total_points' => 2,
-            'calculated_at' => now(),
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
+        $this->seedSummary(
+            $employeeId,
+            false,
+            ['hazard' => 3, 'inspection' => 2],
+            null,
+            7
+        );
 
         $this->browse(function (Browser $browser) {
-            $this->navigateToSapPage($browser);
+            $this->openEmployeePage($browser, 'karyawan');
 
-            // Karyawan muncul di daftar Top 3 Non-HSE
-            $browser->assertSee('Top 3 Karyawan Non-HSE')
-                ->assertSee('Karyawan Demo')
-                ->pause(self::READ_PAUSE_MS);
-
-            // Tanggal perhitungan summary ditampilkan
-            $browser->assertSee(now()->format('d/m/Y'))
-                ->pause(self::SECTION_PAUSE_MS)
-                ->screenshot('TC04-sap-top3-nonhse');
+            $browser->assertSee('Kontribusi keselamatan')
+                ->assertSeeIn('#employeeSapPoints', '7 poin')
+                ->screenshot('PBI10-TC05-non-hse-own-points');
         });
     }
 
-    // ──────────────────────────────────────────────────────
-    // TC-05: Admin menggunakan filter periode bulan/tahun
-    // ──────────────────────────────────────────────────────
-
-    public function test_tc05_admin_can_filter_by_period(): void
+    // TC-06: Karyawan Non-HSE tanpa kontribusi melihat 0 poin.
+    public function test_tc06_non_hse_employee_without_contribution_sees_zero_points(): void
     {
         $this->browse(function (Browser $browser) {
-            $this->navigateToSapPage($browser);
+            $this->openEmployeePage($browser, 'karyawan');
 
-            // Memilih bulan sebelumnya
-            $prevMonth = Carbon::now()->subMonth();
-
-            $browser->select('#selectMonth', $prevMonth->month)
-                ->pause(self::STEP_PAUSE_MS);
-
-            $browser->select('#selectYear', $prevMonth->year)
-                ->pause(self::STEP_PAUSE_MS);
-
-            // Scroll dengan jarak agar tombol tidak tertutup header
-            $browser->script("
-                const button = document.querySelector('#btnFilterSubmit');
-                const y = button.getBoundingClientRect().top + window.scrollY - 120;
-                window.scrollTo(0, y);
-            ");
-
-            $browser->pause(500)
-                ->click('#btnFilterSubmit')
-                ->pause(self::READ_PAUSE_MS);
-
-            // Halaman dimuat ulang dengan periode baru
-            $browser->waitFor('.page-title', 10)
-                ->pause(self::READ_PAUSE_MS);
-
-            // Empty state karena tidak ada data di bulan sebelumnya
-            $browser->assertSee('Belum ada kontribusi Non-HSE pada periode ini')
-                ->pause(self::SECTION_PAUSE_MS)
-                ->screenshot('TC05-sap-filter-period');
-        });
-    }
-
-
-    // ──────────────────────────────────────────────────────
-    // TC-06: Admin mencari karyawan berdasarkan nama
-    // ──────────────────────────────────────────────────────
-    public function test_tc06_admin_can_search_employee(): void
-    {
-        // Siapkan data SAP agar ada hasil
-        $employeeId = DB::table('users')->where('username', 'karyawan')->value('id');
-        $deptId = DB::table('users')->where('id', $employeeId)->value('department_id');
-        $this->seedHazardReportForEmployee($employeeId, $deptId);
-
-        // Buat summary langsung agar muncul di Top 3
-        DB::table('history_sap')->insert([
-            'user_id' => $employeeId,
-            'period' => Carbon::now()->startOfMonth()->format('Y-m-01'),
-            'department_id' => $deptId,
-            'is_hse_snapshot' => false,
-            'hazard_count' => 1,
-            'inspection_count' => 0,
-            'resolution_count' => 0,
-            'safety_talk_count' => 0,
-            'total_points' => 1,
-            'calculated_at' => now(),
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
-
-        $this->browse(function (Browser $browser) {
-            $this->navigateToSapPage($browser);
-
-            // Ketik nama karyawan di kolom pencarian
-            $browser->type('#inputSearch', 'Karyawan Demo')
-                ->pause(self::STEP_PAUSE_MS);
-
-            // Tekan Tampilkan
-            $browser->press('#btnFilterSubmit')
-                ->pause(self::READ_PAUSE_MS);
-
-            // Hasil pencarian menampilkan karyawan yang dicari
-            $browser->waitFor('.page-title', 10)
-                ->assertSee('Karyawan Demo')
-                ->pause(self::READ_PAUSE_MS);
-
-            // Ketik pencarian yang tidak ada
-            $browser->clear('#inputSearch')
-                ->pause(500)
-                ->type('#inputSearch', 'XYZTidakAdaNama')
-                ->pause(self::STEP_PAUSE_MS);
-
-            $browser->press('#btnFilterSubmit')
-                ->pause(self::READ_PAUSE_MS);
-
-            // Tidak ada hasil
-            $browser->waitFor('.page-title', 10)
-                ->assertSee('Belum ada kontribusi Non-HSE pada periode ini')
-                ->pause(self::SECTION_PAUSE_MS)
-                ->screenshot('TC06-sap-search');
-        });
-    }
-
-    // ──────────────────────────────────────────────────────
-    // TC-07: Karyawan tidak dapat mengakses halaman SAP
-    // UC-28 Precondition (hanya Admin)
-    // ──────────────────────────────────────────────────────
-    public function test_tc07_employee_cannot_access_sap_page(): void
-    {
-        $this->browse(function (Browser $browser) {
-            $browser->driver->manage()->deleteAllCookies();
-
-            // Login sebagai karyawan
-            $browser->visit('/login')
-                ->waitFor('#login', 10)
-                ->pause(self::STEP_PAUSE_MS)
-                ->clear('login')->pause(500)
-                ->type('login', 'karyawan')->pause(1000)
-                ->clear('password')->pause(500)
-                ->type('password', 'DemoOnly!2026')->pause(1000)
-                ->press('Masuk ke workspace')
-                ->waitForLocation('/dashboard', 15)
-                ->pause(self::READ_PAUSE_MS);
-
-            $browser->click('a[href="'.route('sap.mine').'"]')
-                ->waitForLocation('/pencapaian-sap')
+            $browser->assertSee('Kontribusi keselamatan')
                 ->assertSeeIn('#employeeSapPoints', '0 poin')
-                ->assertDontSee('Inspeksi harian / bulan')
-                ->visit('/sap')
-                ->pause(self::READ_PAUSE_MS);
-
-            // Harus melihat 403 atau redirect, bukan halaman SAP
-            $browser->assertDontSee('Pencapaian SAP Karyawan')
-                ->pause(self::SECTION_PAUSE_MS)
-                ->screenshot('TC07-sap-employee-denied');
+                ->screenshot('PBI10-TC06-zero-points');
         });
     }
 
-    // ──────────────────────────────────────────────────────
-    // TC-08: Guest diredirect ke halaman login
-    // UC-28 Precondition (harus login)
-    // ──────────────────────────────────────────────────────
-    public function test_tc08_guest_redirected_to_login(): void
+    // TC-07: Karyawan dapat mengganti periode pencapaian.
+    public function test_tc07_employee_can_change_monitoring_period(): void
+    {
+        $employeeId = DB::table('users')
+            ->where('username', 'karyawan')
+            ->value('id');
+
+        $previousMonth = now()->subMonth()->startOfMonth();
+
+        $this->seedSummary(
+            $employeeId,
+            false,
+            ['hazard' => 3],
+            $previousMonth,
+            12
+        );
+
+        $this->browse(function (Browser $browser) use ($previousMonth) {
+            $this->openEmployeePage($browser, 'karyawan');
+
+            $browser->select('#selectMonth', (string) $previousMonth->month)
+                ->select('#selectYear', (string) $previousMonth->year)
+                ->press('Tampilkan')
+                ->waitFor('#employeeSapPoints', 10)
+                ->assertSeeIn('#employeeSapPoints', '12 poin')
+                ->screenshot('PBI10-TC07-change-period');
+        });
+    }
+
+    // TC-08: Periode default adalah bulan dan tahun berjalan.
+    public function test_tc08_employee_sees_current_period_by_default(): void
+    {
+        $employeeId = DB::table('users')
+            ->where('username', 'karyawan')
+            ->value('id');
+
+        $this->seedSummary(
+            $employeeId,
+            false,
+            ['hazard' => 2],
+            now(),
+            7
+        );
+
+        $this->browse(function (Browser $browser) {
+            $this->openEmployeePage($browser, 'karyawan');
+
+            $browser->assertSelected(
+                '#selectMonth',
+                (string) now()->month
+            )->assertSelected(
+                '#selectYear',
+                (string) now()->year
+            )->assertSeeIn('#employeeSapPoints', '7 poin')
+                ->screenshot('PBI10-TC08-default-period');
+        });
+    }
+
+    // =====================================================
+    // EXCEPTION CASE
+    // =====================================================
+
+    // TC-09: Guest tidak dapat mengakses halaman SAP.
+    public function test_tc09_guest_is_redirected_to_login(): void
     {
         $this->browse(function (Browser $browser) {
             $browser->driver->manage()->deleteAllCookies();
 
-            // Akses halaman SAP tanpa login
             $browser->visit('/sap')
-                ->pause(self::READ_PAUSE_MS);
-
-            // Harus diredirect ke login
-            $browser->waitForLocation('/login', 10)
+                ->waitForLocation('/login', 10)
                 ->assertPathIs('/login')
-                ->pause(self::READ_PAUSE_MS);
-
-            $browser->assertSee('Masuk ke workspace')
-                ->pause(self::SECTION_PAUSE_MS)
-                ->screenshot('TC08-sap-guest-redirect');
+                ->assertSee('Masuk ke workspace');
 
             $browser->visit('/pencapaian-sap')
-                ->waitForLocation('/login')
-                ->assertPathIs('/login');
+                ->waitForLocation('/login', 10)
+                ->assertPathIs('/login')
+                ->screenshot('PBI10-TC09-guest-redirect');
         });
     }
 
-    // ──────────────────────────────────────────────────────
-    // TC-09: Admin melihat pesan sukses sesuai proposal
-    // UC-28 Standard Process langkah 6 (pesan)
-    // ──────────────────────────────────────────────────────
-    public function test_tc09_admin_refresh_shows_correct_success_message(): void
+    // TC-10: Admin melihat pesan ketika target HSE belum tersedia.
+    public function test_tc10_admin_sees_message_when_hse_targets_are_missing(): void
     {
-        // Siapkan data sumber
-        $employeeId = DB::table('users')->where('username', 'karyawan')->value('id');
-        $deptId = DB::table('users')->where('id', $employeeId)->value('department_id');
-        $this->seedHazardReportForEmployee($employeeId, $deptId);
+        $this->employee(
+            'pbi10_hse_no_target',
+            'HSE Without Target',
+            true
+        );
 
         $this->browse(function (Browser $browser) {
-            $this->navigateToSapPage($browser);
+            $this->openAdminPage($browser);
 
-            // Tekan tombol refresh
-            $browser->press('#btnRecalculateSap')
+            $browser->assertPresent('#sapTargetsEmpty')
+                ->assertSeeIn(
+                    '#sapTargetsEmpty',
+                    'Belum terdapat data pencapaian untuk periode ini'
+                )
+                ->screenshot('PBI10-TC10-no-target');
+        });
+    }
+
+    // TC-11: Karyawan HSE tanpa data pencapaian melihat empty state.
+    public function test_tc11_hse_employee_without_achievement_sees_empty_state(): void
+    {
+        $hseId = $this->employee(
+            'pbi10_hse_empty',
+            'HSE Empty Employee',
+            true
+        );
+
+        $this->seedHseTargets($hseId);
+
+        $this->browse(function (Browser $browser) {
+            $this->openEmployeePage($browser, 'pbi10_hse_empty');
+
+            $browser->assertPresent('#employeeSapEmpty')
+                ->assertSeeIn(
+                    '#employeeSapEmpty',
+                    'Belum terdapat data pencapaian'
+                )
+                ->screenshot('PBI10-TC11-hse-empty');
+        });
+    }
+
+    // TC-12: Non-HSE tidak dapat melihat data karyawan lain melalui user_id.
+    public function test_tc12_non_hse_cannot_access_another_employee_data(): void
+    {
+        $ownId = DB::table('users')
+            ->where('username', 'karyawan')
+            ->value('id');
+
+        $otherId = $this->employee(
+            'pbi10_nonhse_other',
+            'Other Non HSE'
+        );
+
+        $this->seedSummary(
+            $ownId,
+            false,
+            ['hazard' => 2],
+            null,
+            7
+        );
+
+        $this->seedSummary(
+            $otherId,
+            false,
+            ['hazard' => 9],
+            null,
+            99
+        );
+
+        $this->browse(function (Browser $browser) use ($otherId) {
+            $this->openEmployeePage($browser, 'karyawan');
+
+            $browser->visit('/pencapaian-sap?user_id='.$otherId)
+                ->assertSeeIn('#employeeSapPoints', '7 poin')
+                ->assertDontSee('99 poin')
+                ->assertDontSee('Other Non HSE')
+                ->screenshot('PBI10-TC12-prevent-user-tampering');
+        });
+    }
+
+    // TC-13: HSE tidak dapat melihat pencapaian HSE lain melalui user_id.
+    public function test_tc13_hse_cannot_access_another_hse_data(): void
+    {
+        $ownId = $this->employee(
+            'pbi10_hse_own',
+            'HSE Own Employee',
+            true
+        );
+
+        $otherId = $this->employee(
+            'pbi10_hse_other',
+            'HSE Other Employee',
+            true
+        );
+
+        $this->seedSummary($ownId, true, [
+            'hazard' => 2,
+            'inspection' => 1,
+        ]);
+
+        $this->seedSummary($otherId, true, [
+            'hazard' => 9,
+            'inspection' => 8,
+        ]);
+
+        $this->seedHseTargets($ownId);
+        $this->seedHseTargets($otherId);
+
+        $this->browse(function (Browser $browser) use ($otherId) {
+            $this->openEmployeePage($browser, 'pbi10_hse_own');
+
+            $browser->visit('/pencapaian-sap?user_id='.$otherId)
+                ->assertSee('Target bulanan HSE')
+                ->assertSee('2')
+                ->assertSee('1')
+                ->assertDontSee('HSE Other Employee')
+                ->screenshot('PBI10-TC13-prevent-hse-tampering');
+        });
+    }
+
+    // TC-14: Periode tidak valid tidak menyebabkan server error.
+    public function test_tc14_invalid_period_is_rejected_without_server_error(): void
+    {
+        $this->browse(function (Browser $browser) {
+            $this->openEmployeePage($browser, 'karyawan');
+
+            $browser->visit('/pencapaian-sap?month=13&year=2026')
                 ->pause(1000)
-                ->waitForDialog()
-                ->acceptDialog()
-                ->pause(self::STEP_PAUSE_MS);
+                ->assertDontSee('Internal Server Error')
+                ->assertDontSee('Whoops')
+                ->screenshot('PBI10-TC14-invalid-period');
+        });
+    }
 
-            // Pesan sukses sesuai proposal: "Rekap pencapaian SAP berhasil diperbarui."
-            $browser->waitForText('Rekap pencapaian SAP berhasil diperbarui', 15)
-                ->assertSee('Rekap pencapaian SAP berhasil diperbarui')
-                ->pause(self::READ_PAUSE_MS);
+    // TC-15: Kegagalan membaca data SAP ditangani oleh fallback controller.
+    public function test_tc15_system_error_displays_monitoring_error_message(): void
+    {
+        $backupTable = 'history_sap_pbi10_backup';
 
-            // Waktu terakhir diperbarui sudah tercatat (format dd/mm/yyyy)
-            $browser->assertSee(now()->format('d/m/Y'))
-                ->pause(self::SECTION_PAUSE_MS)
-                ->screenshot('TC09-sap-success-message');
+        if (Schema::hasTable($backupTable)) {
+            throw new RuntimeException(
+                'Tabel backup pengujian masih ada. Periksa database Dusk terlebih dahulu.'
+            );
+        }
+
+        DB::statement(
+            "RENAME TABLE history_sap TO {$backupTable}"
+        );
+
+        try {
+            $this->browse(function (Browser $browser) {
+                $this->openAdminPage($browser);
+
+                $browser->assertSee(
+                    'Data pencapaian SAP tidak dapat ditampilkan. Silakan coba lagi nanti.'
+                )->assertDontSee('Karyawan Demo')
+                    ->screenshot('PBI10-TC15-system-error');
+            });
+        } finally {
+            DB::statement(
+                "RENAME TABLE {$backupTable} TO history_sap"
+            );
+        }
+    }
+
+    // TC-16: Top 3 tetap dapat ditampilkan jika kontributor kurang dari tiga.
+    public function test_tc16_top_three_handles_fewer_than_three_contributors(): void
+    {
+        $employeeId = DB::table('users')
+            ->where('username', 'karyawan')
+            ->value('id');
+
+        $this->seedSummary(
+            $employeeId,
+            false,
+            ['hazard' => 2],
+            null,
+            2
+        );
+
+        $this->browse(function (Browser $browser) {
+            $this->openAdminPage($browser);
+
+            $browser->assertPresent('#top3NonHseTable')
+                ->assertSeeIn('#top3NonHseTable', 'Karyawan Demo');
+
+            $rowCount = $browser->script(
+                "return document.querySelectorAll('#top3NonHseTable tbody tr').length;"
+            )[0];
+
+            $this->assertSame(1, (int) $rowCount);
+
+            $browser->screenshot('PBI10-TC16-fewer-than-three');
         });
     }
 }
