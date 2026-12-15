@@ -28,7 +28,7 @@ class Pbi29HazardAuditBrowserTest extends DuskTestCase
 
         if (! is_file(base_path('.env.dusk'))
             || ! app()->environment('testing')
-            || config('app.url') !== 'http://127.0.0.1:8019'
+            || ! preg_match('~^http://127\.0\.0\.1:\d+$~D', (string) config('app.url'))
             || DB::getDefaultConnection() !== 'mysql'
             || DB::connection()->getDatabaseName() !== 'safetrack_dusk'
             || filled(config('database.connections.mysql.url'))) {
@@ -84,25 +84,28 @@ class Pbi29HazardAuditBrowserTest extends DuskTestCase
                 ->type('location', 'Area produksi')
                 ->type('description', 'Kabel terbuka di area produksi.')
                 ->select('category_id', (string) $category->id)
-                ->select('reporter_department_id', (string) $employee->department_id)
-                ->select('repair_department_id', (string) $employee->department_id)
+                ->select('risk_level', 'high')
                 ->type('immediate_action', 'Pasang tanda peringatan.')
                 ->attach('photos[]', $this->photo);
 
             $browser->waitForReload(fn (Browser $page) => $page->script('document.querySelector("form:has(input[name=title])").noValidate = true; document.querySelector("form:has(input[name=title])").requestSubmit();'))
                 ->assertSee('Judul laporan wajib diisi.');
-            $this->assertDatabaseMissing('audit_logs', ['actor_id' => $employee->id, 'action' => 'tambah']);
+            $this->assertDatabaseMissing('audit_logs', ['actor_id' => $employee->id, 'action' => 'hazard.create']);
 
             $started = now()->toDateTimeString();
             $browser->type('title', $title)
                 ->attach('photos[]', $this->photo)
                 ->script('Date.now = () => 0;');
-            $browser->press('Kirim Laporan')->waitForText('Laporan bahaya berhasil dibuat.');
+            $browser->click('#hazardSubmit')->waitForText('Laporan terkirim dan menunggu verifikasi HSE.');
             $report = HazardReport::query()->where('title', $title)->firstOrFail();
             $entry = DB::table('audit_logs')->where('actor_id', $employee->id)->where('entity_id', $report->id)
-                ->where('entity_type', 'hazard_report')->where('action', 'tambah')->sole();
+                ->where('entity_type', 'hazard_report')->where('action', 'hazard.create')->sole();
             $this->assertGreaterThanOrEqual($started, (string) $entry->created_at);
             $this->assertLessThanOrEqual(now()->toDateTimeString(), (string) $entry->created_at);
+
+            // Verifikasi awal belum tersedia di UI. Siapkan prasyarat PBI-14 tanpa membuat entri Ubah tambahan.
+            $this->assertSame(HazardReport::STATUS_PENDING, $report->status);
+            DB::table('hazard_reports')->where('id', $report->id)->update(['status' => HazardReport::STATUS_OPEN]);
 
             $this->login($browser, $admin);
             $browser->visitRoute('hazards.show', $report)->waitForLink('Ubah Status')
@@ -185,7 +188,7 @@ class Pbi29HazardAuditBrowserTest extends DuskTestCase
     public function test_tc17_admin_sees_empty_list_when_no_audit_exists(): void
     {
         if (DB::table('audit_logs')->where('entity_type', 'hazard_report')
-            ->whereIn('action', ['tambah', 'ubah', 'arsip', 'hapus', 'pulihkan'])->exists()) {
+            ->whereIn('action', ['tambah', 'hazard.create', 'ubah', 'arsip', 'hapus', 'pulihkan'])->exists()) {
             $this->markTestSkipped('TC-17 memerlukan database Dusk tanpa catatan audit laporan bahaya.');
         }
 
