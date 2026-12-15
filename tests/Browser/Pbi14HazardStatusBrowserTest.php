@@ -3,6 +3,7 @@
 namespace Tests\Browser;
 
 use App\Events\HazardStatusUpdated;
+use App\Models\Department;
 use App\Models\HazardReport;
 use App\Models\User;
 use App\Support\IdFormat;
@@ -18,6 +19,8 @@ class Pbi14HazardStatusBrowserTest extends DuskTestCase
     private ?HazardReport $report = null;
 
     private ?string $evidencePhoto = null;
+
+    private ?Department $warehouse = null;
 
     /** @var list<User> */
     private array $fixtureUsers = [];
@@ -48,6 +51,8 @@ class Pbi14HazardStatusBrowserTest extends DuskTestCase
                 $user->forceDelete();
                 DB::table('nik')->where('id', $user->employee_registry_id)->delete();
             }
+
+            $this->warehouse?->delete();
         } finally {
             parent::tearDown();
         }
@@ -135,7 +140,7 @@ class Pbi14HazardStatusBrowserTest extends DuskTestCase
     public function test_ts14_03_tc14_05_other_admin_cannot_see_update_action(): void
     {
         [$owner, $report] = $this->fixture();
-        $otherAdmin = $this->admin();
+        $otherAdmin = $this->admin('Dewi Lestari', 'dewi.hse');
         $report->update(['assigned_admin_id' => $owner->id]);
 
         $this->browse(function (Browser $browser) use ($owner, $otherAdmin, $report): void {
@@ -254,7 +259,7 @@ class Pbi14HazardStatusBrowserTest extends DuskTestCase
     public function test_ts14_05_tc14_12_only_one_admin_wins_concurrent_browser_requests(): void
     {
         [$firstAdmin, $report] = $this->fixture();
-        $secondAdmin = $this->admin();
+        $secondAdmin = $this->admin('Dewi Lestari', 'dewi.hse');
 
         $this->browse(function (Browser $first, Browser $second) use ($firstAdmin, $secondAdmin, $report): void {
             $this->login($first, $firstAdmin);
@@ -429,7 +434,7 @@ class Pbi14HazardStatusBrowserTest extends DuskTestCase
             'submitted_by' => $report->reporter_id,
             'department_id' => $report->reporter_department_id,
             'client_request_id' => (string) Str::uuid(),
-            'description' => 'Perbaikan sudah dilakukan.',
+            'description' => 'Tumpahan oli sudah dibersihkan. Kebocoran sudah diperbaiki dan jalur forklift sudah aman untuk digunakan kembali.',
             'status' => 'accepted',
             'submitted_at' => now(),
         ]);
@@ -440,7 +445,7 @@ class Pbi14HazardStatusBrowserTest extends DuskTestCase
             'uploaded_by' => $report->reporter_id,
             'disk' => 'local',
             'path' => $this->evidencePhoto,
-            'original_name' => 'bukti-perbaikan.png',
+            'original_name' => 'jalur-forklift-setelah-dibersihkan.png',
             'mime_type' => 'image/png',
             'size_bytes' => strlen($png),
         ]);
@@ -450,16 +455,34 @@ class Pbi14HazardStatusBrowserTest extends DuskTestCase
     private function fixture(): array
     {
         $admin = $this->admin();
-        $reporter = User::factory()->create();
+        $this->warehouse = Department::query()->create([
+            'code' => 'GDG-'.Str::upper(Str::random(8)),
+            'name' => 'Operasional Gudang',
+        ]);
+        $reporter = User::factory()->create([
+            'name' => 'Bima Saputra',
+            'username' => 'bima.gudang.'.Str::lower(Str::random(6)),
+            'department_id' => $this->warehouse->id,
+        ]);
         $this->fixtureUsers[] = $reporter;
-        $this->report = HazardReport::factory()->open()->create(['reporter_id' => $reporter->id]);
+        $this->report = HazardReport::factory()->open()->create([
+            'reporter_id' => $reporter->id,
+            'title' => 'Genangan oli di jalur forklift',
+            'location' => 'Gudang Bahan Baku, dekat pintu 2',
+            'description' => 'Oli menetes dari forklift yang diparkir dan menggenang di jalur menuju area bongkar muat. Lantai menjadi licin dan pekerja bisa terpeleset.',
+            'immediate_action' => 'Petugas gudang memasang rambu lantai licin dan mengalihkan lalu lintas forklift ke jalur lain.',
+        ]);
 
         return [$admin, $this->report];
     }
 
-    private function admin(): User
+    private function admin(string $name = 'Rina Pratiwi', string $username = 'rina.hse'): User
     {
-        $admin = User::factory()->create(['role' => 'admin']);
+        $admin = User::factory()->create([
+            'name' => $name,
+            'username' => $username.'.'.Str::lower(Str::random(6)),
+            'role' => 'admin',
+        ]);
         $this->fixtureUsers[] = $admin;
 
         return $admin;
