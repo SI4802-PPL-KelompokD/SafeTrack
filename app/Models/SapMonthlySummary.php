@@ -9,6 +9,30 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class SapMonthlySummary extends Model
 {
+    /**
+     * Kolom hitungan dan poin pada history_sap yang bertipe integer.
+     *
+     * @var list<string>
+     */
+    private const INTEGER_COLUMNS = [
+        'hazard_count',
+        'inspection_count',
+        'resolution_count',
+        'safety_talk_count',
+        'total_points',
+    ];
+
+    /**
+     * Kolom penanda status pada history_sap yang bertipe boolean.
+     *
+     * @var list<string>
+     */
+    private const BOOLEAN_COLUMNS = [
+        'is_hse_snapshot',
+        'target_met',
+        'reward_eligible',
+    ];
+
     protected $table = 'history_sap';
 
     protected $guarded = ['id'];
@@ -20,15 +44,9 @@ class SapMonthlySummary extends Model
     {
         return [
             'period' => 'date',
-            'is_hse_snapshot' => 'boolean',
-            'hazard_count' => 'integer',
-            'inspection_count' => 'integer',
-            'resolution_count' => 'integer',
-            'safety_talk_count' => 'integer',
-            'total_points' => 'integer',
-            'target_met' => 'boolean',
-            'reward_eligible' => 'boolean',
             'calculated_at' => 'datetime',
+            ...array_fill_keys(self::INTEGER_COLUMNS, 'integer'),
+            ...array_fill_keys(self::BOOLEAN_COLUMNS, 'boolean'),
         ];
     }
 
