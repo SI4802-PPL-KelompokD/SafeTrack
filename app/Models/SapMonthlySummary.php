@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -53,6 +54,16 @@ class SapMonthlySummary extends Model
             ->orderBy('id');
     }
 
+    public function scopeHseTargetMet(Builder $query): Builder
+    {
+        return $this->filterByAchievementOrConversion($query, 'target_met', true);
+    }
+
+    public function scopeRewardEligible(Builder $query): Builder
+    {
+        return $this->filterByAchievementOrConversion($query, 'reward_eligible', false);
+    }
+
     /**
      * Total kontribusi = hazard + inspeksi + safety talk (sesuai FR-26).
      * Resolusi dan poin SAP tidak ikut karena itu hasil perhitungan PBI-23.
@@ -62,5 +73,16 @@ class SapMonthlySummary extends Model
         return (int) $this->hazard_count
             + (int) $this->inspection_count
             + (int) $this->safety_talk_count;
+    }
+
+    private function filterByAchievementOrConversion(Builder $query, string $flagColumn, bool $isHse): Builder
+    {
+        return $query->where(function (Builder $subQuery) use ($flagColumn, $isHse): void {
+            $subQuery->where($flagColumn, true)
+                ->orWhere(function (Builder $conversionQuery) use ($isHse): void {
+                    $conversionQuery->where('is_hse_snapshot', $isHse)
+                        ->whereHas('conversions');
+                });
+        });
     }
 }

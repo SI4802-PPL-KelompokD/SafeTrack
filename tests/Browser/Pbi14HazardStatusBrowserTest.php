@@ -337,9 +337,12 @@ class Pbi14HazardStatusBrowserTest extends DuskTestCase
             $this->evidence($browser);
         });
 
-        $this->assertDatabaseHas('audit_logs', [
-            'actor_id' => $admin->id, 'action' => 'update_status', 'entity_type' => 'hazard_report', 'entity_id' => $report->id,
-        ]);
+        $audit = DB::table('audit_logs')->where('entity_type', 'hazard_report')
+            ->where('entity_id', $report->id)
+            ->where('action', '!=', 'claim')
+            ->sole();
+        $this->assertSame('ubah', $audit->action);
+        $this->assertSame($admin->id, $audit->actor_id);
 
         if (! Event::hasListeners(HazardStatusUpdated::class)) {
             $this->markTestSkipped('Audit tercatat. Pengiriman notifikasi menunggu listener PBI-26.');

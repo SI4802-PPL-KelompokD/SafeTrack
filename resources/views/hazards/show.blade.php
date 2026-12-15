@@ -22,7 +22,6 @@
 
 @section('content')
     @php
-        $nextStatuses = $report->nextStatuses();
         $showStatusForm = request()->boolean('ubah-status') || $errors->has('status');
         $showPendingBadge = $hasPendingResolution && ! $isAdmin;
     @endphp

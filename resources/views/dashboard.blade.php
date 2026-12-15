@@ -10,6 +10,7 @@
     $latestHazards = $data['latest_hazards'] ?? collect();
     $latestInspections = $data['latest_inspections'] ?? collect();
     $sap = $data['sap'] ?? [];
+    $sapConversions = $sap['conversions'] ?? ($sapSummary?->conversions ?? collect());
     $adminOverview = $data['admin_overview'] ?? null;
     $roleLabel = $user->role_label;
 @endphp
@@ -653,15 +654,19 @@
                             @if ($isAdmin)
                                 Rata-rata {{ $sap['average_points'] ?? 0 }} poin &middot; {{ $sap['participating_employees'] ?? 0 }} aktif
                             @elseif ($isHseEmployee)
-                                @if (($sap['target_met'] ?? null) === true)
-                                    <span class="badge badge-green">Target Bulanan Terpenuhi</span>
+                                @if ($sapConversions->isNotEmpty() || ($sap['target_met'] ?? null) === true)
+                                    <span class="badge badge-green">Target bulanan terpenuhi</span>
                                 @elseif (($sap['target_met'] ?? null) === false)
                                     <span class="badge badge-amber">Target Belum Terpenuhi</span>
                                 @else
                                     <span class="badge badge-slate">Belum Ada Target</span>
                                 @endif
                             @else
-                                @if (($sap['reward_eligible'] ?? false) && ! empty($sap['eligible_reward']))
+                                @if ($sapConversions->isNotEmpty())
+                                    @foreach ($sapConversions as $conversion)
+                                        <span class="badge badge-green">{{ $conversion->keterangan }} ({{ $conversion->ambang_saat_konversi }} pts)</span>
+                                    @endforeach
+                                @elseif (($sap['reward_eligible'] ?? false) && ! empty($sap['eligible_reward']))
                                     <span class="badge badge-green">Reward: {{ $sap['eligible_reward']->name }}</span>
                                 @else
                                     <span class="badge badge-slate">Progres Reward Bulan Ini</span>
@@ -811,15 +816,17 @@
                                         <div class="sap-score-label">Total Poin SAP Bulan {{ $periodLabel }}</div>
                                     </div>
                                     @if ($isHseEmployee)
-                                        @if (($sap['target_met'] ?? null) === true)
-                                            <span class="badge badge-green">Target Terpenuhi</span>
+                                        @if ($sapConversions->isNotEmpty() || ($sap['target_met'] ?? null) === true)
+                                            <span class="badge badge-green">Target bulanan terpenuhi</span>
                                         @elseif (($sap['target_met'] ?? null) === false)
                                             <span class="badge badge-amber">Dalam Progres</span>
                                         @else
                                             <span class="badge badge-slate">Belum Ada Target</span>
                                         @endif
                                     @else
-                                        @if (($sap['reward_eligible'] ?? false) && ! empty($sap['eligible_reward']))
+                                        @if ($sapConversions->isNotEmpty())
+                                            <span class="badge badge-green">Hak Reward K3</span>
+                                        @elseif (($sap['reward_eligible'] ?? false) && ! empty($sap['eligible_reward']))
                                             <span class="badge badge-green">{{ $sap['eligible_reward']->name }}</span>
                                         @else
                                             <span class="badge badge-blue">Karyawan</span>
@@ -847,6 +854,30 @@
                                 </div>
 
                                 @if ($isHseEmployee)
+                                    @if ($sapConversions->isNotEmpty())
+                                        @php $hseConversion = $sapConversions->first(); @endphp
+                                        <div style="margin-bottom:14px;padding:12px;border-radius:8px;background:#ecfdf5;border:1px solid #a7f3d0;" data-sap-hse-conversion>
+                                            <div style="font-size:11.5px;font-weight:700;color:#047857;letter-spacing:0.02em;margin-bottom:4px;">
+                                                Target K3 (HSE)
+                                            </div>
+                                            <div style="font-size:13px;font-weight:700;color:#065f46;">
+                                                {{ $hseConversion->keterangan }}
+                                            </div>
+                                            <div style="font-size:12px;color:#047857;margin-top:2px;">
+                                                Ambang {{ $hseConversion->ambang_saat_konversi }} pts (tercapai pada {{ $hseConversion->poin_saat_konversi }} pts)
+                                            </div>
+                                        </div>
+                                    @elseif (($sap['target_met'] ?? null) !== null)
+                                        <div style="margin-bottom:14px;padding:10px 12px;border-radius:8px;background:{{ $sap['target_met'] ? '#ecfdf5' : '#fef2f2' }};border:1px solid {{ $sap['target_met'] ? '#a7f3d0' : '#fecaca' }};">
+                                            <div style="font-size:11.5px;font-weight:700;color:{{ $sap['target_met'] ? '#047857' : '#b91c1c' }};letter-spacing:0.02em;margin-bottom:2px;">
+                                                Target K3 (HSE)
+                                            </div>
+                                            <div style="font-size:12.5px;font-weight:700;color:{{ $sap['target_met'] ? '#065f46' : '#991b1b' }};">
+                                                {{ $sap['target_met'] ? 'Target bulanan terpenuhi' : 'Belum Terpenuhi' }}
+                                            </div>
+                                        </div>
+                                    @endif
+
                                     <div style="font-size:12px;font-weight:700;color:#475569;margin-bottom:10px;text-transform:uppercase;letter-spacing:0.04em;">
                                         Pencapaian Terhadap Target Bulanan HSE
                                     </div>
@@ -871,8 +902,22 @@
                                     @endif
                                 @else
                                     <div style="font-size:12px;font-weight:700;color:#475569;margin-bottom:10px;text-transform:uppercase;letter-spacing:0.04em;">
-                                        Progres Reward Keselamatan
+                                        Hak Reward K3 &amp; Progres Reward Keselamatan
                                     </div>
+                                    @if ($sapConversions->isNotEmpty())
+                                        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px;" data-sap-conversions>
+                                            @foreach ($sapConversions as $conversion)
+                                                <span class="badge badge-amber" style="padding:5px 10px;font-size:12px;">
+                                                    {{ $conversion->keterangan }} ({{ $conversion->ambang_saat_konversi }} pts)
+                                                </span>
+                                            @endforeach
+                                        </div>
+                                    @elseif (($sap['reward_eligible'] ?? false) && ! empty($sap['eligible_reward']))
+                                        <div style="padding:12px;border-radius:8px;background:#ecfdf5;border:1px solid #a7f3d0;font-size:12.5px;color:#065f46;margin-bottom:12px;">
+                                            Selamat! Anda telah memenuhi syarat reward <strong>{{ $sap['eligible_reward']->name }}</strong> pada bulan ini.
+                                        </div>
+                                    @endif
+
                                     @if (! empty($sap['next_reward']))
                                         <div class="target-item-head">
                                             <span>Menuju: {{ $sap['next_reward']['name'] }}</span>
@@ -884,13 +929,9 @@
                                         <div style="font-size:12px;color:#64748b;">
                                             Butuh <strong>{{ $sap['next_reward']['remaining_points'] }} poin</strong> lagi untuk mencapai reward berikutnya.
                                         </div>
-                                    @elseif (($sap['reward_eligible'] ?? false) && ! empty($sap['eligible_reward']))
-                                        <div style="padding:12px;border-radius:8px;background:#ecfdf5;border:1px solid #a7f3d0;font-size:12.5px;color:#065f46;">
-                                            Selamat! Anda telah memenuhi syarat reward <strong>{{ $sap['eligible_reward']->name }}</strong> pada bulan ini.
-                                        </div>
-                                    @else
+                                    @elseif ($sapConversions->isEmpty() && ! (($sap['reward_eligible'] ?? false) && ! empty($sap['eligible_reward'])))
                                         <div style="font-size:12.5px;color:#64748b;line-height:1.55;">
-                                            Tingkatkan kontribusi laporan bahaya, inspeksi harian, dan safety talk Anda untuk mengumpulkan poin SAP bulanan.
+                                            Belum Capai Ambang. Tingkatkan kontribusi laporan bahaya, inspeksi harian, dan safety talk Anda untuk mengumpulkan poin SAP bulanan.
                                         </div>
                                     @endif
                                 @endif

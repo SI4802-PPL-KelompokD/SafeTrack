@@ -5,8 +5,9 @@ namespace App\Services\Exports;
 use App\Data\ExportFilter;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
 
-class EmployeeExportStrategy implements ExportStrategyInterface
+class EmployeeExportStrategy extends AbstractExportStrategy
 {
     public function key(): string
     {
@@ -29,16 +30,9 @@ class EmployeeExportStrategy implements ExportStrategyInterface
     public function query(ExportFilter $filter): Builder
     {
         $query = User::query();
+        $this->applyDateRange($query, 'created_at', $filter);
+        $this->applyDepartment($query, 'department_id', $filter);
 
-        if ($start = $filter->startCarbon()) {
-            $query->where('created_at', '>=', $start);
-        }
-        if ($end = $filter->endCarbon()) {
-            $query->where('created_at', '<=', $end);
-        }
-        if ($filter->departmentId !== null) {
-            $query->where('department_id', $filter->departmentId);
-        }
         if ($filter->status === 'active') {
             $query->where('is_active', true);
         } elseif ($filter->status === 'inactive') {
@@ -48,36 +42,40 @@ class EmployeeExportStrategy implements ExportStrategyInterface
         return $query;
     }
 
-    public function buildDataset(ExportFilter $filter, string $timestamp): array
+    protected function sheetName(): string
     {
-        $records = $this->query($filter)
+        return 'Data Karyawan';
+    }
+
+    protected function headers(): array
+    {
+        return [
+            'No', 'NIK', 'Nama Lengkap', 'Username', 'Email',
+            'Departemen', 'Role', 'Status Akun', 'Tanggal Terdaftar',
+        ];
+    }
+
+    protected function fetchRecords(ExportFilter $filter): Collection
+    {
+        return $this->query($filter)
             ->with(['department:id,name,is_hse', 'employeeRegistry:id,nik'])
             ->orderBy('name')
             ->get();
+    }
 
-        $rows = [];
-        foreach ($records as $index => $employee) {
-            $rows[] = [
-                $index + 1,
-                $employee->employeeRegistry?->nik ?? '-',
-                $employee->name ?? '-',
-                $employee->username ?? '-',
-                $employee->email ?? '-',
-                $employee->department?->name ?? '-',
-                $employee->role_label,
-                $employee->is_active ? 'Aktif' : 'Nonaktif',
-                optional($employee->created_at)->format('Y-m-d H:i') ?? '-',
-            ];
-        }
-
+    protected function formatRecord(int $number, mixed $record): array
+    {
+        /** @var User $record */
         return [
-            'sheet_name' => 'Data Karyawan',
-            'filename' => "safetrack_employees_{$timestamp}.xlsx",
-            'headers' => [
-                'No', 'NIK', 'Nama Lengkap', 'Username', 'Email',
-                'Departemen', 'Role', 'Status Akun', 'Tanggal Terdaftar',
-            ],
-            'rows' => $rows,
+            $number,
+            $record->employeeRegistry?->nik ?? '-',
+            $record->name ?? '-',
+            $record->username ?? '-',
+            $record->email ?? '-',
+            $record->department?->name ?? '-',
+            $record->role_label,
+            $record->is_active ? 'Aktif' : 'Nonaktif',
+            optional($record->created_at)->format('Y-m-d H:i') ?? '-',
         ];
     }
 }

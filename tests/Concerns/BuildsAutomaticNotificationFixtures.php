@@ -67,6 +67,7 @@ trait BuildsAutomaticNotificationFixtures
             'location' => 'Area Produksi A',
             'description' => 'Kabel rusak memerlukan perbaikan.',
             'immediate_action' => 'Memasang pembatas.',
+            'risk_level' => 'medium',
             'category_id' => $categoryId,
             'reporter_department_id' => $this->reporter->department_id,
             'repair_department_id' => $this->resolver->department_id,

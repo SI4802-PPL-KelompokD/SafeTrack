@@ -3,6 +3,7 @@
 namespace App\Services\Dashboard;
 
 use App\Data\DashboardContext;
+use App\Models\AturanKonversiPoin;
 use App\Models\Reward;
 use App\Models\SapMonthlySummary;
 use App\Models\SapTarget;
@@ -52,10 +53,11 @@ class DashboardSapService
             'average_points' => $totalRecapped > 0 ? round($totalPoints / $totalRecapped, 1) : 0,
             'participating_employees' => (int) (clone $base)->where('total_points', '>', 0)->count(),
             'total_recapped' => $totalRecapped,
-            'target_met_count' => (int) (clone $base)->where('target_met', true)->count(),
-            'reward_eligible_count' => (int) (clone $base)->where('reward_eligible', true)->count(),
+            'target_met_count' => (int) (clone $base)->hseTargetMet()->count(),
+            'reward_eligible_count' => (int) (clone $base)->rewardEligible()->count(),
             'leaderboard' => $leaderboard,
             'targets' => [],
+            'conversions' => collect(),
             'next_reward' => null,
         ];
     }
@@ -66,11 +68,12 @@ class DashboardSapService
      */
     private function buildPersonalSection(DashboardContext $ctx, array $liveCounts): array
     {
-        $summary = SapMonthlySummary::with('eligibleReward')
+        $summary = SapMonthlySummary::with(['eligibleReward', 'conversions.aturanKonversi'])
             ->where('user_id', $ctx->user->id)
             ->where('period', $ctx->periodDate)
             ->first();
 
+        $conversions = $summary?->conversions ?? collect();
         $totalPoints = (int) ($summary?->total_points ?? 0);
         $actualByActivity = [
             SapCalculationService::ACTIVITY_HAZARD => (int) ($summary?->hazard_count ?? $liveCounts['hazards']),
@@ -80,7 +83,7 @@ class DashboardSapService
         ];
 
         $hseProgress = $ctx->isHseEmployee
-            ? $this->buildHseTargetProgress($ctx, $actualByActivity, $summary?->target_met)
+            ? $this->buildHseTargetProgress($ctx, $actualByActivity, $conversions->isNotEmpty() ? true : $summary?->target_met)
             : ['items' => [], 'target_met' => $summary?->target_met];
 
         return [
@@ -92,7 +95,8 @@ class DashboardSapService
             'resolution_count' => $actualByActivity[SapCalculationService::ACTIVITY_RESOLUTION],
             'target_met' => $hseProgress['target_met'],
             'targets' => $hseProgress['items'],
-            'reward_eligible' => (bool) ($summary?->reward_eligible ?? false),
+            'conversions' => $conversions,
+            'reward_eligible' => (bool) ($summary?->reward_eligible ?? false) || (! $ctx->isHseEmployee && $conversions->isNotEmpty()),
             'eligible_reward' => $summary?->eligibleReward,
             'next_reward' => $ctx->isHseEmployee ? null : $this->findNextReward($totalPoints),
             'leaderboard' => collect(),
@@ -148,6 +152,22 @@ class DashboardSapService
      */
     private function findNextReward(int $totalPoints): ?array
     {
+        $nextRule = AturanKonversiPoin::query()
+            ->where('kategori', AturanKonversiPoin::KATEGORI_NON_HSE)
+            ->where('aktif', true)
+            ->where('ambang_poin', '>', $totalPoints)
+            ->orderBy('ambang_poin')
+            ->orderBy('id')
+            ->first();
+
+        if ($nextRule) {
+            return $this->formatNextReward(
+                $nextRule->nama_reward ?: 'Reward',
+                (int) $nextRule->ambang_poin,
+                $totalPoints
+            );
+        }
+
         $nextReward = Reward::query()
             ->where('is_active', true)
             ->where('required_points', '>', $totalPoints)
@@ -158,10 +178,18 @@ class DashboardSapService
             return null;
         }
 
-        $required = max(1, (int) $nextReward->required_points);
+        return $this->formatNextReward($nextReward->name, (int) $nextReward->required_points, $totalPoints);
+    }
+
+    /**
+     * @return array{name: string, required_points: int, remaining_points: int, percent: int}
+     */
+    private function formatNextReward(string $name, int $requiredPoints, int $totalPoints): array
+    {
+        $required = max(1, $requiredPoints);
 
         return [
-            'name' => $nextReward->name,
+            'name' => $name,
             'required_points' => $required,
             'remaining_points' => max(0, $required - $totalPoints),
             'percent' => min(100, (int) round(($totalPoints / $required) * 100)),

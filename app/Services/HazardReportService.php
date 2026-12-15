@@ -6,13 +6,10 @@ use App\Models\HazardPhoto;
 use App\Models\HazardReport;
 use App\Models\HazardStatusHistory;
 use App\Models\User;
-use App\Notifications\SafeTrackNotification;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\UploadedFile;
-use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -29,9 +26,7 @@ class HazardReportService
 {
     public const DISK = 'local'; // privat; tidak ada storage:link
 
-    public function __construct(private readonly AuditLogger $audit)
-    {
-    }
+    public function __construct(private readonly AuditLogger $audit) {}
 
     /**
      * @param  array<string, mixed>  $data  hasil validasi tanpa 'photos'
@@ -105,8 +100,6 @@ class HazardReportService
             throw $e;
         }
 
-        $this->notifyAdmins($user, $report);
-
         return [$report, true];
     }
 
@@ -160,27 +153,5 @@ class HazardReportService
         }
 
         return $existing;
-    }
-
-    private function notifyAdmins(User $reporter, HazardReport $report): void
-    {
-        try {
-            /** @var Collection<int, User> $admins */
-            $admins = User::query()
-                ->where('is_active', true)
-                ->whereIn('role', ['super_admin', 'admin'])
-                ->where('id', '!=', $reporter->id)
-                ->get();
-
-            if ($admins->isNotEmpty()) {
-                Notification::send($admins, new SafeTrackNotification(
-                    'Laporan bahaya menunggu verifikasi',
-                    "{$reporter->name}: {$report->title}",
-                    route('hazards.show', $report),
-                ));
-            }
-        } catch (Throwable $e) {
-            Log::warning('Notifikasi laporan bahaya gagal dikirim: '.$e->getMessage());
-        }
     }
 }

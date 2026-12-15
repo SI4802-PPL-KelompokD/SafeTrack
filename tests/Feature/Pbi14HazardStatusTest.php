@@ -8,6 +8,7 @@ use App\Models\HazardReport;
 use App\Models\HazardStatusHistory;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -126,10 +127,14 @@ class Pbi14HazardStatusTest extends TestCase
         $this->assertSame($report->id, $events[0]->reportId);
         $this->assertSame($report->reporter_id, $events[0]->reporterId);
         $this->assertSame($history->id, $events[0]->historyId);
-        $this->assertDatabaseHas('audit_logs', [
-            'entity_type' => 'hazard_report', 'entity_id' => $report->id,
-            'actor_id' => $admin->id, 'action' => 'update_status',
-        ]);
+        $audit = DB::table('audit_logs')->where('entity_type', 'hazard_report')
+            ->where('entity_id', $report->id)
+            ->where('action', '!=', 'claim')
+            ->sole();
+        $this->assertSame('ubah', $audit->action);
+        $this->assertSame($admin->id, $audit->actor_id);
+        $this->assertSame(['status' => 'open'], json_decode($audit->before_values, true, flags: JSON_THROW_ON_ERROR));
+        $this->assertSame(['status' => 'in_progress'], json_decode($audit->after_values, true, flags: JSON_THROW_ON_ERROR));
     }
 
     public function test_ts14_06_tc14_14_notification_delivery_through_pbi26(): void
@@ -174,7 +179,7 @@ class Pbi14HazardStatusTest extends TestCase
             'created_at' => now()->toDateTimeString(),
         ]);
         $this->assertDatabaseHas('audit_logs', [
-            'entity_type' => 'hazard_report', 'entity_id' => $report->id, 'action' => 'update_status', 'actor_id' => $admin->id,
+            'entity_type' => 'hazard_report', 'entity_id' => $report->id, 'action' => 'ubah', 'actor_id' => $admin->id,
         ]);
         Event::assertDispatched(HazardStatusUpdated::class, fn (HazardStatusUpdated $event): bool => $event->reportId === $report->id
             && $event->reporterId === $report->reporter_id);
@@ -190,7 +195,10 @@ class Pbi14HazardStatusTest extends TestCase
     public function test_ts14_03_tc14_05_other_admin_can_read_but_cannot_update_claimed_report(): void
     {
         $department = Department::create(['code' => 'HSE-PBI14', 'name' => 'HSE PBI-14', 'is_hse' => true]);
-        [$owner, $otherAdmin] = User::factory()->count(2)->for($department)->create(['role' => 'admin']);
+        [$owner, $otherAdmin] = User::factory()->count(2)->create([
+            'department_id' => $department->id,
+            'role' => 'admin',
+        ]);
         $report = HazardReport::factory()->open()->create(['assigned_admin_id' => $owner->id]);
         $unassignedReport = HazardReport::factory()->open()->create();
 
