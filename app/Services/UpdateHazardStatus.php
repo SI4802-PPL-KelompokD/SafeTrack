@@ -21,6 +21,7 @@ class UpdateHazardStatus
     public function allowedStatuses(HazardReport $report): array
     {
         return match ($report->status) {
+            HazardReport::STATUS_PENDING => [HazardReport::STATUS_OPEN],
             HazardReport::STATUS_OPEN => [HazardReport::STATUS_IN_PROGRESS, HazardReport::STATUS_CLOSED],
             HazardReport::STATUS_IN_PROGRESS => [HazardReport::STATUS_CLOSED],
             default => [],
@@ -67,6 +68,10 @@ class UpdateHazardStatus
 
         $report->status = $status;
         $report->closed_at = $status === HazardReport::STATUS_CLOSED ? $changedAt : null;
+        if ($status === HazardReport::STATUS_OPEN) {
+            $report->verified_by = $actorId;
+            $report->verified_at = $changedAt;
+        }
 
         if (! $report->save() || $report->histories()->save($history) === false) {
             throw new RuntimeException('Perubahan status atau riwayat laporan gagal disimpan.');
