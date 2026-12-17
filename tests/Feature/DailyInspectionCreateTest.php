@@ -11,6 +11,7 @@ use App\Models\WorkArea;
 use Database\Seeders\DemoSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -125,9 +126,45 @@ class DailyInspectionCreateTest extends TestCase
         ]);
     }
 
-    public function test_tc_06_notifikasi_ke_pic_dilewati_sampai_pbi_26(): void
+    public function test_tc_06_notifikasi_temuan_terkirim_ke_pic_setelah_review(): void
     {
-        $this->markTestSkipped('Notifikasi ke PIC menunggu implementasi PBI-26.');
+        $hse = User::where('username', 'hse')->firstOrFail();
+        $admin = User::where('username', 'admin')->firstOrFail();
+
+        $payload = $this->validInspectionPayload();
+
+        $payload['answers'][0]['answer'] = 'no';
+        $payload['answers'][0]['description'] = 'Jalur evakuasi tertutup palet';
+        $payload['answers'][0]['photo'] = UploadedFile::fake()->image('bukti.jpg');
+
+        $this->actingAs($this->employee)
+            ->post(route('daily-inspections.store'), $payload)
+            ->assertRedirect(route('daily-inspections.index'))
+            ->assertSessionHas('success', 'Inspeksi harian berhasil disimpan.');
+
+        $inspection = DailyInspection::where('inspector_id', $this->employee->id)
+            ->latest('id')
+            ->firstOrFail();
+
+        $notificationQuery = DB::table('notifications')
+            ->where('notifiable_type', $hse->getMorphClass())
+            ->where('notifiable_id', $hse->id)
+            ->whereJsonContains('data->title', 'Tindak lanjut temuan inspeksi')
+            ->whereJsonContains(
+                'data->message',
+                'Temuan inspeksi perlu ditindaklanjuti: Jalur evakuasi tertutup palet'
+            );
+
+        $this->assertFalse((clone $notificationQuery)->exists());
+
+        $this->actingAs($admin)
+            ->patch(route('daily-inspections.review.update', $inspection), [
+                'department_id' => $this->department->id,
+                'review_notes' => 'Segera bersihkan jalur evakuasi',
+            ])
+            ->assertSessionHasNoErrors();
+
+        $this->assertTrue($notificationQuery->exists());
     }
 
     public function test_tc_07_pengiriman_dua_kali_dengan_client_request_id_yang_sama_hanya_menyimpan_satu_inspeksi(): void
