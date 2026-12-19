@@ -3,7 +3,6 @@
 namespace App\Services;
 
 use App\Models\SafetyTalk;
-use App\Models\SapEntry;
 use App\Models\User;
 use App\Notifications\SafeTrackNotification;
 use App\Support\IdFormat;
@@ -23,13 +22,11 @@ use Throwable;
  */
 class SafetyTalkService
 {
-    private const VOID_PREFIX = 'Safety Talk diarsipkan: ';
+    private const SHOW_ROUTE = 'safety-talks.show';
 
     public function __construct(
         private readonly AuditLogger $audit,
-        private readonly SapCalculationService $sap,
-    ) {
-    }
+    ) {}
 
     /**
      * Catat Safety Talk baru oleh karyawan. Idempoten berdasarkan client_request_id.
@@ -77,7 +74,7 @@ class SafetyTalkService
             $this->activeAdmins(),
             'Safety talk menunggu verifikasi',
             "{$user->name}: {$talk->topic}",
-            route('safety-talks.show', $talk),
+            route(self::SHOW_ROUTE, $talk),
         );
 
         return [$talk, true];
@@ -88,22 +85,19 @@ class SafetyTalkService
     {
         $now = now();
 
-        $done = DB::transaction(function () use ($talk, $admin, $note, $now) {
-            // Update bersyarat = penjaga balapan: hanya satu admin yang berhasil.
-            $affected = SafetyTalk::query()
-                ->whereKey($talk->id)
-                ->pending()
-                ->update([
-                    'status' => SafetyTalk::STATUS_VERIFIED,
-                    'published_at' => $now,
-                    'verified_by' => $admin->id,
-                    'verified_at' => $now,
-                    'verification_note' => $note,
-                ]);
-
-            if ($affected === 0) {
+        $done = DB::transaction(function () use ($talk, $admin, $note, $now): bool {
+            $pending = SafetyTalk::query()->pending()->lockForUpdate()->find($talk->id);
+            if (! $pending) {
                 return false;
             }
+
+            $pending->update([
+                'status' => SafetyTalk::STATUS_VERIFIED,
+                'published_at' => $now,
+                'verified_by' => $admin->id,
+                'verified_at' => $now,
+                'verification_note' => $note,
+            ]);
 
             $this->audit->log($admin, 'safety_talk.verify', $talk,
                 ['status' => SafetyTalk::STATUS_PENDING],
@@ -118,21 +112,20 @@ class SafetyTalkService
         }
 
         $talk->refresh();
-        $this->syncSap($talk);
         $this->notifyUsers(
             $this->usersById($talk->created_by),
             'Safety talk terverifikasi',
-            "{$talk->topic} sudah dihitung dalam pencapaian SAP.",
-            route('safety-talks.show', $talk),
+            "{$talk->topic} sudah terverifikasi dan akan masuk dalam perhitungan SAP.",
+            route(self::SHOW_ROUTE, $talk),
         );
 
         return true;
     }
 
-    /** Arsipkan (soft delete) dengan alasan. Status asli dipertahankan; poin SAP di ledger di-void. */
+    /** Arsipkan kegiatan tanpa mengubah status verifikasinya. */
     public function archive(SafetyTalk $talk, User $admin, string $reason): bool
     {
-        $done = DB::transaction(function () use ($talk, $admin, $reason) {
+        $done = DB::transaction(function () use ($talk, $admin, $reason): bool {
             $locked = SafetyTalk::query()->whereKey($talk->id)->lockForUpdate()->first();
 
             if (! $locked) { // sudah terarsip oleh admin lain
@@ -144,12 +137,6 @@ class SafetyTalkService
             $locked->forceFill(['deleted_by' => $admin->id, 'deletion_reason' => $reason])->save();
             $locked->delete();
 
-            SapEntry::query()
-                ->where('activity', SafetyTalk::ACTIVITY_SAP)
-                ->where('source_id', $locked->id)
-                ->where('is_void', false)
-                ->update(['is_void' => true, 'void_reason' => self::VOID_PREFIX.$reason]);
-
             $this->audit->log($admin, 'safety_talk.archive', $locked, $before, ['archived' => true, 'reason' => $reason]);
 
             return true;
@@ -160,21 +147,20 @@ class SafetyTalkService
         }
 
         $talk = SafetyTalk::withTrashed()->findOrFail($talk->id);
-        $this->syncSap($talk);
         $this->notifyUsers(
             $this->usersById($talk->created_by),
             'Safety talk diarsipkan',
             "{$talk->topic}: {$reason}",
-            route('safety-talks.show', $talk),
+            route(self::SHOW_ROUTE, $talk),
         );
 
         return true;
     }
 
-    /** Pulihkan dari arsip; poin SAP yang di-void karena pengarsipan diaktifkan lagi. */
+    /** Pulihkan kegiatan. Observer menghitung ulang SAP setelah transaksi selesai. */
     public function restore(SafetyTalk $talk, User $admin): bool
     {
-        $done = DB::transaction(function () use ($talk, $admin) {
+        $done = DB::transaction(function () use ($talk, $admin): bool {
             $locked = SafetyTalk::onlyTrashed()->whereKey($talk->id)->lockForUpdate()->first();
 
             if (! $locked) { // tidak sedang terarsip
@@ -182,13 +168,6 @@ class SafetyTalkService
             }
 
             $locked->forceFill(['deleted_by' => null, 'deletion_reason' => null])->restore();
-
-            SapEntry::query()
-                ->where('activity', SafetyTalk::ACTIVITY_SAP)
-                ->where('source_id', $locked->id)
-                ->where('is_void', true)
-                ->where('void_reason', 'like', self::VOID_PREFIX.'%')
-                ->update(['is_void' => false, 'void_reason' => null]);
 
             $this->audit->log($admin, 'safety_talk.restore', $locked, ['archived' => true], ['archived' => false, 'status' => $locked->status]);
 
@@ -200,12 +179,11 @@ class SafetyTalkService
         }
 
         $talk->refresh();
-        $this->syncSap($talk);
         $this->notifyUsers(
             $this->usersById($talk->created_by),
             'Safety talk dipulihkan',
             "{$talk->topic} kembali aktif.",
-            route('safety-talks.show', $talk),
+            route(self::SHOW_ROUTE, $talk),
         );
 
         return true;
@@ -224,20 +202,6 @@ class SafetyTalkService
         }
 
         return $existing;
-    }
-
-    /** Hitung ulang rekap SAP pelaksana untuk bulan kegiatan (gagal tidak membatalkan perubahan). */
-    private function syncSap(SafetyTalk $talk): void
-    {
-        try {
-            $creator = User::withTrashed()->find($talk->created_by);
-
-            if ($creator && $talk->held_at) {
-                $this->sap->calculateForUser($creator, $talk->held_at);
-            }
-        } catch (Throwable $e) {
-            Log::error('Sinkronisasi SAP Safety Talk gagal: '.$e->getMessage(), ['safety_talk_id' => $talk->id]);
-        }
     }
 
     /** @return Collection<int, User> */

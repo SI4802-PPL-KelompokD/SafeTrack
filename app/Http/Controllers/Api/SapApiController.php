@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\KonversiPoinSap;
 use App\Models\SapMonthlySummary;
 use App\Services\SapCalculationService;
+use App\Support\IdFormat;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -26,10 +27,11 @@ class SapApiController extends Controller
 
         $user = $request->user()->load('department');
 
-        $selectedYear = (int) $request->input('year', Carbon::now()->year);
-        $selectedMonth = (int) $request->input('month', Carbon::now()->month);
+        $now = Carbon::now(IdFormat::TZ);
+        $selectedYear = (int) ($validated['year'] ?? $now->year);
+        $selectedMonth = (int) ($validated['month'] ?? $now->month);
 
-        $periodCarbon = Carbon::createFromDate($selectedYear, $selectedMonth, 1)->startOfMonth();
+        $periodCarbon = Carbon::createFromDate($selectedYear, $selectedMonth, 1, IdFormat::TZ)->startOfMonth();
         $periodDate = $periodCarbon->format('Y-m-01');
 
         // Ambil summary atau hitung otomatis jika belum ada
@@ -44,7 +46,7 @@ class SapApiController extends Controller
         }
 
         $isHse = (bool) ($user->department?->is_hse ?? $summary->is_hse_snapshot);
-        $conversions = $summary->conversions ?? collect();
+        $conversions = $summary->conversionsForCategory($isHse);
 
         $targetMet = $isHse
             ? ($conversions->isNotEmpty() ? true : $summary->target_met)
@@ -60,7 +62,7 @@ class SapApiController extends Controller
                 'required_points' => (int) $primaryConversion->ambang_saat_konversi,
                 'description' => null,
             ];
-        } elseif ($summary->eligibleReward) {
+        } elseif (! $isHse && $summary->reward_eligible && $summary->eligibleReward) {
             $primaryReward = [
                 'id' => $summary->eligibleReward->id,
                 'name' => $summary->eligibleReward->name,

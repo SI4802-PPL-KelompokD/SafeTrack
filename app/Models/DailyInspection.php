@@ -30,6 +30,8 @@ class DailyInspection extends Model
         return $this->belongsTo(WorkArea::class, 'work_area_id');
     }
 
+    public const SAP_STATUSES = ['submitted', 'reviewed', 'closed'];
+
     public const STATUS_LABELS = [
         'submitted' => 'Menunggu Review',
         'reviewed' => 'Direview',

@@ -10,25 +10,34 @@ use App\Models\HazardReport;
 use App\Models\HazardResolution;
 use App\Models\KonversiPoinSap;
 use App\Models\SafetyTalk;
+use App\Models\SapEntry;
 use App\Models\SapMonthlySummary;
 use App\Models\Shift;
 use App\Models\User;
 use App\Models\WorkArea;
 use App\Services\SapCalculationService;
 use Carbon\Carbon;
-use Database\Seeders\DemoSeeder;
-use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Testing\TestResponse;
+use RuntimeException;
+use Tests\Concerns\BuildsSapFixtures;
+use Tests\Concerns\RefreshesXamppDatabase;
 use Tests\TestCase;
 
 class SapCalculationTest extends TestCase
 {
-    use RefreshDatabase;
+    use BuildsSapFixtures;
+    use RefreshesXamppDatabase;
+
+    private const PERIOD = ['year' => 2026, 'month' => 12];
+
+    private const ACTION = 'sap.recalculate';
+
+    private const INDEX = 'sap.index';
 
     protected SapCalculationService $sapService;
-
-    protected User $adminUser;
 
     protected User $employeeUser;
 
@@ -37,11 +46,9 @@ class SapCalculationTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $this->withoutVite();
-        $this->seed(DemoSeeder::class);
+        $this->prepareEmployees();
 
         $this->sapService = app(SapCalculationService::class);
-        $this->adminUser = User::where('username', 'admin')->first();
         $this->employeeUser = User::where('username', 'karyawan')->first();
         $this->opsDept = Department::where('code', 'OPS')->first();
     }
@@ -93,7 +100,7 @@ class SapCalculationTest extends TestCase
         // 3. Buat Safety Talk terverifikasi dan karyawan hadir sebagai attendee
         $talk = SafetyTalk::create([
             'client_request_id' => (string) Str::uuid(),
-            'created_by' => $this->adminUser->id,
+            'created_by' => $this->admin->id,
             'department_id' => $this->opsDept->id,
             'topic' => 'Pentingnya Pemakaian Helm dan APD',
             'content' => 'Materi briefing APD harian.',
@@ -197,9 +204,6 @@ class SapCalculationTest extends TestCase
         $this->assertDatabaseCount('history_sap', 1);
     }
 
-    /**
-     * UC-25: Evaluasi target SAP (target_met).
-     */
     /**
      * UC-26: Karyawan Non-HSE dikonversi menjadi berhak atas reward saat poin mencapai ambang.
      */
@@ -454,7 +458,7 @@ class SapCalculationTest extends TestCase
      */
     public function test_admin_can_access_sap_index(): void
     {
-        $response = $this->actingAs($this->adminUser)->get(route('sap.index'));
+        $response = $this->actingAs($this->admin)->get(route('sap.index'));
 
         $response->assertStatus(200);
         $response->assertSee('Pencapaian SAP');
@@ -501,7 +505,7 @@ class SapCalculationTest extends TestCase
             'reported_at' => $now,
         ]);
 
-        $response = $this->actingAs($this->adminUser)->post(route('sap.recalculate'), [
+        $response = $this->actingAs($this->admin)->post(route('sap.recalculate'), [
             'month' => $now->month,
             'year' => $now->year,
         ]);
@@ -562,11 +566,11 @@ class SapCalculationTest extends TestCase
         // Mock SapCalculationService agar melempar exception
         $mockService = $this->createMock(SapCalculationService::class);
         $mockService->method('recalculateAll')
-            ->willThrowException(new \RuntimeException('Database disk full / connection timeout'));
+            ->willThrowException(new RuntimeException('Database disk full / connection timeout'));
 
         $this->app->instance(SapCalculationService::class, $mockService);
 
-        $response = $this->actingAs($this->adminUser)->post(route('sap.recalculate'), [
+        $response = $this->actingAs($this->admin)->post(route('sap.recalculate'), [
             'month' => $now->month,
             'year' => $now->year,
         ]);
@@ -576,5 +580,181 @@ class SapCalculationTest extends TestCase
             'month' => $now->month,
         ]));
         $response->assertSessionHas('error', 'Rekap pencapaian SAP gagal diperbarui. Data tidak berubah, silakan coba lagi.');
+    }
+
+    private function refreshSap(int $month = 12): TestResponse
+    {
+        $period = ['year' => 2026, 'month' => $month];
+
+        return $this->actingAs($this->admin)->post(route(self::ACTION), $period)
+            ->assertRedirect(route(self::INDEX, $period));
+    }
+
+    public function test_tc01_admin_reads_december_without_recalculating(): void
+    {
+        $this->fourActivities()->update(['calculated_at' => self::ORIGINAL_TIME]);
+        $before = $this->snapshot();
+        $this->actingAs($this->admin)->get(route(self::INDEX, self::PERIOD))
+            ->assertOk()->assertViewHas('dataError', false)->assertViewHas('totalPoints', 4)
+            ->assertViewHas('selectedMonth', 12)->assertViewHas('selectedYear', 2026)
+            ->assertSeeText(['Top 3 Karyawan Non-HSE', 'Pencapaian HSE', self::DISPLAY_TIME, 'Hitung Ulang SAP']);
+        $this->assertSame($before, $this->snapshot());
+    }
+
+    public function test_tc02_four_valid_sources_earn_four_points(): void
+    {
+        $this->fixtures->fourSources($this->budi, $this->admin);
+        $this->assertFourSources();
+    }
+
+    public function test_tc03_andi_has_a_zero_summary(): void
+    {
+        $this->refreshSap()->assertSessionHas('success');
+        $this->assertZero($this->andi);
+        $this->assertDatabaseMissing('pencapaian', ['user_id' => $this->andi->id]);
+    }
+
+    public function test_tc04_only_sari_changes_after_a_new_report(): void
+    {
+        $this->fourActivities()->update(['calculated_at' => self::ORIGINAL_TIME]);
+        $before = $this->summary($this->budi)->getAttributes();
+        $this->calculate($this->sari);
+        $this->fixtures->report($this->sari);
+        $this->assertSame(1, $this->summary($this->sari)->total_points);
+        $this->assertSame($before, $this->summary($this->budi)->getAttributes());
+        $this->assertDatabaseCount('sap_log_perhitungan', 1);
+        $this->assertDatabaseHas('sap_log_perhitungan', [
+            'user_id' => $this->sari->id, 'trigger_type' => 'auto_hazard', 'status' => 'success', 'processed_count' => 1,
+        ]);
+    }
+
+    public function test_tc05_admin_refreshes_all_eight_employees(): void
+    {
+        $this->fourActivities()->update(['calculated_at' => self::ORIGINAL_TIME]);
+        $this->travelTo(Carbon::parse('2026-12-16 03:00:00'));
+        $this->refreshSap()->assertSessionHas('success', self::SUCCESS);
+        $this->assertSame(8, SapMonthlySummary::where('period', self::DECEMBER)->where('calculated_at', now())->count());
+        $this->assertDatabaseMissing('history_sap', ['user_id' => $this->admin->id]);
+        $this->assertManualLog();
+    }
+
+    public function test_tc06_refresh_recovers_a_missed_inspection(): void
+    {
+        $id = $this->missedInspection();
+        $this->refreshSap()->assertSessionHas('success');
+        $this->assertDatabaseHas('history_sap', ['id' => $id, 'inspection_count' => 2, 'total_points' => 5]);
+        $this->assertDatabaseCount('pencapaian', 5);
+    }
+
+    public function test_tc07_two_refreshes_do_not_duplicate_a_report(): void
+    {
+        $report = $this->fixtures->report($this->budi);
+        foreach ([1, 2] as $attempt) {
+            $this->refreshSap()->assertSessionHas('success');
+            $this->assertSame(1, $this->summary($this->budi)->total_points);
+            $this->assertSame($report->id, SapEntry::sole()->source_id);
+        }
+    }
+
+    public function test_tc08_last_second_of_october_wib_stays_out_of_november(): void
+    {
+        $this->fixtures->report($this->budi, '2026-10-31 16:59:59');
+        $october = $this->summary($this->budi, self::OCTOBER)->getAttributes();
+        $this->fixtures->report($this->budi, '2026-10-31 17:00:00');
+        $this->refreshSap(11)->assertSessionHas('success');
+        $this->assertSame($october, $this->summary($this->budi, self::OCTOBER)->getAttributes());
+        $this->assertSame(1, $this->summary($this->budi, self::NOVEMBER)->total_points);
+        $this->assertSame([self::OCTOBER, self::NOVEMBER], SapEntry::orderBy('id')->get()->map(fn (SapEntry $entry): string => $entry->period->toDateString())->all());
+    }
+
+    public function test_tc09_draft_talk_does_not_earn_points(): void
+    {
+        $this->draftTalk();
+        $this->calculate($this->budi);
+        $this->assertZero($this->budi);
+        $this->assertDatabaseCount('pencapaian', 0);
+    }
+
+    public function test_tc10_only_accepted_submission_counts_in_november(): void
+    {
+        $id = $this->reviewSubmissions();
+        $this->assertNovemberResolution($id);
+        $this->refreshSap()->assertSessionHas('success');
+        $this->assertZero($this->budi);
+        $this->assertNovemberResolution($id);
+    }
+
+    public function test_tc11_empty_january_does_not_create_summaries(): void
+    {
+        $this->fourActivities();
+        $before = $this->snapshot();
+        $this->actingAs($this->admin)->get(route(self::INDEX, ['year' => 2025, 'month' => 1]))
+            ->assertOk()->assertViewHas('totalPoints', 0)->assertViewHas('lastUpdatedAt', null)
+            ->assertSeeText(['belum pernah diperbarui', 'Belum ada kontribusi Non-HSE pada periode ini']);
+        $this->assertSame($before, $this->snapshot());
+    }
+
+    public function test_tc12_failed_refresh_rolls_back_earlier_employees(): void
+    {
+        $this->prepareRollback();
+        $before = $this->snapshot();
+        SapMonthlySummary::updating(function (SapMonthlySummary $row): void {
+            if ($row->user_id === $this->sari->id) {
+                $this->assertSame(92, $this->summary($this->budi)->total_points);
+                throw new RuntimeException('ST27 rollback');
+            }
+        });
+        $this->refreshSap()->assertSessionHas('error', self::FAILURE);
+        $this->assertSame($before, $this->snapshot());
+        $this->assertManualLog('failed');
+    }
+
+    public function test_tc13_automatic_failure_keeps_source_and_old_summary(): void
+    {
+        $this->fourActivities();
+        $before = $this->snapshot();
+        $this->assertAutomaticFailure($this->failAutomaticCalculation());
+        $this->assertSame($before, $this->snapshot());
+    }
+
+    public function test_tc14_concurrent_refresh_is_refused_until_lock_released(): void
+    {
+        $lock = Cache::lock('sap:refresh:'.self::DECEMBER, 600);
+        $this->assertTrue($lock->get());
+        try {
+            $this->refreshSap()->assertSessionHas('error', 'Rekap SAP untuk periode ini sedang diperbarui.');
+            $this->assertDatabaseCount('sap_log_perhitungan', 0);
+            $this->assertDatabaseCount('history_sap', 0);
+        } finally {
+            $lock->release();
+        }
+        $this->refreshSap()->assertSessionHas('success');
+        $this->assertManualLog();
+    }
+
+    public function test_tc15_guest_and_employee_cannot_read_or_refresh_admin_data(): void
+    {
+        $this->fourActivities();
+        $before = $this->snapshot();
+        $this->get(route(self::INDEX))->assertRedirect(route('login'));
+        $this->post(route(self::ACTION), self::PERIOD)->assertRedirect(route('login'));
+        $this->actingAs($this->budi)->get(route(self::INDEX))->assertForbidden();
+        $this->post(route(self::ACTION), self::PERIOD)->assertForbidden();
+        $this->assertSame($before, $this->snapshot());
+        $this->assertDatabaseCount('sap_log_perhitungan', 0);
+    }
+
+    public function test_tc16_deleted_report_stays_void_after_refresh(): void
+    {
+        $report = $this->fixtures->report($this->budi);
+        $this->assertSame(1, $this->summary($this->budi)->total_points);
+        $report->delete();
+        $this->assertZero($this->budi);
+        $this->refreshSap()->assertSessionHas('success');
+        $this->assertZero($this->budi);
+        $this->assertTrue(SapEntry::sole()->is_void);
+        $report->restore();
+        $this->assertSame(1, $this->summary($this->budi)->total_points);
+        $this->assertFalse(SapEntry::sole()->is_void);
     }
 }

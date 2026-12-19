@@ -2,44 +2,37 @@
 
 namespace App\Observers;
 
-use App\Jobs\CalculateSapForUserJob;
 use App\Models\SafetyTalk;
+use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 
-/**
- * UC-25: Trigger perhitungan SAP otomatis saat Safety Talk
- * diverifikasi atau dipublikasikan.
- *
- * Menghitung SAP untuk: pembuat (created_by) dan semua peserta (attendees).
- */
-class SafetyTalkObserver
+/** @extends SapActivityObserver<SafetyTalk> */
+class SafetyTalkObserver extends SapActivityObserver
 {
-    public function updated(SafetyTalk $safetyTalk): void
+    protected const SAP_FIELDS = ['created_by', 'held_at', 'published_at', 'status', 'verified_at', 'deleted_at'];
+
+    protected const TRIGGER = 'auto_safety_talk';
+
+    protected function recipients(Model $source): array
     {
-        $justPublished = $safetyTalk->wasChanged('status') && $safetyTalk->status === 'published';
-        $justVerified = $safetyTalk->wasChanged('verified_at') && $safetyTalk->verified_at !== null;
-
-        if (! $justPublished && ! $justVerified) {
-            return;
+        if (! $source->isVerified()) {
+            return [];
         }
 
-        // Hitung SAP untuk pembuat
-        CalculateSapForUserJob::dispatch(
-            $safetyTalk->created_by,
-            'auto_safety_talk',
-        );
+        $date = $source->held_at ?? $source->published_at ?? $source->created_at;
+        $recipients = [$source->created_by => $date];
 
-        // Hitung SAP untuk semua peserta (attendees)
-        $attendeeIds = DB::table('safety_talk_attendees')
-            ->where('safety_talk_id', $safetyTalk->id)
-            ->where('user_id', '!=', $safetyTalk->created_by)
-            ->pluck('user_id');
-
-        foreach ($attendeeIds as $attendeeId) {
-            CalculateSapForUserJob::dispatch(
-                $attendeeId,
-                'auto_safety_talk',
-            );
+        $attendees = DB::table('safety_talk_attendees')->where('safety_talk_id', $source->id)->pluck('user_id');
+        foreach ($attendees as $userId) {
+            $recipients[$userId] = $date;
         }
+
+        $readers = DB::table('safety_talk_reads')->where('safety_talk_id', $source->id)->pluck('read_at', 'user_id');
+        foreach ($readers as $userId => $readAt) {
+            $recipients[$userId] ??= Carbon::parse($readAt);
+        }
+
+        return $recipients;
     }
 }

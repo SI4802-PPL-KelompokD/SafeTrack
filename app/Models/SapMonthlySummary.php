@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -72,6 +73,16 @@ class SapMonthlySummary extends Model
             ->orderBy('id');
     }
 
+    /** @return Collection<int, KonversiPoinSap> */
+    public function conversionsForCategory(bool $isHse): Collection
+    {
+        $category = $isHse ? AturanKonversiPoin::KATEGORI_HSE : AturanKonversiPoin::KATEGORI_NON_HSE;
+
+        return $this->conversions->filter(
+            static fn (KonversiPoinSap $record): bool => $record->aturanKonversi?->kategori === $category
+        )->values();
+    }
+
     public function scopeHseTargetMet(Builder $query): Builder
     {
         return $this->filterByAchievementOrConversion($query, 'target_met', true);
@@ -95,12 +106,12 @@ class SapMonthlySummary extends Model
 
     private function filterByAchievementOrConversion(Builder $query, string $flagColumn, bool $isHse): Builder
     {
-        return $query->where(function (Builder $subQuery) use ($flagColumn, $isHse): void {
-            $subQuery->where($flagColumn, true)
-                ->orWhere(function (Builder $conversionQuery) use ($isHse): void {
-                    $conversionQuery->where('is_hse_snapshot', $isHse)
-                        ->whereHas('conversions');
-                });
-        });
+        $category = $isHse ? AturanKonversiPoin::KATEGORI_HSE : AturanKonversiPoin::KATEGORI_NON_HSE;
+
+        return $query->where('is_hse_snapshot', $isHse)
+            ->where(function (Builder $query) use ($flagColumn, $category): void {
+                $query->where($flagColumn, true)
+                    ->orWhereHas('conversions.aturanKonversi', fn (Builder $rule) => $rule->where('kategori', $category));
+            });
     }
 }

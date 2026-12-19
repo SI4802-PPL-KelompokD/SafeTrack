@@ -10,6 +10,8 @@ use Illuminate\Validation\ValidationException;
 
 class EmployeeRegistryValidator
 {
+    private const ROW_PREFIX = 'Baris ';
+
     /** @param list<array<string, mixed>> $rows */
     public function validate(array $rows, bool $updateExisting): void
     {
@@ -21,24 +23,26 @@ class EmployeeRegistryValidator
         $errors = [];
         $seen = [];
         foreach ($rows as $index => $row) {
+            $errorKey = 'rows.'.$index;
+            $prefix = self::ROW_PREFIX.($index + 2).': ';
             $key = mb_strtolower((string) ($row['nik'] ?? ''));
             $employee = $existing->get($key);
             $rules = $this->rulesForRow($request, $row, $employee, $updateExisting);
             if ($updateExisting && $key !== '' && ! $employee) {
-                $errors['rows.'.$index][] = 'Baris '.($index + 2).': NIK tidak terdaftar. Kosongkan NIK untuk menambahkan karyawan baru.';
+                $errors[$errorKey][] = $prefix.'NIK tidak terdaftar. Kosongkan NIK untuk menambahkan karyawan baru.';
             }
             $validator = Validator::make($row, $rules, [
                 ...$request->messages(),
                 'nik.regex' => 'Format NIK karyawan harus EMP-001, EMP-002, dan seterusnya.',
             ]);
             foreach ($validator->errors()->all() as $message) {
-                $errors['rows.'.$index][] = 'Baris '.($index + 2).': '.$message;
+                $errors[$errorKey][] = $prefix.$message;
             }
             if ($employee?->user && ($employee->user->role !== 'employee' || $employee->user->trashed())) {
-                $errors['rows.'.$index][] = 'Baris '.($index + 2).': NIK akun Admin atau akun arsip tidak dapat digunakan.';
+                $errors[$errorKey][] = $prefix.'NIK akun Admin atau akun arsip tidak dapat digunakan.';
             }
             if ($key !== '' && isset($seen[$key])) {
-                $errors['rows.'.$index][] = 'Baris '.($index + 2).': NIK duplikat dalam file.';
+                $errors[$errorKey][] = $prefix.'NIK duplikat dalam file.';
             }
             $seen[$key] = true;
         }

@@ -2,15 +2,16 @@
 
 namespace App\Services;
 
+use App\Models\SafetyTalk;
+use App\Models\SapCalculationLog;
 use App\Models\SapEntry;
 use App\Models\SapMonthlySummary;
 use App\Models\SapPointRule;
 use App\Models\User;
+use App\Support\IdFormat;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
-use Throwable;
 
 class SapCalculationService
 {
@@ -21,113 +22,128 @@ class SapCalculationService
 
     public const ACTIVITY_INSPECTION = 'inspection_reviewed';
 
-    public const ACTIVITY_SAFETY_TALK = 'safety_talk_published';
+    public const ACTIVITY_SAFETY_TALK = SafetyTalk::ACTIVITY_SAP;
 
     public const ACTIVITY_RESOLUTION = 'resolution_accepted';
 
-    protected SapConversionService $sapConversionService;
+    private const LEGACY_TALK_ARCHIVE_PREFIX = 'Safety Talk diarsipkan: ';
 
-    protected SapActivityCollector $activityCollector;
+    private const INVALID_SOURCE = 'Aktivitas tidak lagi memenuhi syarat SAP.';
 
     public function __construct(
-        ?SapConversionService $sapConversionService = null,
-        ?SapActivityCollector $activityCollector = null
-    ) {
-        $this->sapConversionService = $sapConversionService ?? app(SapConversionService::class);
-        $this->activityCollector = $activityCollector ?? app(SapActivityCollector::class);
-    }
+        private readonly SapConversionService $sapConversionService,
+        private readonly SapActivityCollector $activityCollector,
+    ) {}
 
-    /**
-     * Hitung poin SAP bulanan untuk seorang karyawan (UC-25).
-     *
-     * @param  Carbon|string|null  $period
-     */
-    public function calculateForUser(User $user, $period = null): SapMonthlySummary
+    public function calculateForUser(User $user, Carbon|string|null $period = null): SapMonthlySummary
     {
-        $startOfMonth = $this->normalizePeriod($period);
-        $periodDate = $startOfMonth->format('Y-m-01');
+        $month = $this->normalizePeriod($period);
 
-        try {
-            $summary = DB::transaction(function () use ($user, $startOfMonth, $periodDate): SapMonthlySummary {
-                $rules = $this->getActivePointRules($periodDate);
-                $collected = $this->activityCollector->collectForUser($user->id, $startOfMonth);
+        return DB::transaction(function () use ($user, $month): SapMonthlySummary {
+            $employee = User::query()->lockForUpdate()->findOrFail($user->id);
 
-                foreach ($collected['entries'] as $activity => $entries) {
-                    $this->awardEntriesForActivity($user->id, $rules[$activity], [
-                        'period' => $periodDate,
-                        'entries' => $entries,
-                    ]);
-                }
-
-                return $this->upsertMonthlySummary($user, $periodDate, $collected['counts']);
-            });
-
-            // UC-26: Jalankan konversi otomatis setelah rekap SAP tersimpan (terisolasi dari transaksi UC-25).
-            $this->sapConversionService->convert($summary);
-
-            return $summary;
-        } catch (Throwable $e) {
-            Log::error("Kegagalan perhitungan poin SAP untuk pengguna ID {$user->id} periode {$periodDate}: ".$e->getMessage(), [
-                'user_id' => $user->id,
-                'period' => $periodDate,
-                'trace' => $e->getTraceAsString(),
-            ]);
-
-            throw $e;
-        }
-    }
-
-    /**
-     * Hitung ulang rekap SAP bulanan untuk semua karyawan aktif (UC-28).
-     *
-     * Alur Normal langkah 10: Semua karyawan dihitung dalam satu proses atomic.
-     * Alur Alternatif A2: Jika gagal, seluruh refresh dibatalkan (rollback).
-     *
-     * @param  Carbon|string|null  $period
-     * @return int Jumlah karyawan yang berhasil dihitung
-     */
-    public function recalculateAll($period = null): int
-    {
-        $periodCarbon = $this->normalizePeriod($period);
-
-        $users = User::where('is_active', true)
-            ->whereNotNull('department_id')
-            ->whereNull('deleted_at')
-            ->get();
-
-        // Wrap dalam satu transaksi besar agar atomic (P3 / A2)
-        return DB::transaction(function () use ($users, $periodCarbon): int {
-            $processed = 0;
-            foreach ($users as $user) {
-                $this->calculateForUser($user, $periodCarbon);
-                $processed++;
-            }
-
-            return $processed;
+            return $this->calculateMonthlySummary($employee, $month, $this->getActivePointRules($month->toDateString()));
         });
     }
 
-    /**
-     * Memastikan ledger sap_entries hanya mencatat satu kali per aktivitas & sumber (Idempoten).
-     *
-     * @param  array{source_id: int, earned_at: mixed, period: string}  $entry
-     */
-    protected function awardEntryIfNew(int $userId, SapPointRule $rule, array $entry): SapEntry
+    /** UC-28 menyimpan seluruh rekap dalam satu transaksi, termasuk karyawan tanpa aktivitas. */
+    public function recalculateAll(Carbon|string|null $period = null, ?int $adminId = null): int
     {
-        return SapEntry::firstOrCreate(
-            [
+        $month = $this->normalizePeriod($period);
+
+        return DB::transaction(function () use ($month, $adminId): int {
+            $employees = User::query()->with('department')
+                ->where('role', 'employee')
+                ->where('is_active', true)
+                ->whereNotNull('department_id')
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
+            $rules = $this->getActivePointRules($month->toDateString());
+            foreach ($employees as $employee) {
+                $this->calculateMonthlySummary($employee, $month, $rules);
+            }
+
+            SapCalculationLog::create([
+                'trigger_type' => SapCalculationLog::MANUAL_REFRESH,
+                'triggered_by' => $adminId,
+                'period' => $month->toDateString(),
+                'status' => 'success',
+                'processed_count' => $employees->count(),
+            ]);
+
+            return $employees->count();
+        });
+    }
+
+    /** @param array<string, SapPointRule> $rules */
+    private function calculateMonthlySummary(User $user, Carbon $month, array $rules): SapMonthlySummary
+    {
+        $period = $month->toDateString();
+        $activities = $this->activityCollector->collectForUser($user->id, $month);
+
+        foreach ($activities['entries'] as $activity => $entries) {
+            $this->syncEntries($user->id, $period, $rules[$activity], $entries);
+        }
+
+        $summary = $this->upsertMonthlySummary($user, $period, $activities['counts']);
+        $this->sapConversionService->convert($summary);
+
+        return $summary;
+    }
+
+    /**
+     * Hanya pulihkan poin yang dibatalkan oleh sinkronisasi ini.
+     * Pembatalan dengan alasan lain tetap dikelola oleh modul asal.
+     *
+     * @param  list<array{source_id: int, earned_at: Carbon}>  $entries
+     */
+    private function syncEntries(int $userId, string $period, SapPointRule $rule, array $entries): void
+    {
+        $sourceIds = array_column($entries, 'source_id');
+        $ledger = SapEntry::query()->where('user_id', $userId)->where('activity', $rule->activity);
+
+        (clone $ledger)->where('period', $period)
+            ->where('is_void', false)
+            ->whereIntegerNotInRaw('source_id', $sourceIds)
+            ->update(['is_void' => true, 'void_reason' => self::INVALID_SOURCE]);
+
+        if ($entries === []) {
+            return;
+        }
+
+        $existing = $ledger->whereIntegerInRaw('source_id', $sourceIds)->get()->keyBy('source_id');
+        foreach ($entries as $entry) {
+            $record = $existing->get($entry['source_id']) ?? new SapEntry([
+                'user_id' => $userId,
                 'activity' => $rule->activity,
                 'source_id' => $entry['source_id'],
-                'user_id' => $userId,
-            ],
-            [
+            ]);
+
+            if ($record->is_void && ! $this->canRestoreEntry($record)) {
+                continue;
+            }
+
+            $record->fill([
                 'point_rule_id' => $rule->id,
                 'points' => $rule->points,
                 'earned_at' => $entry['earned_at'],
-                'period' => $entry['period'],
+                'period' => $period,
                 'is_void' => false,
-            ]
-        );
+                'void_reason' => null,
+            ]);
+            if ($record->isDirty()) {
+                $record->save();
+            }
+        }
+    }
+
+    private function canRestoreEntry(SapEntry $record): bool
+    {
+        return $record->void_reason === self::INVALID_SOURCE
+            || ($record->activity === self::ACTIVITY_SAFETY_TALK
+                && str_starts_with((string) $record->void_reason, self::LEGACY_TALK_ARCHIVE_PREFIX));
     }
 
     /**
@@ -135,7 +151,7 @@ class SapCalculationService
      *
      * @return array<string, SapPointRule>
      */
-    protected function getActivePointRules(string $periodDate): array
+    private function getActivePointRules(string $periodDate): array
     {
         $activities = [
             self::ACTIVITY_HAZARD,
@@ -161,20 +177,6 @@ class SapCalculationService
         }
 
         return $rules;
-    }
-
-    /**
-     * @param  array{period: string, entries: list<array{source_id: int, earned_at: mixed}>}  $batch
-     */
-    private function awardEntriesForActivity(int $userId, SapPointRule $rule, array $batch): void
-    {
-        foreach ($batch['entries'] as $entry) {
-            $this->awardEntryIfNew($userId, $rule, [
-                'source_id' => $entry['source_id'],
-                'earned_at' => $entry['earned_at'],
-                'period' => $batch['period'],
-            ]);
-        }
     }
 
     /**
@@ -219,11 +221,8 @@ class SapCalculationService
         );
     }
 
-    /**
-     * @param  Carbon|string|null  $period
-     */
-    private function normalizePeriod($period): Carbon
+    private function normalizePeriod(Carbon|string|null $period): Carbon
     {
-        return $period ? Carbon::parse($period)->startOfMonth() : Carbon::now()->startOfMonth();
+        return Carbon::parse($period, IdFormat::TZ)->timezone(IdFormat::TZ)->startOfMonth();
     }
 }
