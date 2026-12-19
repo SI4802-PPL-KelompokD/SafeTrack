@@ -73,7 +73,7 @@ class DashboardSapService
             ->where('period', $ctx->periodDate)
             ->first();
 
-        $conversions = $summary?->conversions ?? collect();
+        $conversions = $summary?->conversionsForCategory($ctx->isHseEmployee) ?? collect();
         $totalPoints = (int) ($summary?->total_points ?? 0);
         $actualByActivity = [
             SapCalculationService::ACTIVITY_HAZARD => (int) ($summary?->hazard_count ?? $liveCounts['hazards']),
@@ -84,7 +84,7 @@ class DashboardSapService
 
         $hseProgress = $ctx->isHseEmployee
             ? $this->buildHseTargetProgress($ctx, $actualByActivity, $conversions->isNotEmpty() ? true : $summary?->target_met)
-            : ['items' => [], 'target_met' => $summary?->target_met];
+            : ['items' => [], 'target_met' => null];
 
         return [
             'summary' => $summary,
@@ -96,7 +96,7 @@ class DashboardSapService
             'target_met' => $hseProgress['target_met'],
             'targets' => $hseProgress['items'],
             'conversions' => $conversions,
-            'reward_eligible' => (bool) ($summary?->reward_eligible ?? false) || (! $ctx->isHseEmployee && $conversions->isNotEmpty()),
+            'reward_eligible' => ! $ctx->isHseEmployee && ($summary?->reward_eligible || $conversions->isNotEmpty()),
             'eligible_reward' => $summary?->eligibleReward,
             'next_reward' => $ctx->isHseEmployee ? null : $this->findNextReward($totalPoints),
             'leaderboard' => collect(),
@@ -123,13 +123,11 @@ class DashboardSapService
         }
 
         $items = [];
-        $allMet = true;
 
         foreach ($targets as $target) {
             $actual = $actualByActivity[$target->activity] ?? 0;
             $required = max(0, (int) $target->target_count);
             $met = $actual >= $required;
-            $allMet = $allMet && $met;
 
             $items[] = [
                 'activity' => $target->activity,
@@ -143,7 +141,7 @@ class DashboardSapService
 
         return [
             'items' => $items,
-            'target_met' => $currentTargetMet ?? $allMet,
+            'target_met' => $currentTargetMet,
         ];
     }
 

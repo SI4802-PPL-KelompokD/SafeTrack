@@ -2,6 +2,7 @@
 
 namespace Tests;
 
+use Closure;
 use Facebook\WebDriver\Remote\DesiredCapabilities;
 use Facebook\WebDriver\Remote\RemoteWebDriver;
 use Illuminate\Contracts\Console\Kernel;
@@ -91,6 +92,31 @@ abstract class DuskTestCase extends BaseTestCase
         Browser::$storeConsoleLogAt = $directory.'/console';
         Browser::$storeSourceAt = $directory.'/source';
         Browser::$waitSeconds = 10;
+    }
+
+    /** Sisakan waktu membaca hasil setelah interaksi terakhir selama demo. */
+    public function browse(Closure $callback): void
+    {
+        $start = hrtime(true);
+        parent::browse($callback);
+        $target = $this->demoMilliseconds(100);
+        if ($target === 0) {
+            return;
+        }
+
+        $remaining = $target - intdiv(hrtime(true) - $start, 1_000_000);
+        if ($remaining > 0) {
+            static::$browsers->first()->pause($remaining);
+        }
+
+        $duration = intdiv(hrtime(true) - $start, 1_000_000);
+        $directory = base_path(config('dusk.artifacts'));
+        file_put_contents($directory.'/timings.tsv', $this->nameWithDataSet()."\t".$duration.PHP_EOL, FILE_APPEND | LOCK_EX);
+    }
+
+    protected function demoMilliseconds(int $percent): int
+    {
+        return (int) getenv('DUSK_CASE_SECONDS') * 10 * $percent;
     }
 
     protected function tearDown(): void

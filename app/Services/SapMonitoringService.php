@@ -14,6 +14,8 @@ use Illuminate\Support\Collection;
 
 class SapMonitoringService
 {
+    private const CONVERSION_RELATION = 'conversions.aturanKonversi';
+
     /**
      * Memuat seluruh dataset monitoring SAP bulanan untuk halaman Admin (/sap).
      *
@@ -43,7 +45,7 @@ class SapMonitoringService
     public function getEmployeePersonalData(User $user, string $periodDate, bool $isHse): array
     {
         $summary = SapMonthlySummary::query()
-            ->when($isHse, fn (Builder $query) => $query->with('conversions.aturanKonversi'))
+            ->when($isHse, fn (Builder $query) => $query->with(self::CONVERSION_RELATION))
             ->where('user_id', $user->id)
             ->where('period', $periodDate)
             ->first();
@@ -54,7 +56,7 @@ class SapMonitoringService
         if ($isHse) {
             $targets = $user->sapTargets()->where('period', $periodDate)->get()->keyBy('activity');
             $employeeSap += $this->buildHseProgress($summary, $targets) + ['target_met' => $summary?->target_met];
-            $conversions = $summary?->conversions ?? collect();
+            $conversions = $summary?->conversionsForCategory(true) ?? collect();
         }
 
         return [
@@ -96,15 +98,15 @@ class SapMonitoringService
                 'user.employeeRegistry',
                 'department',
                 'eligibleReward',
-                'conversions.aturanKonversi',
+                self::CONVERSION_RELATION,
             ])
             ->where('period', $periodDate)
             ->where('is_hse_snapshot', false)
-            ->whereRaw('(hazard_count + inspection_count + safety_talk_count) > 0')
+            ->whereRaw('(hazard_count + inspection_count + safety_talk_count + resolution_count) > 0')
             ->whereHas('user', function (Builder $query) use ($search): void {
-                $this->constrainActiveDepartmentEmployee($query, false, $search, false);
+                $this->constrainActiveDepartmentEmployee($query, false, $search);
             })
-            ->orderByRaw('(hazard_count + inspection_count + safety_talk_count) DESC')
+            ->orderByDesc('total_points')
             ->orderBy('user_id')
             ->limit(3)
             ->get();
@@ -125,7 +127,7 @@ class SapMonitoringService
         $hseUsers = User::query()
             ->with(['department', 'sapMonthlySummaries' => fn ($query) => $query
                 ->where('period', $periodDate)
-                ->with(['department', 'conversions.aturanKonversi'])])
+                ->with(['department', self::CONVERSION_RELATION])])
             ->tap(fn (Builder $query) => $this->constrainActiveDepartmentEmployee($query, true, $search));
 
         $hseRows = $hseUsers->orderBy('name')
@@ -142,7 +144,7 @@ class SapMonitoringService
                     'department' => $summary?->department?->name ?? $employee->department?->name ?? '-',
                     'total_points' => $summary?->total_points,
                     'target_met' => $summary?->target_met,
-                    'conversions' => $summary?->conversions ?? collect(),
+                    'conversions' => $summary?->conversionsForCategory(true) ?? collect(),
                 ];
             });
 
@@ -177,7 +179,9 @@ class SapMonitoringService
      */
     private function calculateMonthlyStats(string $periodDate): array
     {
-        $baseStatsQuery = SapMonthlySummary::query()->where('period', $periodDate);
+        $baseStatsQuery = SapMonthlySummary::query()->where('period', $periodDate)
+            ->whereHas('user', fn (Builder $query) => $query
+                ->where('role', 'employee')->where('is_active', true)->whereNotNull('department_id'));
 
         $totalPoints = (int) (clone $baseStatsQuery)->sum('total_points');
         $totalEmployeesRecapped = (int) (clone $baseStatsQuery)->count();
@@ -244,10 +248,9 @@ class SapMonitoringService
         Builder $query,
         bool $isHse,
         string $search = '',
-        bool $activeOnly = true
     ): void {
         $query->where('role', 'employee')
-            ->when($activeOnly, fn (Builder $q) => $q->where('is_active', true))
+            ->where('is_active', true)
             ->whereHas('department', fn (Builder $departmentQuery) => $departmentQuery->where('is_hse', $isHse));
 
         $this->applyUserSearchFilter($query, $search);

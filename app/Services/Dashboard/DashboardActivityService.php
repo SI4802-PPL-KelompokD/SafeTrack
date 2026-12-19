@@ -151,7 +151,9 @@ class DashboardActivityService
     private function collectUserSafetyTalkActivity(int $userId, Carbon $from, Carbon $to): array
     {
         $items = [];
-        $expr = DB::raw('COALESCE(safety_talk.held_at, safety_talk.published_at, safety_talk.created_at)');
+        $table = DB::connection()->getQueryGrammar()->wrapTable('safety_talk');
+        $date = "COALESCE({$table}.held_at, {$table}.published_at, {$table}.created_at)";
+        $expr = DB::raw($date);
 
         $created = SafetyTalk::query()
             ->selectRaw('id, DATE(COALESCE(held_at, published_at, created_at)) as activity_date')
@@ -164,7 +166,7 @@ class DashboardActivityService
 
         $attended = DB::table('safety_talk_attendees')
             ->join('safety_talk', 'safety_talk_attendees.safety_talk_id', '=', 'safety_talk.id')
-            ->selectRaw('safety_talk.id, DATE(COALESCE(safety_talk.held_at, safety_talk.published_at, safety_talk.created_at)) as activity_date')
+            ->select('safety_talk.id')->selectRaw("DATE({$date}) as activity_date")
             ->where('safety_talk_attendees.user_id', $userId)
             ->whereBetween($expr, [$from, $to])
             ->get();

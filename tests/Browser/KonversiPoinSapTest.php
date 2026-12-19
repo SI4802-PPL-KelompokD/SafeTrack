@@ -2,362 +2,367 @@
 
 namespace Tests\Browser;
 
-use Carbon\Carbon;
+use App\Models\AturanKonversiPoin;
+use App\Models\HazardReport;
+use App\Models\KonversiPoinSap;
+use App\Models\SapMonthlySummary;
+use App\Models\SapTarget;
+use App\Models\User;
+use App\Services\SapCalculationService;
+use App\Support\IdFormat;
+use Database\Seeders\DemoSeeder;
+use Database\Seeders\Pbi24DuskSeeder;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
 use Laravel\Dusk\Browser;
+use Tests\Concerns\UsesXamppTestTables;
 use Tests\DuskTestCase;
 
 class KonversiPoinSapTest extends DuskTestCase
 {
-    private const STEP_PAUSE_MS = 1000;
+    use UsesXamppTestTables;
 
-    private const READ_PAUSE_MS = 2000;
+    private const RESULTS = '#sapConversionTable';
 
-    private const SECTION_PAUSE_MS = 2500;
+    private const EMPTY = '#sapConversionsEmpty';
+
+    private const TOP = '#top3NonHseTable';
+
+    private const REFRESH = '#btnRecalculateSap';
+
+    private const BIKE = 'Sepeda';
+
+    private const VOUCHER = Pbi24DuskSeeder::VOUCHER;
+
+    private const TARGET = 'Target bulanan terpenuhi';
+
+    private const BELOW = 'Belum Mencapai Ambang';
+
+    private const PERSONAL_REWARDS = '[data-sap-conversions]';
+
+    private const PERSONAL_TARGET = '[data-sap-hse-conversion]';
+
+    private const TOTAL = '#statTotalPoints';
+
+    private User $admin;
+
+    private User $employee;
+
+    private User $hse;
+
+    private string $period;
 
     protected function setUp(): void
     {
         parent::setUp();
-
-        // Bersihkan seluruh data uji SAP, aktivitas sumber poin, & konversi sebelum tiap skenario
-        DB::table('konversi_poin_sap')->delete();
-        DB::table('aturan_konversi_poin')->delete();
-        DB::table('sap_log_perhitungan')->delete();
-        DB::table('pencapaian')->delete();
-        DB::table('history_sap')->delete();
-        DB::table('target_safety_talks')->delete();
-        DB::table('penyelesaian')->delete();
-        DB::table('daily_inspection')->delete();
-        DB::table('safety_talk_attendees')->delete();
-        DB::table('safety_talk_reads')->delete();
-        DB::table('safety_talk')->delete();
-        DB::table('hazard_reports')->delete();
-
-        $this->ensureDefaultPointRule();
+        $this->createIsolatedXamppTables();
+        $this->seed(DemoSeeder::class);
+        $this->admin = User::where('username', 'admin')->sole();
+        $this->employee = User::where('username', 'karyawan')->sole();
+        $this->hse = User::where('username', 'hse')->sole();
+        $this->period = now(IdFormat::TZ)->startOfMonth()->toDateString();
     }
 
-    private function ensureDefaultPointRule(): void
+    private function activities(User $user, int $points): void
     {
-        DB::table('sap_point_rules')->updateOrInsert(
-            ['activity' => 'hazard_verified', 'effective_from' => '2020-01-01'],
-            ['points' => 1, 'effective_until' => null, 'created_at' => now(), 'updated_at' => now()]
-        );
+        (new Pbi24DuskSeeder)->activities($user, $this->admin, $this->period, $points, $user->is($this->hse));
     }
 
-    private function seedHazardReportsForUser(int $userId, int $departmentId, int $count, string $prefixTitle = 'Hazard PBI-24'): void
+    private function center(Browser $browser, string $selector): Browser
     {
-        $now = Carbon::now();
-        $categoryId = DB::table('kategori_temuan')->value('id')
-            ?? DB::table('kategori_temuan')->insertGetId([
-                'code' => 'GEN',
-                'name' => 'Umum',
-                'is_active' => true,
-                'created_at' => $now,
-                'updated_at' => $now,
-            ]);
+        $browser->script("document.querySelector('{$selector}').scrollIntoView({block: 'center', behavior: 'instant'})");
 
-        $areaId = DB::table('area_kerja')->value('id')
-            ?? DB::table('area_kerja')->insertGetId([
-                'name' => 'Area Produksi',
-                'is_active' => true,
-                'created_at' => $now,
-                'updated_at' => $now,
-            ]);
-
-        for ($i = 1; $i <= $count; $i++) {
-            DB::table('hazard_reports')->insert([
-                'client_request_id' => (string) Str::uuid(),
-                'reporter_id' => $userId,
-                'reporter_department_id' => $departmentId,
-                'category_id' => $categoryId,
-                'work_area_id' => $areaId,
-                'title' => "{$prefixTitle} #{$i}",
-                'location' => 'Area Uji',
-                'description' => "Deskripsi hazard uji #{$i}",
-                'risk_level' => 'low',
-                'status' => 'open',
-                'verified_at' => $now,
-                'reported_at' => $now,
-                'created_at' => $now,
-                'updated_at' => $now,
-            ]);
-        }
+        return $browser;
     }
 
-    private function seedHseActivityTargets(int $userId, int $adminId): void
+    private function reward(int $threshold = 10, string $name = self::BIKE): void
     {
-        $period = Carbon::now()->startOfMonth()->format('Y-m-01');
-        foreach (['hazard_verified' => 2, 'inspection_reviewed' => 1, 'safety_talk_published' => 1] as $activity => $targetCount) {
-            DB::table('target_safety_talks')->updateOrInsert(
-                ['user_id' => $userId, 'period' => $period, 'activity' => $activity],
-                ['target_count' => $targetCount, 'created_by' => $adminId, 'created_at' => now(), 'updated_at' => now()]
-            );
-        }
+        AturanKonversiPoin::factory()->nonHseReward($threshold, $name)->create();
     }
 
-    private function loginAs(Browser $browser, string $username): Browser
+    private function target(): void
     {
-        $browser->driver->manage()->deleteAllCookies();
-
-        return $browser->visit('/login')
-            ->waitFor('#login', 10)
-            ->pause(self::STEP_PAUSE_MS)
-            ->clear('login')->pause(300)
-            ->type('login', $username)->pause(500)
-            ->clear('password')->pause(300)
-            ->type('password', 'DemoOnly!2026')->pause(500)
-            ->press('Masuk ke workspace')
-            ->waitForLocation('/dashboard', 15)
-            ->pause(self::READ_PAUSE_MS);
+        AturanKonversiPoin::factory()->hseTarget(10)->create();
     }
 
-    // ──────────────────────────────────────────────────────
-    // TC-13a: Status konversi Non-HSE (multi-reward) tampil pada rekap SAP & dashboard karyawan
-    // ──────────────────────────────────────────────────────
+    private function summary(User $user): SapMonthlySummary
+    {
+        return SapMonthlySummary::where('user_id', $user->id)->where('period', $this->period)->sole();
+    }
+
+    private function calculate(Browser $browser): Browser
+    {
+        $browser->loginAs($this->admin)->visitRoute('sap.index', [
+            'year' => (int) substr($this->period, 0, 4),
+            'month' => (int) substr($this->period, 5, 2),
+        ])->waitFor(self::REFRESH);
+
+        return $this->recalculate($browser);
+    }
+
+    private function recalculate(Browser $browser): Browser
+    {
+        $this->center($browser, self::REFRESH)->pause($this->demoMilliseconds(14));
+
+        return $browser->waitForReload(function (Browser $page): void {
+            $page->click(self::REFRESH)->waitForDialog()->pause($this->demoMilliseconds(7))->acceptDialog();
+        }, 20)->waitFor('.alert-box.success')->assertSeeIn('.alert-box.success', 'Rekap pencapaian SAP berhasil diperbarui')->pause($this->demoMilliseconds(12));
+    }
+
+    private function personalDashboard(Browser $browser, User $employee): Browser
+    {
+        return $browser->loginAs($employee)->visitRoute('dashboard')->waitFor('[data-stat-card="sap"]')
+            ->assertDontSee('Khusus admin')->assertDontSee('Aturan Konversi Poin dan Reward')
+            ->assertMissing('#dashboardSidebar a[href="'.route('sap.index').'"]')
+            ->assertPresent('#dashboardSidebar a[href="'.route('sap.mine').'"]');
+    }
+
+    private function assertSingleBike(int $points, string $case): void
+    {
+        $this->reward();
+        $this->activities($this->employee, $points);
+        $this->browse(function (Browser $browser) use ($points, $case): void {
+            $this->calculate($browser)->assertSeeIn(self::TOP, self::BIKE)
+                ->assertCount(self::RESULTS.' tbody tr', 1)
+                ->assertSeeIn(self::RESULTS, $this->employee->name)
+                ->assertSeeIn(self::RESULTS.' tbody td:nth-child(3)', $points.' pts')
+                ->assertSeeIn(self::RESULTS.' tbody td:nth-child(4)', '10 pts')
+                ->assertSeeIn(self::RESULTS, self::BIKE)->scrollIntoView(self::RESULTS)->screenshot($case);
+        });
+        $summary = $this->summary($this->employee);
+        $this->assertTrue($summary->reward_eligible);
+        $this->assertSame($points, $summary->total_points);
+        $this->assertSame($points === 10 ? [7, 2, 0, 1] : [10, 3, 0, 1],
+            [$summary->hazard_count, $summary->inspection_count, $summary->safety_talk_count, $summary->resolution_count]);
+        $this->assertSame($points, $summary->conversions()->sole()->poin_saat_konversi);
+    }
+
+    public function test_tc01_non_hse_exact_threshold(): void
+    {
+        $this->assertSingleBike(10, 'TC-01');
+    }
+
+    public function test_tc02_non_hse_above_threshold(): void
+    {
+        $this->assertSingleBike(14, 'TC-02');
+    }
+
+    public function test_tc03_exact_hse_target(): void
+    {
+        $this->target();
+        $this->activities($this->hse, 10);
+        $this->browse(function (Browser $browser): void {
+            $this->calculate($browser)->assertSeeIn(self::RESULTS, self::TARGET)
+                ->assertSeeIn(self::RESULTS, $this->hse->name)
+                ->assertSeeIn(self::RESULTS, '10 pts')->scrollIntoView(self::RESULTS)->screenshot('TC-03');
+        });
+        $summary = $this->summary($this->hse);
+        $this->assertTrue($summary->target_met);
+        $this->assertFalse($summary->reward_eligible);
+        $this->assertSame([6, 3, 1, 0], [$summary->hazard_count, $summary->inspection_count, $summary->safety_talk_count, $summary->resolution_count]);
+    }
+
+    private function twoRewards(): void
+    {
+        $this->reward();
+        $this->reward(25, self::VOUCHER);
+        $this->activities($this->employee, 30);
+    }
+
+    public function test_tc04_both_rewards_are_recorded_without_spending_points(): void
+    {
+        $this->twoRewards();
+        $this->browse(function (Browser $browser): void {
+            $this->calculate($browser)->assertSeeIn(self::TOTAL, '30')
+                ->assertCount(self::RESULTS.' tbody tr', 2)
+                ->assertSeeIn(self::RESULTS, self::BIKE)->assertSeeIn(self::RESULTS, self::VOUCHER)
+                ->scrollIntoView(self::RESULTS)->screenshot('TC-04');
+        });
+        $summary = $this->summary($this->employee);
+        $this->assertSame(30, $summary->total_points);
+        $this->assertSame([20, 5, 2, 3], [$summary->hazard_count, $summary->inspection_count, $summary->safety_talk_count, $summary->resolution_count]);
+        $this->assertSame([10, 25], $summary->conversions->pluck('ambang_saat_konversi')->all());
+    }
+
+    public function test_tc05_two_refreshes_do_not_duplicate_a_conversion(): void
+    {
+        $this->reward();
+        $this->activities($this->employee, 10);
+        $this->browse(function (Browser $browser): void {
+            $this->calculate($browser)->assertSeeIn(self::RESULTS, self::BIKE);
+            $before = KonversiPoinSap::sole()->getAttributes();
+            $this->recalculate($browser)->assertCount(self::RESULTS.' tbody tr', 1)
+                ->assertSeeIn(self::RESULTS, self::BIKE)->scrollIntoView(self::RESULTS)->screenshot('TC-05');
+            $this->assertSame($before, KonversiPoinSap::sole()->getAttributes());
+        });
+    }
+
+    public function test_tc06_corrected_total_revokes_the_only_reward(): void
+    {
+        $this->reward();
+        $this->activities($this->employee, 12);
+        $this->browse(function (Browser $browser): void {
+            $this->calculate($browser)->assertSeeIn(self::RESULTS, self::BIKE)->assertSeeIn(self::TOTAL, '12');
+            HazardReport::where('reporter_id', $this->employee->id)->orderBy('id')->limit(4)->delete();
+            $this->recalculate($browser)->assertSeeIn(self::TOTAL, '8')
+                ->assertSeeIn(self::TOP, self::BELOW)->assertPresent(self::EMPTY)
+                ->assertSeeIn(self::EMPTY, 'Belum ada hasil konversi poin SAP pada periode ini')
+                ->screenshot('TC-06');
+        });
+        $this->assertFalse($this->summary($this->employee)->reward_eligible);
+        $this->assertDatabaseCount('konversi_poin_sap', 0);
+    }
+
+    private function assertNoConversion(User $employee, int $points, string $case): void
+    {
+        $this->activities($employee, $points);
+        $this->browse(function (Browser $browser) use ($points, $case): void {
+            $this->calculate($browser)->assertSeeIn(self::TOTAL, (string) $points)
+                ->assertSeeIn('#statTargetMet', '0 HSE')->assertSeeIn('#statTargetMet', '0 Reward')
+                ->assertPresent(self::EMPTY)->assertMissing(self::RESULTS);
+            if ($case === 'TC-07') {
+                $browser->assertSeeIn(self::TOP, self::BELOW);
+            }
+            $browser->screenshot($case);
+        });
+        $summary = $this->summary($employee);
+        $this->assertSame($points, $summary->total_points);
+        $this->assertFalse($summary->reward_eligible);
+        $this->assertNull($summary->target_met);
+        $this->assertDatabaseCount('konversi_poin_sap', 0);
+    }
+
+    public function test_tc07_below_threshold(): void
+    {
+        $this->reward();
+        $this->assertNoConversion($this->employee, 9, 'TC-07');
+    }
+
+    public function test_tc08_without_rules(): void
+    {
+        $this->assertNoConversion($this->employee, 10, 'TC-08');
+    }
+
+    public function test_tc09_inactive_rule(): void
+    {
+        AturanKonversiPoin::factory()->nonHseReward()->nonaktif()->create();
+        $this->assertNoConversion($this->employee, 10, 'TC-09');
+    }
+
+    public function test_tc10_non_hse_cannot_earn_hse_target(): void
+    {
+        $this->target();
+        $this->assertNoConversion($this->employee, 10, 'TC-10');
+    }
+
+    public function test_tc11_hse_cannot_earn_reward(): void
+    {
+        $this->reward();
+        $this->assertNoConversion($this->hse, 10, 'TC-11');
+    }
+
+    public function test_tc12_conversion_failure_keeps_the_point_and_allows_retry(): void
+    {
+        $this->reward(1);
+        $this->activities($this->employee, 1);
+        $prefix = DB::connection()->getTablePrefix();
+        DB::unprepared("CREATE TRIGGER {$prefix}fail_conversion BEFORE INSERT ON {$prefix}konversi_poin_sap
+            FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ST28 TC-12'");
+        $this->browse(function (Browser $browser) use ($prefix): void {
+            try {
+                $this->calculate($browser)->assertSeeIn(self::TOTAL, '1')
+                    ->assertPresent(self::EMPTY)->screenshot('TC-12')->pause($this->demoMilliseconds(9));
+                $summary = $this->summary($this->employee);
+                $this->assertSame(1, $summary->total_points);
+                $this->assertFalse($summary->reward_eligible);
+                $this->assertDatabaseCount('konversi_poin_sap', 0);
+            } finally {
+                DB::unprepared("DROP TRIGGER {$prefix}fail_conversion");
+            }
+            $this->recalculate($browser)->assertSeeIn(self::RESULTS, self::BIKE)->scrollIntoView(self::RESULTS)->screenshot('TC-12-retry');
+            $this->assertTrue($this->summary($this->employee)->reward_eligible);
+        });
+    }
+
     public function test_tc13a_non_hse_conversion_rewards_display_on_sap_and_employee_dashboard(): void
     {
-        $karyawan = DB::table('users')->where('username', 'karyawan')->first();
-        $this->assertNotNull($karyawan);
-
-        // Siapkan 2 hazard valid (2 poin) & 2 aturan reward Non-HSE aktif
-        $this->seedHazardReportsForUser($karyawan->id, $karyawan->department_id, 2, 'Hazard Non-HSE');
-
-        DB::table('aturan_konversi_poin')->insert([
-            [
-                'kategori' => 'NON_HSE',
-                'ambang_poin' => 1,
-                'nama_reward' => 'Sepeda',
-                'aktif' => true,
-                'created_at' => now(),
-                'updated_at' => now(),
-            ],
-            [
-                'kategori' => 'NON_HSE',
-                'ambang_poin' => 2,
-                'nama_reward' => 'Reward Lanjutan Helm',
-                'aktif' => true,
-                'created_at' => now(),
-                'updated_at' => now(),
-            ],
-        ]);
-
+        $this->twoRewards();
+        $this->reward(50, 'Jaket K3');
         $this->browse(function (Browser $browser): void {
-            // Admin memicu hitung ulang agar konversi otomatis tercatat
-            $this->loginAs($browser, 'admin')
-                ->visit('/sap')
-                ->waitFor('#btnRecalculateSap', 10)
-                ->pause(self::STEP_PAUSE_MS)
-                ->press('#btnRecalculateSap')
-                ->pause(800)
-                ->waitForDialog()
-                ->acceptDialog()
-                ->waitForText('Rekap pencapaian SAP berhasil diperbarui', 15)
-                ->pause(self::READ_PAUSE_MS);
-
-            // Kedua reward tampil di Top 3 Non-HSE dan tabel Hasil Konversi Poin SAP
-            $browser->assertSee('Karyawan Demo')
-                ->assertSee('Sepeda')
-                ->assertSee('Reward Lanjutan Helm')
-                ->assertPresent('#sapConversionTable')
-                ->assertSeeIn('#sapConversionTable', 'Sepeda')
-                ->assertSeeIn('#sapConversionTable', 'Reward Lanjutan Helm')
-                ->pause(self::SECTION_PAUSE_MS)
-                ->screenshot('PBI24-TC13a-admin-sap-non-hse-rewards');
-
-            // Karyawan Non-HSE melihat reward miliknya pada halaman Dashboard tanpa tautan Admin /sap di sidebar & tanpa emoji
-            $this->loginAs($browser, 'karyawan')
-                ->assertSee('Hak Reward K3')
-                ->assertSee('Sepeda (1 pts)')
-                ->assertSee('Reward Lanjutan Helm (2 pts)')
-                ->assertDontSee('🎁')
-                ->assertDontSee('Khusus admin')
-                ->assertDontSee('Aturan Konversi Poin dan Reward')
-                ->assertMissing('#dashboardSidebar a[href="'.route('sap.index').'"]')
-                ->assertPresent('#dashboardSidebar a[href="'.route('sap.mine').'"]')
-                ->pause(self::SECTION_PAUSE_MS)
-                ->screenshot('PBI24-TC13a-employee-dashboard-rewards');
+            $this->calculate($browser)->assertSeeIn(self::TOP, $this->employee->name)
+                ->assertSeeIn(self::TOP, self::BIKE)->assertSeeIn(self::TOP, self::VOUCHER)
+                ->assertSeeIn(self::RESULTS, self::BIKE)->assertSeeIn(self::RESULTS, self::VOUCHER);
+            $this->personalDashboard($browser, $this->employee)->assertSee('Hak Reward K3')
+                ->assertSeeIn(self::PERSONAL_REWARDS, 'Sepeda (10 pts)')
+                ->assertSeeIn(self::PERSONAL_REWARDS, self::VOUCHER.' (25 pts)')
+                ->assertSee('Menuju: Jaket K3')->assertSee('30 / 50 poin')->assertDontSee('🎁');
+            $this->center($browser, self::PERSONAL_REWARDS)->screenshot('TC-13a');
         });
     }
 
-    // ──────────────────────────────────────────────────────
-    // TC-13b: Status konversi HSE (target bulanan terpenuhi) tampil pada rekap SAP & dashboard HSE
-    // ──────────────────────────────────────────────────────
     public function test_tc13b_hse_conversion_target_displays_on_sap_and_hse_dashboard(): void
     {
-        $admin = DB::table('users')->where('username', 'admin')->first();
-        $hseUser = DB::table('users')->where('username', 'hse')->first();
-        $this->assertNotNull($admin);
-        $this->assertNotNull($hseUser);
-
-        $this->seedHazardReportsForUser($hseUser->id, $hseUser->department_id, 2, 'Hazard HSE');
-        $this->seedHseActivityTargets($hseUser->id, $admin->id);
-
-        DB::table('aturan_konversi_poin')->insert([
-            'kategori' => 'HSE',
-            'ambang_poin' => 2,
-            'nama_reward' => null,
-            'aktif' => true,
-            'created_at' => now(),
-            'updated_at' => now(),
+        $this->target();
+        $this->activities($this->hse, 12);
+        SapTarget::create([
+            'user_id' => $this->hse->id, 'period' => $this->period,
+            'activity' => SapCalculationService::ACTIVITY_HAZARD, 'target_count' => 15,
+            'created_by' => $this->admin->id,
         ]);
-
         $this->browse(function (Browser $browser): void {
-            $this->loginAs($browser, 'admin')
-                ->visit('/sap')
-                ->waitFor('#btnRecalculateSap', 10)
-                ->pause(self::STEP_PAUSE_MS)
-                ->press('#btnRecalculateSap')
-                ->pause(800)
-                ->waitForDialog()
-                ->acceptDialog()
-                ->waitForText('Rekap pencapaian SAP berhasil diperbarui', 15)
-                ->pause(self::READ_PAUSE_MS);
-
-            // Tabel Pencapaian HSE dan tabel Konversi menampilkan status target bulanan terpenuhi
-            $browser->assertPresent('#hseAchievementTable')
-                ->assertSeeIn('#hseAchievementTable', 'Petugas HSE')
-                ->assertSeeIn('#hseAchievementTable', 'Target bulanan terpenuhi')
-                ->assertPresent('#sapConversionTable')
-                ->assertSeeIn('#sapConversionTable', 'Petugas HSE')
-                ->assertSeeIn('#sapConversionTable', 'Target bulanan terpenuhi')
-                ->pause(self::SECTION_PAUSE_MS)
-                ->screenshot('PBI24-TC13b-admin-sap-hse-target');
-
-            // Karyawan HSE melihat target terpenuhi di Dashboard
-            $this->loginAs($browser, 'hse')
-                ->assertSee('Target K3 (HSE)')
-                ->assertSee('Target bulanan terpenuhi')
-                ->pause(self::SECTION_PAUSE_MS)
-                ->screenshot('PBI24-TC13b-hse-dashboard-target');
+            $this->calculate($browser)->assertSeeIn('#hseAchievementTable', $this->hse->name)
+                ->assertSeeIn('#hseAchievementTable', self::TARGET)
+                ->assertSeeIn(self::RESULTS, $this->hse->name)->assertSeeIn(self::RESULTS, self::TARGET);
+            $this->personalDashboard($browser, $this->hse)
+                ->assertSeeIn(self::PERSONAL_TARGET, 'Target K3 (HSE)')
+                ->assertSeeIn(self::PERSONAL_TARGET, self::TARGET)
+                ->assertSee('Ambang 10 pts (tercapai pada 12 pts)')->assertDontSee('🎁')
+                ->assertSee('12 / 15 (80%)');
+            $this->center($browser, self::PERSONAL_TARGET)->screenshot('TC-13b');
         });
     }
 
-    // ──────────────────────────────────────────────────────
-    // TC-13c (A5/TC-06 UI): Poin turun di bawah ambang mencabut konversi di UI
-    // ──────────────────────────────────────────────────────
     public function test_tc13c_revoked_conversion_updates_ui_when_points_drop_below_threshold(): void
     {
-        $karyawan = DB::table('users')->where('username', 'karyawan')->first();
-        $this->assertNotNull($karyawan);
-
-        $this->seedHazardReportsForUser($karyawan->id, $karyawan->department_id, 2, 'Hazard Turun');
-
-        DB::table('aturan_konversi_poin')->insert([
-            'kategori' => 'NON_HSE',
-            'ambang_poin' => 2,
-            'nama_reward' => 'Sepeda',
-            'aktif' => true,
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
-
-        $this->browse(function (Browser $browser) use ($karyawan): void {
-            // Tahap 1: poin = 2 -> reward Sepeda tampil
-            $this->loginAs($browser, 'admin')
-                ->visit('/sap')
-                ->waitFor('#btnRecalculateSap', 10)
-                ->press('#btnRecalculateSap')
-                ->pause(800)
-                ->waitForDialog()
-                ->acceptDialog()
-                ->waitForText('Rekap pencapaian SAP berhasil diperbarui', 15)
-                ->assertSeeIn('#sapConversionTable', 'Sepeda')
-                ->pause(self::STEP_PAUSE_MS);
-
-            // Tahap 2: void 1 entry pada ledger pencapaian sehingga poin valid menjadi 1 (< ambang 2)
-            $entryToVoid = DB::table('pencapaian')
-                ->where('user_id', $karyawan->id)
-                ->orderByDesc('id')
-                ->first();
-            $this->assertNotNull($entryToVoid);
-
-            DB::table('pencapaian')
-                ->where('id', $entryToVoid->id)
-                ->update(['is_void' => true, 'void_reason' => 'Simulasi koreksi poin TC-06']);
-
-            // Hitung ulang kembali via tombol GUI
-            $browser->press('#btnRecalculateSap')
-                ->pause(800)
-                ->waitForDialog()
-                ->acceptDialog()
-                ->waitForText('Rekap pencapaian SAP berhasil diperbarui', 15)
-                ->pause(self::READ_PAUSE_MS);
-
-            // Status Sepeda dicabut dari UI dan berubah menjadi Belum Mencapai Ambang
-            $browser->assertSee('Belum Mencapai Ambang')
-                ->assertPresent('#sapConversionsEmpty')
-                ->assertSee('Belum ada hasil konversi poin SAP pada periode ini')
-                ->pause(self::SECTION_PAUSE_MS)
-                ->screenshot('PBI24-TC13c-revoked-after-recalculate');
+        $this->twoRewards();
+        $this->browse(function (Browser $browser): void {
+            $this->calculate($browser)->assertCount(self::RESULTS.' tbody tr', 2);
+            $this->employee->sapEntries()->where('period', $this->period)
+                ->where('activity', SapCalculationService::ACTIVITY_HAZARD)->orderBy('id')->limit(18)
+                ->update(['is_void' => true, 'void_reason' => 'Koreksi poin TC-13c']);
+            $this->recalculate($browser)->assertSeeIn(self::TOTAL, '12')
+                ->assertCount(self::RESULTS.' tbody tr', 1)
+                ->assertSeeIn(self::RESULTS, self::BIKE)->assertDontSeeIn(self::RESULTS, self::VOUCHER)
+                ->assertSeeIn(self::RESULTS.' tbody td:nth-child(3)', '30 pts')
+                ->scrollIntoView(self::RESULTS)->screenshot('TC-13c');
+            $this->personalDashboard($browser, $this->employee)
+                ->assertSeeIn(self::PERSONAL_REWARDS, self::BIKE)
+                ->assertDontSeeIn(self::PERSONAL_REWARDS, self::VOUCHER);
+            $this->center($browser, self::PERSONAL_REWARDS)->screenshot('TC-13c-pribadi');
         });
+        $this->assertTrue($this->summary($this->employee)->reward_eligible);
     }
 
-    // ──────────────────────────────────────────────────────
-    // TC-14: Pembatasan akses guest & lintas karyawan
-    // ──────────────────────────────────────────────────────
     public function test_tc14_guest_redirected_and_employee_isolated_to_own_conversion(): void
     {
-        $karyawan = DB::table('users')->where('username', 'karyawan')->first();
-        $hseUser = DB::table('users')->where('username', 'hse')->first();
-        $this->assertNotNull($karyawan);
-        $this->assertNotNull($hseUser);
-
-        $this->seedHazardReportsForUser($karyawan->id, $karyawan->department_id, 1, 'Hazard Isolasi');
-        $this->seedHazardReportsForUser($hseUser->id, $hseUser->department_id, 1, 'Hazard HSE Isolasi');
-
-        DB::table('aturan_konversi_poin')->insert([
-            [
-                'kategori' => 'NON_HSE',
-                'ambang_poin' => 1,
-                'nama_reward' => 'Sepeda Pribadi',
-                'aktif' => true,
-                'created_at' => now(),
-                'updated_at' => now(),
-            ],
-            [
-                'kategori' => 'HSE',
-                'ambang_poin' => 1,
-                'nama_reward' => null,
-                'aktif' => true,
-                'created_at' => now(),
-                'updated_at' => now(),
-            ],
-        ]);
+        $other = User::factory()->create(['name' => 'Karyawan Lain', 'department_id' => $this->employee->department_id]);
+        $this->reward();
+        $this->reward(25, 'Motor Mini');
+        $this->activities($this->employee, 10);
+        $this->activities($other, 25);
 
         $this->browse(function (Browser $browser): void {
-            // Hitung poin & konversi lewat Admin
-            $this->loginAs($browser, 'admin')
-                ->visit('/sap')
-                ->waitFor('#btnRecalculateSap', 10)
-                ->press('#btnRecalculateSap')
-                ->pause(800)
-                ->waitForDialog()
-                ->acceptDialog()
-                ->waitForText('Rekap pencapaian SAP berhasil diperbarui', 15)
-                ->pause(self::STEP_PAUSE_MS);
-
-            // Logout dengan clear cookies -> guest akses /sap dan /dashboard diredirect ke /login
-            $browser->driver->manage()->deleteAllCookies();
-            $browser->visit('/sap')
-                ->waitForLocation('/login', 10)
-                ->assertPathIs('/login')
-                ->pause(self::STEP_PAUSE_MS);
-
-            // Karyawan Non-HSE hanya melihat miliknya di /dashboard tanpa tautan Admin /sap di sidebar, dan ditolak saat membuka /sap
-            $this->loginAs($browser, 'karyawan')
-                ->assertSee('Sepeda Pribadi')
-                ->assertDontSee('Target bulanan terpenuhi')
-                ->assertDontSee('Aturan Konversi Poin dan Reward')
-                ->assertMissing('#dashboardSidebar a[href="'.route('sap.index').'"]')
-                ->assertPresent('#dashboardSidebar a[href="'.route('sap.mine').'"]')
-                ->assertDontSee('Khusus admin')
-                ->pause(self::STEP_PAUSE_MS)
-                ->visit('/sap')
-                ->pause(self::READ_PAUSE_MS)
-                ->assertDontSee('Pencapaian SAP Karyawan')
-                ->pause(self::SECTION_PAUSE_MS)
-                ->screenshot('PBI24-TC14-access-control-karyawan');
+            $browser->visitRoute('sap.index')->waitForLocation('/login')
+                ->visitRoute('dashboard')->waitForLocation('/login');
+            $this->calculate($browser)->assertSeeIn(self::RESULTS, 'Karyawan Lain')
+                ->assertSeeIn(self::RESULTS, 'Motor Mini');
+            $before = KonversiPoinSap::orderBy('id')->get()->toArray();
+            $this->personalDashboard($browser, $this->employee)
+                ->assertSeeIn(self::PERSONAL_REWARDS, self::BIKE)
+                ->assertDontSeeIn(self::PERSONAL_REWARDS, 'Motor Mini')->assertDontSee('Karyawan Lain')
+                ->assertDontSee(self::TARGET)->screenshot('TC-14-pribadi')->pause($this->demoMilliseconds(23))
+                ->visitRoute('sap.index')->waitForText('403')->assertDontSee('Pencapaian SAP Karyawan')
+                ->assertMissing(self::RESULTS)->screenshot('TC-14');
+            $this->assertSame($before, KonversiPoinSap::orderBy('id')->get()->toArray());
         });
     }
 }

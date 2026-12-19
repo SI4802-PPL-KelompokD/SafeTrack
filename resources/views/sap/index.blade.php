@@ -747,7 +747,7 @@
                 <div style="text-align:right;font-size:12.5px;color:var(--text-muted);margin-top:8px;">
                     <span style="font-weight:600;">Terakhir diperbarui:</span>
                     @if ($lastUpdatedAt)
-                        <span id="lastUpdatedLabel" style="color:var(--text-heading);font-weight:700;">{{ $lastUpdatedAt->format('d/m/Y H:i') }}</span>
+                        <span id="lastUpdatedLabel" style="color:var(--text-heading);font-weight:700;">{{ $lastUpdatedAt->copy()->timezone(\App\Support\IdFormat::TZ)->format('d/m/Y H:i') }}</span>
                     @else
                         <span id="lastUpdatedLabel" style="color:var(--text-light);font-style:italic;">belum pernah diperbarui</span>
                     @endif
@@ -927,38 +927,22 @@
                                         </td>
                                         <td style="text-align:center;">
                                             @php
-                                                $summaryConversions = $summary->conversions ?? collect();
+                                                $summaryConversions = $summary->conversionsForCategory(false);
                                             @endphp
-                                            @if ($summary->is_hse_snapshot)
-                                                @if ($summaryConversions->isNotEmpty())
-                                                    <div style="display:flex;flex-wrap:wrap;justify-content:center;gap:6px;">
-                                                        @foreach ($summaryConversions as $conversion)
-                                                            <span class="badge-target met" title="Tercapai pada {{ $conversion->poin_saat_konversi }} pts (ambang {{ $conversion->ambang_saat_konversi }} pts)">{{ $conversion->keterangan }} ({{ $conversion->ambang_saat_konversi }} pts)</span>
-                                                        @endforeach
-                                                    </div>
-                                                @elseif ($summary->target_met === true)
-                                                    <span class="badge-target met" title="KPI / Target Bulanan HSE Terpenuhi">Target Terpenuhi</span>
-                                                @elseif ($summary->target_met === false)
-                                                    <span class="badge-target unmet" title="Poin SAP belum mencapai ambang target HSE">Target Belum Terpenuhi</span>
-                                                @else
-                                                    <span class="badge-target none" title="Aturan konversi target HSE belum ditetapkan">-</span>
-                                                @endif
+                                            @if ($summaryConversions->isNotEmpty())
+                                                <div style="display:flex;flex-wrap:wrap;justify-content:center;gap:6px;">
+                                                    @foreach ($summaryConversions as $conversion)
+                                                        <span class="badge-reward eligible" title="Dikonversi pada {{ $conversion->poin_saat_konversi }} pts (ambang {{ $conversion->ambang_saat_konversi }} pts)">{{ $conversion->keterangan }} ({{ $conversion->ambang_saat_konversi }} pts)</span>
+                                                    @endforeach
+                                                </div>
+                                            @elseif ($summary->reward_eligible && $summary->eligibleReward)
+                                                <span class="badge-reward eligible" title="Berhak atas reward sesuai ambang poin">{{ $summary->eligibleReward->name }} ({{ $summary->eligibleReward->required_points }} pts)</span>
                                             @else
-                                                @if ($summaryConversions->isNotEmpty())
-                                                    <div style="display:flex;flex-wrap:wrap;justify-content:center;gap:6px;">
-                                                        @foreach ($summaryConversions as $conversion)
-                                                            <span class="badge-reward eligible" title="Dikonversi pada {{ $conversion->poin_saat_konversi }} pts (ambang {{ $conversion->ambang_saat_konversi }} pts)">{{ $conversion->keterangan }} ({{ $conversion->ambang_saat_konversi }} pts)</span>
-                                                        @endforeach
-                                                    </div>
-                                                @elseif ($summary->reward_eligible && $summary->eligibleReward)
-                                                    <span class="badge-reward eligible" title="Berhak atas reward sesuai ambang poin">{{ $summary->eligibleReward->name }} ({{ $summary->eligibleReward->required_points }} pts)</span>
-                                                @else
-                                                    <span class="badge-reward not-eligible" title="Poin belum mencapai ambang reward aktif">Belum Mencapai Ambang</span>
-                                                @endif
+                                                <span class="badge-reward not-eligible" title="Poin belum mencapai ambang reward aktif">Belum Mencapai Ambang</span>
                                             @endif
                                         </td>
                                         <td style="font-size:12px;color:var(--text-muted);">
-                                            {{ $summary->calculated_at ? $summary->calculated_at->format('d/m/Y H:i') : '-' }}
+                                            {{ $summary->calculated_at ? $summary->calculated_at->copy()->timezone(\App\Support\IdFormat::TZ)->format('d/m/Y H:i') : '-' }}
                                         </td>
                                     </tr>
                                 @endforeach
@@ -1094,7 +1078,7 @@
                                 @foreach ($conversionRecords as $record)
                                     @php
                                         $rekap = $record->rekapSap;
-                                        $recordIsHse = (bool) ($rekap?->is_hse_snapshot ?? ($record->aturanKonversi?->kategori === \App\Models\AturanKonversiPoin::KATEGORI_HSE));
+                                        $recordIsHse = (bool) ($record->aturanKonversi?->kategori === \App\Models\AturanKonversiPoin::KATEGORI_HSE);
                                     @endphp
                                     <tr>
                                         <td>
@@ -1121,7 +1105,7 @@
                                             @endif
                                         </td>
                                         <td style="font-size:12px;color:var(--text-muted);">
-                                            {{ $record->dikonversi_at ? $record->dikonversi_at->format('d/m/Y H:i') : '-' }}
+                                            {{ $record->dikonversi_at ? $record->dikonversi_at->copy()->timezone(\App\Support\IdFormat::TZ)->format('d/m/Y H:i') : '-' }}
                                         </td>
                                     </tr>
                                 @endforeach
@@ -1137,12 +1121,16 @@
 <script>
     // UC-28 P1: Tombol Refresh nonaktif dan berubah menjadi "Memperbarui..." saat proses berjalan
     function handleRecalculateSubmit() {
+        const btn = document.getElementById('btnRecalculateSap');
+        if (btn.disabled) {
+            return false;
+        }
+
         var periodText = '{{ Carbon\Carbon::createFromDate($selectedYear, $selectedMonth, 1)->translatedFormat("F Y") }}';
         if (!confirm('Jalankan hitung ulang poin SAP untuk periode ' + periodText + '? Semua aktivitas valid akan disinkronkan ke ledger.')) {
             return false;
         }
 
-        var btn = document.getElementById('btnRecalculateSap');
         var label = document.getElementById('recalcLabel');
         var icon = document.getElementById('recalcIcon');
 

@@ -9,13 +9,17 @@ use App\Support\IdFormat;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\View\View;
 use Throwable;
 
 class SapController extends Controller
 {
+    private const INDEX_ROUTE = 'sap.index';
+
+    private const REFRESH_LOCK_SECONDS = 600;
+
     public const TARGET_HAZARD = 4;
 
     public const TARGET_INSPECTION = 3;
@@ -30,7 +34,7 @@ class SapController extends Controller
      */
     public function index(Request $request, SapMonitoringService $monitoringService): View
     {
-        $filter = $this->resolvePeriodRequest($request, true, IdFormat::TZ);
+        $filter = $this->resolvePeriodRequest($request, true);
         $periodDate = $filter['period']->format('Y-m-01');
 
         try {
@@ -61,12 +65,12 @@ class SapController extends Controller
         $user = $request->user();
 
         if ($user->isAdmin()) {
-            return redirect()->route('sap.index', $request->only(['month', 'year']));
+            return redirect()->route(self::INDEX_ROUTE, $request->only(['month', 'year']));
         }
 
         abort_unless($user->role === 'employee', 403);
 
-        $filter = $this->resolvePeriodRequest($request, false, IdFormat::TZ);
+        $filter = $this->resolvePeriodRequest($request);
         $periodDate = $filter['period']->format('Y-m-01');
 
         $dataError = false;
@@ -116,36 +120,39 @@ class SapController extends Controller
      */
     public function recalculate(Request $request): RedirectResponse
     {
-        $filter = $this->resolvePeriodRequest($request);
-        $periodCarbon = $filter['period'];
+        $period = $this->resolvePeriodRequest($request)['period'];
+        $adminId = $request->user()->id;
 
         try {
-            $processedCount = $this->sapService->recalculateAll($periodCarbon);
+            $lock = Cache::lock('sap:refresh:'.$period->toDateString(), self::REFRESH_LOCK_SECONDS);
+            if (! $lock->get()) {
+                return $this->redirectToSapPeriod($period, 'error', 'Rekap SAP untuk periode ini sedang diperbarui.');
+            }
 
-            $this->recordRecalculationLog($periodCarbon, 'success', ['processed_count' => $processedCount]);
-
-            return $this->redirectToSapPeriod(
-                $periodCarbon,
-                'success',
-                "Rekap pencapaian SAP berhasil diperbarui. ({$processedCount} karyawan diproses)."
-            );
+            try {
+                $count = $this->sapService->recalculateAll($period, $adminId);
+            } finally {
+                rescue(static fn (): bool => $lock->release());
+            }
         } catch (Throwable $exception) {
-            Log::error('Kesalahan saat menjalankan hitung ulang SAP: '.$exception->getMessage(), [
-                'exception' => $exception,
-                'year' => $filter['year'],
-                'month' => $filter['month'],
-            ]);
-
-            $this->recordRecalculationLog($periodCarbon, 'failed', [
-                'error_message' => mb_substr($exception->getMessage(), 0, 1000),
-            ]);
+            SapCalculationLog::recordFailure([
+                'trigger_type' => SapCalculationLog::MANUAL_REFRESH,
+                'triggered_by' => $adminId,
+                'period' => $period->toDateString(),
+            ], $exception);
 
             return $this->redirectToSapPeriod(
-                $periodCarbon,
+                $period,
                 'error',
                 'Rekap pencapaian SAP gagal diperbarui. Data tidak berubah, silakan coba lagi.'
             );
         }
+
+        return $this->redirectToSapPeriod(
+            $period,
+            'success',
+            "Rekap pencapaian SAP berhasil diperbarui. ({$count} karyawan diproses)."
+        );
     }
 
     /**
@@ -153,7 +160,7 @@ class SapController extends Controller
      *
      * @return array{year: int, month: int, period: Carbon, search: string}
      */
-    private function resolvePeriodRequest(Request $request, bool $includeSearch = false, ?string $timezone = null): array
+    private function resolvePeriodRequest(Request $request, bool $includeSearch = false): array
     {
         $rules = [
             'month' => ['sometimes', 'required', 'integer', 'between:1,12'],
@@ -166,35 +173,22 @@ class SapController extends Controller
         }
 
         $validated = $request->validate($rules);
-        $now = Carbon::now($timezone);
+        $now = Carbon::now(IdFormat::TZ);
         $year = (int) ($validated['year'] ?? $now->year);
         $month = (int) ($validated['month'] ?? $now->month);
 
         return [
             'year' => $year,
             'month' => $month,
-            'period' => Carbon::createFromDate($year, $month, 1, $timezone)->startOfMonth(),
+            'period' => Carbon::createFromDate($year, $month, 1, IdFormat::TZ)->startOfMonth(),
             'search' => $includeSearch ? trim((string) ($validated['search'] ?? '')) : '',
         ];
-    }
-
-    /**
-     * @param  array{processed_count?: int, error_message?: string}  $context
-     */
-    private function recordRecalculationLog(Carbon $periodCarbon, string $status, array $context = []): void
-    {
-        SapCalculationLog::create(array_merge([
-            'trigger_type' => 'manual_refresh',
-            'triggered_by' => Auth::id(),
-            'period' => $periodCarbon->format('Y-m-01'),
-            'status' => $status,
-        ], $context));
     }
 
     private function redirectToSapPeriod(Carbon $periodCarbon, string $flashType, string $message): RedirectResponse
     {
         return redirect()
-            ->route('sap.index', [
+            ->route(self::INDEX_ROUTE, [
                 'year' => $periodCarbon->year,
                 'month' => $periodCarbon->month,
             ])

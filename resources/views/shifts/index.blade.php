@@ -1,4 +1,4 @@
-@extends('layouts.safetrack', ['title' => 'Shift Kerja', 'pageTitle' => 'Data Master'])
+@extends('layouts.safetrack', ['title' => 'Shift Kerja', 'pageTitle' => 'Data Master', 'inlineValidationErrors' => $errors->has('storage') && in_array(old('_form'), ['create', 'edit'], true)])
 @section('content')
 @vite(['resources/css/shifts.css', 'resources/js/shifts.js'])
 <div class="shift-content" aria-label="Kelola shift kerja">
@@ -89,6 +89,9 @@
         @csrf
         <input type="hidden" name="_form" value="create">
         <div class="wa-dialog-body">
+            @if(old('_form') === 'create')
+                @error('storage')<p class="field-error" role="alert">{{ $message }}</p>@enderror
+            @endif
             <label>
                 <span class="label-text">Nama shift <span class="req">*</span></span>
                 <input name="name" id="add_name" required maxlength="50" value="{{ old('_form') === 'create' ? old('name') : '' }}" placeholder="Contoh: Shift Pagi">
@@ -212,11 +215,14 @@
             </svg>
         </button>
     </header>
-    <form method="POST" id="edit-shift-form">
+    <form method="POST" id="edit-shift-form" @if(old('_form') === 'edit' && old('_shift_id')) action="{{ route('shifts.update', (int) old('_shift_id')) }}" @endif>
         @csrf
         @method('PUT')
         <input type="hidden" name="_form" value="edit">
         <div class="wa-dialog-body">
+            @if(old('_form') === 'edit')
+                @error('storage')<p class="field-error" role="alert">{{ $message }}</p>@enderror
+            @endif
             <label>
                 <span class="label-text">Nama <span class="req">*</span></span>
                 <input name="name" id="edit-name" required maxlength="50" value="{{ old('_form') === 'edit' ? old('name') : '' }}" placeholder="Nama shift">

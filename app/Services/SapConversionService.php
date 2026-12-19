@@ -5,141 +5,109 @@ namespace App\Services;
 use App\Models\AturanKonversiPoin;
 use App\Models\KonversiPoinSap;
 use App\Models\SapMonthlySummary;
-use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use RuntimeException;
 use Throwable;
 
-/**
- * UC-26: Mengonversi Poin SAP menjadi hak reward (Non-HSE) atau pemenuhan target bulanan (HSE).
- */
 class SapConversionService
 {
     /**
-     * Jalankan proses konversi otomatis untuk sebuah rekap SAP bulanan.
-     *
-     * Alur:
-     * - Menentukan kategori karyawan melalui penanda departemen (is_hse), bukan pencocokan nama.
-     * - Membaca aturan aktif dari aturan_konversi_poin untuk kategori terkait.
-     * - Jika tidak ada aturan aktif, sistem tidak melakukan konversi, tidak melempar error, dan data tidak berubah (A1).
-     * - Mencatat satu baris konversi_poin_sap per aturan yang ambangnya tercapai (>= ambang_poin), idempoten (A3),
-     *   serta mencabut catatan yang ambangnya tidak lagi terpenuhi ketika poin turun (A5).
-     * - Jika terjadi kegagalan pemrosesan, transaksi konversi dibatalkan, error dicatat ke log aplikasi,
-     *   status sebelumnya tidak berubah, dan perhitungan poin pada rekap SAP tetap tersimpan (A4).
+     * UC-26 memakai transaksi tersendiri agar kegagalan konversi tidak membatalkan poin UC-25.
      *
      * @return Collection<int, KonversiPoinSap>
      */
     public function convert(SapMonthlySummary $summary): Collection
     {
+        $previous = collect();
+
         try {
-            $summary->load(['user.department', 'department']);
+            $current = DB::transaction(function () use ($summary, &$previous): SapMonthlySummary {
+                $current = SapMonthlySummary::query()->lockForUpdate()
+                    ->with(['user.department', 'department', 'conversions.aturanKonversi'])
+                    ->findOrFail($summary->id);
 
-            $isHse = $this->resolveIsHse($summary);
-            $kategori = $isHse
-                ? AturanKonversiPoin::KATEGORI_HSE
-                : AturanKonversiPoin::KATEGORI_NON_HSE;
+                $previous = $current->conversions;
+                $isHse = (bool) ($current->user?->department?->is_hse
+                    ?? $current->department?->is_hse ?? $current->is_hse_snapshot);
+                $category = $isHse ? AturanKonversiPoin::KATEGORI_HSE : AturanKonversiPoin::KATEGORI_NON_HSE;
+                $rules = AturanKonversiPoin::query()->aktif()->kategori($category)
+                    ->orderBy('ambang_poin')->orderBy('id')->get();
 
-            $activeRules = AturanKonversiPoin::query()
-                ->where('kategori', $kategori)
-                ->where('aktif', true)
-                ->orderBy('ambang_poin')
-                ->orderBy('id')
-                ->get();
-
-            // A1: Belum ada aturan aktif untuk kategori karyawan -> tidak melakukan konversi, data tidak berubah.
-            if ($activeRules->isEmpty()) {
-                return $summary->conversions()->with('aturanKonversi')->get();
-            }
-
-            $totalPoints = (int) $summary->total_points;
-            $metRules = $activeRules->filter(
-                fn (AturanKonversiPoin $rule): bool => $totalPoints >= (int) $rule->ambang_poin
-            );
-
-            DB::transaction(function () use ($summary, $isHse, $kategori, $totalPoints, $metRules): void {
-                // A5: Cabut catatan konversi yang ambangnya tidak lagi terpenuhi atau kategorinya tidak sesuai.
-                $existingConversions = KonversiPoinSap::query()
-                    ->with('aturanKonversi')
-                    ->where('rekap_sap_id', $summary->id)
-                    ->get();
-
-                $idsToRevoke = [];
-                foreach ($existingConversions as $existing) {
-                    $aturan = $existing->aturanKonversi;
-                    $wrongCategory = $aturan !== null && $aturan->kategori !== $kategori;
-                    $requiredThreshold = ($aturan !== null && $aturan->aktif)
-                        ? (int) $aturan->ambang_poin
-                        : (int) $existing->ambang_saat_konversi;
-
-                    if ($wrongCategory || $totalPoints < $requiredThreshold) {
-                        $idsToRevoke[] = $existing->id;
-                    }
+                if ($rules->isEmpty()) {
+                    return $current;
                 }
 
-                if ($idsToRevoke !== []) {
-                    KonversiPoinSap::query()->whereIn('id', $idsToRevoke)->delete();
-                }
+                $this->revokeInvalidConversions($current, $category);
+                $this->recordEarnedConversions($current, $rules, $isHse);
+                $current->load('conversions.aturanKonversi');
+                $hasConversion = $current->conversions->isNotEmpty();
 
-                // Probis Langkah 4-6 & A3: Catat setiap aturan yang terpenuhi secara idempoten.
-                $now = Carbon::now();
-                foreach ($metRules as $rule) {
-                    $keterangan = $isHse
-                        ? 'Target bulanan terpenuhi'
-                        : mb_substr((string) ($rule->nama_reward ?: 'Reward'), 0, 100);
-
-                    KonversiPoinSap::query()->firstOrCreate(
-                        [
-                            'rekap_sap_id' => $summary->id,
-                            'aturan_konversi_id' => $rule->id,
-                        ],
-                        [
-                            'poin_saat_konversi' => $totalPoints,
-                            'ambang_saat_konversi' => (int) $rule->ambang_poin,
-                            'keterangan' => $keterangan,
-                            'dikonversi_at' => $now,
-                        ]
-                    );
-                }
-
-                $hasAnyConversion = KonversiPoinSap::query()
-                    ->where('rekap_sap_id', $summary->id)
-                    ->exists();
-
-                $summary->update([
-                    'target_met' => $isHse ? $hasAnyConversion : null,
-                    'reward_eligible' => ! $isHse && $hasAnyConversion,
+                if (! $current->update([
+                    'target_met' => $isHse ? $hasConversion : null,
+                    'reward_eligible' => ! $isHse && $hasConversion,
                     'eligible_reward_id' => null,
-                ]);
+                ])) {
+                    throw new RuntimeException('Status konversi pada rekap SAP gagal disimpan.');
+                }
+
+                return $current;
             });
 
-            $summary->refresh();
+            $summary->setRawAttributes($current->getAttributes(), true);
+            $summary->setRelation('conversions', $current->conversions);
 
-            return $summary->conversions()->with('aturanKonversi')->get();
-        } catch (Throwable $e) {
-            // A4 / UC-26 Error Situation: Catat kegagalan pada log aplikasi tanpa membatalkan rekap poin.
-            Log::error("Kegagalan konversi poin SAP (UC-26) untuk rekap SAP ID {$summary->id}: ".$e->getMessage(), [
+            return $current->conversions;
+        } catch (Throwable $exception) {
+            Log::error("Kegagalan konversi poin SAP (UC-26) untuk rekap SAP ID {$summary->id}: ".$exception->getMessage(), [
                 'rekap_sap_id' => $summary->id,
                 'user_id' => $summary->user_id,
                 'period' => $summary->period?->format('Y-m-01'),
                 'total_points' => $summary->total_points,
-                'exception' => $e,
+                'exception' => $exception,
             ]);
 
-            return $summary->conversions()->with('aturanKonversi')->get();
+            return $previous;
         }
     }
 
-    private function resolveIsHse(SapMonthlySummary $summary): bool
+    private function revokeInvalidConversions(SapMonthlySummary $summary, string $category): void
     {
-        if ($summary->user?->department !== null) {
-            return (bool) $summary->user->department->is_hse;
-        }
+        $invalid = $summary->conversions->filter(function (KonversiPoinSap $conversion) use ($summary, $category): bool {
+            $rule = $conversion->aturanKonversi;
+            $threshold = $rule?->aktif ? $rule->ambang_poin : $conversion->ambang_saat_konversi;
 
-        if ($summary->department !== null) {
-            return (bool) $summary->department->is_hse;
-        }
+            return ($rule && $rule->kategori !== $category) || $summary->total_points < $threshold;
+        });
 
-        return (bool) $summary->is_hse_snapshot;
+        if ($invalid->isNotEmpty()) {
+            $summary->conversions()->reorder()->whereKey($invalid->modelKeys())->delete();
+        }
+    }
+
+    /** @param Collection<int, AturanKonversiPoin> $rules */
+    private function recordEarnedConversions(SapMonthlySummary $summary, Collection $rules, bool $isHse): void
+    {
+        $convertedAt = now();
+        foreach ($rules as $rule) {
+            if ($summary->total_points < $rule->ambang_poin) {
+                continue;
+            }
+
+            $record = KonversiPoinSap::firstOrCreate([
+                'rekap_sap_id' => $summary->id,
+                'aturan_konversi_id' => $rule->id,
+            ], [
+                'poin_saat_konversi' => $summary->total_points,
+                'ambang_saat_konversi' => $rule->ambang_poin,
+                'keterangan' => $isHse ? 'Target bulanan terpenuhi' : ($rule->nama_reward ?: 'Reward'),
+                'dikonversi_at' => $convertedAt,
+            ]);
+
+            if (! $record->exists) {
+                throw new RuntimeException('Rincian konversi poin SAP gagal disimpan.');
+            }
+        }
     }
 }
