@@ -19,6 +19,8 @@ class HazardAuditController extends Controller
         'pulihkan' => 'Pulihkan',
     ];
 
+    private const ACTION_ALIASES = ['arsip' => 'hapus', 'hazard.create' => 'tambah'];
+
     public function index(Request $request): Response
     {
         $filters = $request->validate([
@@ -36,8 +38,10 @@ class HazardAuditController extends Controller
                 $query->where(function (Builder $matches) use ($like, $term): void {
                     $matches->whereLike('users.name', $like)->orWhereLike('audit_logs.action', $like);
 
-                    if (str_contains('hapus', mb_strtolower($term))) {
-                        $matches->orWhere('audit_logs.action', 'arsip');
+                    foreach (self::ACTION_ALIASES as $storedAction => $displayAction) {
+                        if (str_contains($displayAction, mb_strtolower($term))) {
+                            $matches->orWhere('audit_logs.action', $storedAction);
+                        }
                     }
 
                     if (ctype_digit($term)) {
@@ -47,7 +51,7 @@ class HazardAuditController extends Controller
             }
 
             if ($action = $filters['action'] ?? null) {
-                $query->whereIn('audit_logs.action', $action === 'hapus' ? ['hapus', 'arsip'] : [$action]);
+                $query->whereIn('audit_logs.action', [$action, ...array_keys(self::ACTION_ALIASES, $action, true)]);
             }
 
             if ($date = $filters['date'] ?? null) {
@@ -55,7 +59,7 @@ class HazardAuditController extends Controller
             }
 
             $logs = $query->orderByDesc('audit_logs.created_at')->orderByDesc('audit_logs.id')
-                ->paginate(15)->appends($filters);
+                ->paginate(15)->appends($filters)->through($this->normalizeAction(...));
         } catch (QueryException $exception) {
             return $this->loadError($exception);
         }
@@ -72,6 +76,7 @@ class HazardAuditController extends Controller
         }
 
         abort_if($log === null, 404);
+        $log = $this->normalizeAction($log);
 
         return response()->view('audit.show', [
             'log' => $log,
@@ -86,8 +91,15 @@ class HazardAuditController extends Controller
         return DB::table('audit_logs')
             ->leftJoin('users', 'users.id', '=', 'audit_logs.actor_id')
             ->where('audit_logs.entity_type', 'hazard_report')
-            ->whereIn('audit_logs.action', [...array_keys(self::ACTIONS), 'arsip'])
+            ->whereIn('audit_logs.action', [...array_keys(self::ACTIONS), ...array_keys(self::ACTION_ALIASES)])
             ->select('audit_logs.*', 'users.name as actor_name');
+    }
+
+    private function normalizeAction(\stdClass $log): \stdClass
+    {
+        $log->action = self::ACTION_ALIASES[$log->action] ?? $log->action;
+
+        return $log;
     }
 
     private function loadError(QueryException $exception): Response
