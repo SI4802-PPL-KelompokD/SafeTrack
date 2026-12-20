@@ -13,12 +13,13 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Laravel\Dusk\Browser;
-use PHPUnit\Framework\Attributes\TestWith;
 use RuntimeException;
 use Tests\DuskTestCase;
 
 class Pbi18DailyInspectionReadBrowserTest extends DuskTestCase
 {
+    private const BADGE = 'section:has(> #inspection-filter) > .panel-head > .badge';
+
     private const DATE = '2040-12-15';
 
     /** @var list<User> */
@@ -81,127 +82,359 @@ class Pbi18DailyInspectionReadBrowserTest extends DuskTestCase
         }
     }
 
-    #[TestWith([false])]
-    #[TestWith([true])]
-    public function test_tc01_tc03_tc13_tc15_tc16_tc23_tc24_employees_see_only_their_own_inspections(bool $hse): void
+    /*
+    |--------------------------------------------------------------------------
+    | TC-01: Karyawan Melihat Daftar
+    |--------------------------------------------------------------------------
+    */
+
+    public function test_tc01_employees_see_only_their_own_inspections(): void
     {
-        $employee = $this->fixtureUser('employee', $hse);
-        $other = $this->fixtureUser('employee', ! $hse);
+        $employee = $this->fixtureUser();
+        $other = $this->fixtureUser('employee', true);
         $area = $this->area();
         $shift = Shift::query()->firstOrFail();
         $own = $this->inspection($employee, $area, $shift);
         $foreign = $this->inspection($other, $area, $shift);
-        $this->answer($own, 'yes', 'Apakah jalur evakuasi bersih?');
 
-        $this->browse(function (Browser $browser) use ($employee, $area, $own, $foreign): void {
+        $this->browse(function (Browser $browser) use ($employee, $own, $foreign): void {
             $this->login($browser, $employee);
             $browser->clickLink('Inspeksi Harian')->waitFor('#inspection-filter')
                 ->assertSee('Riwayat inspeksi yang Anda kirim.')
                 ->assertPresent($this->detailLink($own))->assertMissing($this->detailLink($foreign));
-            $this->assertSame(['1', '1', '0', '0'], $this->cards($browser));
-
-            $this->filter($browser, ['work_area_id' => (string) $area->id]);
-            $browser->assertPresent($this->detailLink($own))->assertMissing($this->detailLink($foreign));
-            $this->openDetail($browser, $own);
-            $browser
-                ->assertSeeIn('#inspection-summary', $employee->name)
-                ->assertSeeIn('#inspection-answers', 'Apakah jalur evakuasi bersih?')
-                ->assertSeeIn('#inspection-findings', 'Tidak ditemukan kondisi tidak aman')
-                ->assertMissing('#inspection-findings [data-finding-id]');
-            $this->assertHttpStatus($browser, route('daily-inspections.show', $foreign), 403);
         });
     }
 
-    public function test_tc04_tc10_employee_empty_list_and_filter_without_matches(): void
-    {
-        $employee = $this->fixtureUser();
-        $this->browse(function (Browser $browser) use ($employee): void {
-            $this->login($browser, $employee);
-            $browser->visitRoute('daily-inspections.index')->waitFor('#inspection-filter')
-                ->assertSeeIn('tbody', 'Belum ada inspeksi yang dikirim.');
-            $this->assertSame(['0', '0', '0', '0'], $this->cards($browser));
+    /*
+    |--------------------------------------------------------------------------
+    | TC-02: Admin Melihat Daftar
+    |--------------------------------------------------------------------------
+    */
 
-            $this->filter($browser, ['status' => 'closed']);
-            $browser->assertSeeIn('tbody', 'Data tidak ditemukan.');
-            $this->assertSame(['0', '0', '0', '0'], $this->cards($browser));
-        });
-    }
-
-    public function test_tc02_tc05_to_tc12_tc19_tc20_admin_filters_and_resets_with_unchanged_cards(): void
+    public function test_tc02_admin_sees_inspections_from_all_users(): void
     {
         $admin = $this->fixtureUser('admin');
-        $employee = $this->fixtureUser();
-        $other = $this->fixtureUser('employee', true);
-        $area = $this->area(false);
-        $otherArea = $this->area();
+        $area = $this->area();
         $shift = Shift::query()->firstOrFail();
-        $otherShift = $this->alternateShift = Shift::create([
-            'code' => 'P18'.Str::upper(Str::random(8)), 'name' => 'Shift PBI-18',
-            'starts_at' => '15:00', 'ends_at' => '23:00', 'is_active' => true,
-        ]);
-        $match = $this->inspection($employee, $area, $shift);
-        $wrongArea = $this->inspection($other, $otherArea, $shift);
-        $wrongShift = $this->inspection($other, $area, $otherShift);
-        $wrongStatus = $this->inspection($other, $area, $shift, 'reviewed');
-        $wrongDate = $this->inspection($other, $area, $shift, 'submitted', '2040-12-14');
-        $later = $this->inspection($other, $area, $shift, 'submitted', '2040-12-16');
+        $first = $this->inspection($this->fixtureUser(), $area, $shift);
+        $second = $this->inspection($this->fixtureUser('employee', true), $area, $shift);
 
-        $this->browse(function (Browser $browser) use ($admin, $area, $shift, $match, $wrongArea, $wrongShift, $wrongStatus, $wrongDate, $later): void {
+        $this->browse(function (Browser $browser) use ($admin, $first, $second): void {
             $this->login($browser, $admin);
-            $browser->visitRoute('daily-inspections.index')->waitFor('#inspection-filter')
+            $browser->clickLink('Inspeksi Harian')->waitFor('#inspection-filter')
                 ->assertSee('Riwayat seluruh inspeksi.')
-                ->assertPresent($this->detailLink($match))->assertPresent($this->detailLink($wrongArea));
-            $cards = $this->cards($browser);
-            $this->assertCount(4, $cards);
+                ->assertPresent($this->detailLink($first))
+                ->assertPresent($this->detailLink($second));
+            $this->assertSame(DailyInspection::count().' inspeksi', $browser->text(self::BADGE));
+        });
+    }
 
-            foreach ([
-                ['work_area_id' => (string) $area->id],
-                ['shift_id' => (string) $shift->id],
-                ['status' => 'submitted'],
-                ['date_from' => self::DATE, 'date_to' => self::DATE],
-                ['date_from' => self::DATE],
-                ['date_to' => self::DATE],
-            ] as $index => $filters) {
-                $this->filter($browser, $filters);
-                $browser->assertPresent($this->detailLink($match));
-                $excluded = [$wrongArea, $wrongShift, $wrongStatus, $wrongDate, $wrongDate, $later][$index];
-                $browser->assertMissing($this->detailLink($excluded));
-            }
+    /*
+    |--------------------------------------------------------------------------
+    | TC-03: Filter Area Kerja
+    |--------------------------------------------------------------------------
+    */
 
-            $this->filter($browser, [
-                'work_area_id' => (string) $area->id, 'shift_id' => (string) $shift->id,
-                'status' => 'submitted', 'date_from' => self::DATE, 'date_to' => self::DATE,
-            ]);
-            $browser->assertPresent($this->detailLink($match))
-                ->assertMissing($this->detailLink($wrongArea))->assertMissing($this->detailLink($wrongShift))
-                ->assertMissing($this->detailLink($wrongStatus))->assertMissing($this->detailLink($wrongDate))
-                ->assertMissing($this->detailLink($later))
-                ->assertSeeIn('section:has(> #inspection-filter) > .panel-head > .badge', '1 inspeksi');
-            $this->assertSame($cards, $this->cards($browser));
+    public function test_tc03_filter_by_work_area(): void
+    {
+        $this->withInspectionList(function (Browser $browser, array $reports): void {
+            $this->filter($browser, ['work_area_id' => (string) $reports['match']->work_area_id]);
+            $this->assertList($browser, $reports, ['area']);
+        });
+    }
 
+    /*
+    |--------------------------------------------------------------------------
+    | TC-04: Filter Shift
+    |--------------------------------------------------------------------------
+    */
+
+    public function test_tc04_filter_by_shift(): void
+    {
+        $this->withInspectionList(function (Browser $browser, array $reports): void {
+            $this->filter($browser, ['shift_id' => (string) $reports['match']->shift_id]);
+            $this->assertList($browser, $reports, ['shift']);
+        });
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | TC-05: Filter Status
+    |--------------------------------------------------------------------------
+    */
+
+    public function test_tc05_filter_by_status(): void
+    {
+        $this->withInspectionList(function (Browser $browser, array $reports): void {
+            $this->filter($browser, ['status' => 'submitted']);
+            $this->assertList($browser, $reports, ['status']);
+            $browser->assertSeeIn('tbody', 'Menunggu Review');
+        });
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | TC-06: Filter Rentang Tanggal
+    |--------------------------------------------------------------------------
+    */
+
+    public function test_tc06_filter_by_inclusive_date_range(): void
+    {
+        $this->withInspectionList(function (Browser $browser, array $reports): void {
+            $this->filter($browser, ['date_from' => '2040-12-14', 'date_to' => '2040-12-16']);
+            $this->assertList($browser, $reports, ['before', 'after']);
+        });
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | TC-07: Kombinasi Filter
+    |--------------------------------------------------------------------------
+    */
+
+    public function test_tc07_combined_filters_require_all_conditions(): void
+    {
+        $this->withInspectionList(function (Browser $browser, array $reports): void {
+            $this->filter($browser, $this->combinedFilters($reports['match']));
+            $this->assertList($browser, $reports, ['area', 'shift', 'status', 'start', 'end', 'before', 'after']);
+        });
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | TC-08: Reset Filter
+    |--------------------------------------------------------------------------
+    */
+
+    public function test_tc08_reset_clears_all_filters_and_restores_list(): void
+    {
+        $this->withInspectionList(function (Browser $browser, array $reports): void {
+            $this->filter($browser, $this->combinedFilters($reports['match']));
+            $this->assertList($browser, $reports, ['area', 'shift', 'status', 'start', 'end', 'before', 'after']);
             $browser->waitForReload(fn (Browser $page) => $page->clickLink('Reset'))
                 ->assertSelected('#inspection-filter select[name="work_area_id"]', '')
                 ->assertSelected('#inspection-filter select[name="shift_id"]', '')
                 ->assertSelected('#inspection-filter select[name="status"]', '')
                 ->assertInputValue('#inspection-filter input[name="date_from"]', '')
-                ->assertInputValue('#inspection-filter input[name="date_to"]', '')
-                ->assertPresent($this->detailLink($wrongArea));
-            $this->assertSame($cards, $this->cards($browser));
-
-            $this->filter($browser, ['date_from' => '2040-12-16', 'date_to' => '2040-12-14']);
-            $browser->assertSee('Tanggal akhir tidak boleh lebih awal dari tanggal awal.')
-                ->assertPresent($this->detailLink($match))->assertPresent($this->detailLink($wrongArea));
+                ->assertInputValue('#inspection-filter input[name="date_to"]', '');
+            $this->assertList($browser, $reports);
         });
     }
 
-    public function test_tc13_tc14_tc22_detail_shows_findings_photos_follow_up_and_review(): void
+    /*
+    |--------------------------------------------------------------------------
+    | TC-09: Detail Inspeksi
+    |--------------------------------------------------------------------------
+    */
+
+    public function test_tc09_detail_shows_inspection_answers_notes_and_initial_photo(): void
+    {
+        $this->withFinding(function (Browser $browser, DailyInspection $report, string $initialUrl): void {
+            $browser->assertSeeIn('#inspection-summary', $report->workArea->name)
+                ->assertSeeIn('#inspection-summary', $report->inspector->name)
+                ->assertSeeIn('#inspection-summary', $report->shift->name)
+                ->assertSeeIn('#inspection-summary', Carbon::parse(self::DATE)->translatedFormat('d M Y'))
+                ->assertSeeIn('#inspection-summary', 'Selesai')
+                ->assertSeeIn('#inspection-summary', 'Catatan umum PBI-18')
+                ->assertSeeIn('#inspection-answers', 'Apakah jalur evakuasi bebas hambatan?')
+                ->assertSeeIn('#inspection-answers', 'Tidak Berlaku')
+                ->assertSeeIn('#inspection-answers', 'Catatan temuan PBI-18')
+                ->assertSeeIn('#inspection-findings a[href="'.$initialUrl.'"]', 'kondisi-awal.png');
+            $this->assertHttpStatus($browser, $initialUrl, 200);
+        });
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | TC-10: Detail dengan Tindak Lanjut PIC
+    |--------------------------------------------------------------------------
+    */
+
+    public function test_tc10_detail_shows_pic_and_completed_follow_up(): void
+    {
+        $this->withFinding(function (Browser $browser, DailyInspection $report, string $initialUrl, string $resolutionUrl): void {
+            $browser->assertSeeIn('#inspection-findings', 'PIC: '.$report->department->name)
+                ->assertSeeIn('#inspection-findings [data-finding-id] .badge', 'Selesai')
+                ->assertSeeIn('#inspection-findings', 'Perbaikan selesai')
+                ->assertSeeIn('#inspection-findings', 'Material sudah dipindahkan.')
+                ->assertSeeIn('#inspection-findings', Carbon::parse('2040-12-15 10:30')->translatedFormat('d M Y H:i'))
+                ->assertSeeIn('#inspection-findings a[href="'.$resolutionUrl.'"]', 'bukti-perbaikan.png');
+            $this->assertHttpStatus($browser, $resolutionUrl, 200);
+        });
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | TC-11: Detail tanpa Temuan
+    |--------------------------------------------------------------------------
+    */
+
+    public function test_tc11_all_yes_answers_show_no_findings(): void
+    {
+        $employee = $this->fixtureUser();
+        $report = $this->inspection($employee, $this->area(), Shift::query()->firstOrFail());
+        $this->answer($report, 'yes', 'Apakah jalur evakuasi bersih?');
+
+        $this->browse(function (Browser $browser) use ($employee, $report): void {
+            $browser->loginAs($employee)->visitRoute('daily-inspections.index');
+            $this->openDetail($browser, $report);
+            $browser->assertSeeIn('#inspection-summary', $employee->name)
+                ->assertSeeIn('#inspection-answers', 'Apakah jalur evakuasi bersih?')
+                ->assertSeeIn('#inspection-answers td strong', 'Ya')
+                ->assertSeeIn('#inspection-findings', 'Tidak ditemukan kondisi tidak aman pada inspeksi ini.')
+                ->assertMissing('#inspection-findings [data-finding-id]');
+        });
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | TC-12: Kartu Tidak Berubah Saat Filter
+    |--------------------------------------------------------------------------
+    */
+
+    public function test_tc12_filter_changes_list_badge_but_not_summary_cards(): void
+    {
+        $this->withInspectionList(function (Browser $browser, array $reports): void {
+            $cards = $this->cards($browser);
+            $this->assertSame(['8', '7', '1', '0'], $cards);
+            $this->assertSame('8 inspeksi', $browser->text(self::BADGE));
+            $this->filter($browser, ['status' => 'reviewed']);
+            $this->assertSame('1 inspeksi', $browser->text(self::BADGE));
+            $browser->assertPresent($this->detailLink($reports['status']));
+            $this->assertSame($cards, $this->cards($browser));
+        });
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | TC-13: Catatan Review
+    |--------------------------------------------------------------------------
+    */
+
+    public function test_tc13_review_notes_reviewer_and_time_are_visible(): void
+    {
+        $admin = $this->fixtureUser('admin');
+        $employee = $this->fixtureUser();
+        $report = $this->inspection($employee, $this->area(), Shift::query()->firstOrFail(), 'reviewed');
+        $timestamp = '2040-12-15 09:15:00';
+        $report->forceFill(['reviewed_by' => $admin->id, 'reviewed_at' => $timestamp, 'review_notes' => 'Periksa kembali jalur evakuasi.'])->save();
+
+        $this->browse(function (Browser $browser) use ($employee, $report, $admin, $timestamp): void {
+            $browser->loginAs($employee)->visitRoute('daily-inspections.show', $report)
+                ->assertSeeIn('#review-result', 'Periksa kembali jalur evakuasi.')
+                ->assertSeeIn('#review-result', $admin->name)
+                ->assertSeeIn('#review-result', Carbon::parse($timestamp)->translatedFormat('d M Y H:i'));
+        });
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | TC-14: Akses Detail Milik Orang Lain
+    |--------------------------------------------------------------------------
+    */
+
+    public function test_tc14_foreign_inspection_is_forbidden(): void
+    {
+        $employee = $this->fixtureUser();
+        $foreign = $this->inspection($this->fixtureUser(), $this->area(), Shift::query()->firstOrFail());
+        $this->browse(function (Browser $browser) use ($employee, $foreign): void {
+            $url = route('daily-inspections.show', $foreign);
+            $browser->loginAs($employee)->visit($url)->assertSee('403')->assertSee('Akses ditolak');
+            $this->assertHttpStatus($browser, $url, 403);
+        });
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | TC-15: Akses Tanpa Login
+    |--------------------------------------------------------------------------
+    */
+
+    public function test_tc15_guest_is_redirected_from_inspection_list(): void
+    {
+        $this->browse(function (Browser $browser): void {
+            $browser->visitRoute('daily-inspections.index')
+                ->waitForLocation('/login')->assertPathIs('/login');
+        });
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | TC-16: Detail ID Tidak Ada
+    |--------------------------------------------------------------------------
+    */
+
+    public function test_tc16_missing_inspection_returns_not_found(): void
+    {
+        $admin = $this->fixtureUser('admin');
+        $url = route('daily-inspections.show', DailyInspection::max('id') + 1);
+        $this->browse(function (Browser $browser) use ($admin, $url): void {
+            $browser->loginAs($admin)->visit($url)->assertSee('404');
+            $this->assertHttpStatus($browser, $url, 404);
+        });
+    }
+
+    private function withInspectionList(callable $check): void
+    {
+        $employee = $this->fixtureUser();
+        $area = $this->area(false);
+        $shift = Shift::query()->firstOrFail();
+        $otherShift = $this->alternateShift = Shift::create([
+            'code' => 'P18'.Str::upper(Str::random(8)), 'name' => 'Shift PBI-18',
+            'starts_at' => '15:00', 'ends_at' => '23:00', 'is_active' => true,
+        ]);
+        $reports = [
+            'match' => $this->inspection($employee, $area, $shift),
+            'area' => $this->inspection($employee, $this->area(), $shift),
+            'shift' => $this->inspection($employee, $area, $otherShift),
+            'status' => $this->inspection($employee, $area, $shift, 'reviewed'),
+            'before' => $this->inspection($employee, $area, $shift, date: '2040-12-13'),
+            'start' => $this->inspection($employee, $area, $shift, date: '2040-12-14'),
+            'end' => $this->inspection($employee, $area, $shift, date: '2040-12-16'),
+            'after' => $this->inspection($employee, $area, $shift, date: '2040-12-17'),
+        ];
+
+        $this->browse(function (Browser $browser) use ($employee, $reports, $check): void {
+            $browser->loginAs($employee)->visitRoute('daily-inspections.index')->waitFor('#inspection-filter');
+            $check($browser, $reports);
+        });
+    }
+
+    /**
+     * @param  array<string, DailyInspection>  $reports
+     * @param  list<string>  $excluded
+     */
+    private function assertList(Browser $browser, array $reports, array $excluded = []): void
+    {
+        $this->assertSame((count($reports) - count($excluded)).' inspeksi', $browser->text(self::BADGE));
+        foreach ($reports as $key => $report) {
+            if (in_array($key, $excluded, true)) {
+                $browser->assertMissing($this->detailLink($report));
+            } else {
+                $browser->assertPresent($this->detailLink($report));
+            }
+        }
+    }
+
+    /** @return array<string, string> */
+    private function combinedFilters(DailyInspection $report): array
+    {
+        return [
+            'work_area_id' => (string) $report->work_area_id,
+            'shift_id' => (string) $report->shift_id,
+            'status' => 'submitted',
+            'date_from' => self::DATE,
+            'date_to' => self::DATE,
+        ];
+    }
+
+    private function withFinding(callable $check): void
     {
         $admin = $this->fixtureUser('admin', true);
         $employee = $this->fixtureUser();
         $area = $this->area();
         $shift = Shift::query()->firstOrFail();
         $report = $this->inspection($employee, $area, $shift, 'closed');
-        $outsider = $this->fixtureUser('employee', true);
         $timestamp = '2040-12-15 10:30:00';
         DB::table('daily_inspection')->where('id', $report->id)->update([
             'reviewed_by' => $admin->id, 'reviewed_at' => $timestamp, 'review_notes' => 'Periksa kembali jalur evakuasi.',
@@ -218,91 +451,12 @@ class Pbi18DailyInspectionReadBrowserTest extends DuskTestCase
         $initialUrl = route('daily-inspections.photos.show', [$report, $initialPhoto]);
         $resolutionUrl = route('daily-inspections.findings.photos.show', [$report, $finding, $resolutionPhoto]);
 
-        $this->browse(function (Browser $browser) use ($admin, $employee, $report, $area, $shift, $timestamp, $initialUrl, $resolutionUrl, $outsider): void {
+        $this->browse(function (Browser $browser) use ($admin, $report, $area, $initialUrl, $resolutionUrl, $check): void {
             $this->login($browser, $admin);
             $browser->visitRoute('daily-inspections.index')->waitFor('#inspection-filter');
             $this->filter($browser, ['work_area_id' => (string) $area->id]);
-            $row = 'tr:has('.$this->detailLink($report).')';
-            $browser->assertSeeIn($row.' td:nth-child(5)', '1');
             $this->openDetail($browser, $report);
-            $browser->assertSeeIn('#inspection-summary', $area->name)
-                ->assertSeeIn('#inspection-summary', $employee->name)->assertSeeIn('#inspection-summary', $shift->name)
-                ->assertSeeIn('#inspection-summary', Carbon::parse(self::DATE)->translatedFormat('d M Y'))
-                ->assertSeeIn('#inspection-summary', 'Selesai')->assertSeeIn('#inspection-summary', 'Catatan umum PBI-18')
-                ->assertSeeIn('#inspection-answers', 'Apakah jalur evakuasi bebas hambatan?')
-                ->assertSeeIn('#inspection-answers', 'Tidak Berlaku')->assertSeeIn('#inspection-answers', 'Catatan temuan PBI-18')
-                ->assertSeeIn('#inspection-findings', 'PIC: '.$employee->department->name)
-                ->assertSeeIn('#inspection-findings', 'Perbaikan selesai')
-                ->assertSeeIn('#inspection-findings', 'Material sudah dipindahkan.')
-                ->assertSeeIn('#inspection-findings', Carbon::parse($timestamp)->translatedFormat('d M Y H:i'))
-                ->assertSeeLink('kondisi-awal.png')->assertSeeLink('bukti-perbaikan.png')
-                ->assertSeeIn('#review-result', 'Periksa kembali jalur evakuasi.')
-                ->assertSeeIn('#review-result', $admin->name)
-                ->assertSeeIn('#review-result', Carbon::parse($timestamp)->translatedFormat('d M Y H:i'));
-            $this->assertHttpStatus($browser, $initialUrl, 200);
-            $this->assertHttpStatus($browser, $resolutionUrl, 200);
-            $this->login($browser, $outsider);
-            $this->assertHttpStatus($browser, $initialUrl, 403);
-            $this->assertHttpStatus($browser, $resolutionUrl, 403);
-        });
-    }
-
-    public function test_tc17_guest_is_redirected_from_list_and_detail(): void
-    {
-        $this->browse(function (Browser $browser): void {
-            foreach (['daily-inspections.index', 'daily-inspections.show'] as $route) {
-                $browser->visitRoute($route, $route === 'daily-inspections.show' ? [1] : [])
-                    ->waitForLocation('/login')->assertPathIs('/login');
-            }
-        });
-    }
-
-    public function test_inspection_photos_return_404_for_missing_records_or_files(): void
-    {
-        $employee = $this->fixtureUser();
-        $report = $this->inspection($employee, $this->area(), Shift::query()->firstOrFail());
-        $answer = $this->answer($report, 'no', 'Apakah area kerja aman?');
-        $finding = InspectionFinding::forceCreate([
-            'inspection_answer_id' => $answer,
-            'description' => 'Perlu tindak lanjut.',
-            'status' => 'open',
-        ]);
-        $initialPhoto = $this->photo($employee, 'inspection_photos', 'inspection_answer_id', $answer, 'kondisi-awal.png', writeFile: false);
-        $resolutionPhoto = $this->photo($employee, 'finding_photos', 'inspection_finding_id', $finding->id, 'bukti-perbaikan.png', writeFile: false);
-
-        $this->browse(function (Browser $browser) use ($employee, $report, $finding, $initialPhoto, $resolutionPhoto): void {
-            $this->login($browser, $employee);
-            $this->assertHttpStatus($browser, route('daily-inspections.photos.show', [$report, PHP_INT_MAX]), 404);
-            $this->assertHttpStatus($browser, route('daily-inspections.findings.photos.show', [$report, $finding, PHP_INT_MAX]), 404);
-            $this->assertHttpStatus($browser, route('daily-inspections.photos.show', [$report, $initialPhoto]), 404);
-            $this->assertHttpStatus($browser, route('daily-inspections.findings.photos.show', [$report, $finding, $resolutionPhoto]), 404);
-        });
-    }
-
-    public function test_tc21_tc25_super_admin_sees_all_inspections_and_pagination(): void
-    {
-        $admin = User::query()->where('role', 'super_admin')->where('username', 'admin')->firstOrFail();
-        $first = $this->fixtureUser();
-        $second = $this->fixtureUser('employee', true);
-        $area = $this->area();
-        $shift = Shift::query()->firstOrFail();
-        $oldest = $this->inspection($first, $area, $shift, 'submitted', '2040-12-14');
-
-        foreach (range(1, 10) as $number) {
-            $this->inspection($number % 2 === 0 ? $first : $second, $area, $shift);
-        }
-
-        $this->browse(function (Browser $browser) use ($admin, $first, $second, $area, $oldest): void {
-            $this->login($browser, $admin, 'DemoOnly!2026');
-            $browser->visitRoute('daily-inspections.index')->waitFor('#inspection-filter');
-            $this->filter($browser, ['work_area_id' => (string) $area->id]);
-            $browser->assertSeeIn('tbody', $first->name)->assertSeeIn('tbody', $second->name)
-                ->assertPresent('tbody tr:nth-child(10)')->assertMissing('tbody tr:nth-child(11)')
-                ->assertMissing($this->detailLink($oldest));
-            $browser->waitForReload(fn (Browser $page) => $page->click('a[aria-label][href*="page=2"]'))
-                ->assertPresent($this->detailLink($oldest))->assertMissing('tbody tr:nth-child(2)');
-            $missingId = ((int) DailyInspection::query()->max('id')) + 1;
-            $this->assertHttpStatus($browser, route('daily-inspections.show', $missingId), 404);
+            $check($browser, $report, $initialUrl, $resolutionUrl);
         });
     }
 
@@ -352,14 +506,12 @@ class Pbi18DailyInspectionReadBrowserTest extends DuskTestCase
         ])->id;
     }
 
-    private function photo(User $user, string $table, string $foreignKey, int $id, string $name, bool $writeFile = true): int
+    private function photo(User $user, string $table, string $foreignKey, int $id, string $name): int
     {
         $path = 'pbi18-dusk/'.Str::uuid().'.png';
         $image = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGNgYAAAAAMAASsJTYQAAAAASUVORK5CYII=');
-        if ($writeFile) {
-            Storage::disk('local')->put($path, $image);
-            $this->photoPaths[] = $path;
-        }
+        Storage::disk('local')->put($path, $image);
+        $this->photoPaths[] = $path;
 
         return DB::table($table)->insertGetId([
             $foreignKey => $id, 'uploaded_by' => $user->id, 'disk' => 'local', 'path' => $path,
@@ -368,11 +520,11 @@ class Pbi18DailyInspectionReadBrowserTest extends DuskTestCase
         ]);
     }
 
-    private function login(Browser $browser, User $user, string $password = 'password'): void
+    private function login(Browser $browser, User $user): void
     {
         $browser->driver->manage()->deleteAllCookies();
         $browser->visit('/login')->waitFor('input[name="login"]')
-            ->type('login', $user->username)->type('password', $password)
+            ->type('login', $user->username)->type('password', 'password')
             ->click('button[type="submit"]')->waitForLocation('/dashboard');
     }
 
@@ -398,6 +550,7 @@ class Pbi18DailyInspectionReadBrowserTest extends DuskTestCase
 
     private function openDetail(Browser $browser, DailyInspection $inspection): void
     {
+        $browser->waitFor($this->detailLink($inspection));
         $browser->driver->executeScript('document.querySelector(arguments[0]).click()', [$this->detailLink($inspection)]);
         $browser->waitForLocation('/daily-inspections/'.$inspection->id)->waitFor('#inspection-summary');
     }

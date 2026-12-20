@@ -94,7 +94,7 @@
         Status
         <select name="status" style="padding:9px 12px;border:1px solid #cbd5e1;border-radius:7px;background:#fff;">
             <option value="">Semua status</option>
-            @foreach(['submitted' => 'Menunggu Review', 'reviewed' => 'Dalam Tindak Lanjut', 'closed' => 'Selesai'] as $value => $text)
+            @foreach(['submitted' => 'Menunggu Review', 'reviewed' => 'Direview', 'closed' => 'Selesai'] as $value => $text)
                 <option value="{{ $value }}" @selected(request('status') === $value)>{{ $text }}</option>
             @endforeach
         </select>
