@@ -22,8 +22,8 @@ class DataExportController extends Controller
     public function index(Request $request): View
     {
         $types = $this->exportService->getTypesMetadata();
-        $filter = $this->resolveQueryFilter($request, $types);
-        $preview = $this->buildPreview($filter);
+        [$filter, $queryFormatError] = $this->resolveQueryFilter($request, $types);
+        $preview = $this->buildPreview($filter, $queryFormatError);
 
         return view('admin.exports.index', [
             'types' => $types,
@@ -79,33 +79,74 @@ class DataExportController extends Controller
 
     /**
      * @param  array<string, array<string, mixed>>  $types
+     * @return array{0: ExportFilter, 1: ?string}
      */
-    private function resolveQueryFilter(Request $request, array $types): ExportFilter
+    private function resolveQueryFilter(Request $request, array $types): array
     {
-        $selectedType = (string) $request->query('data_type', DataExportService::TYPE_HAZARD_REPORTS);
-        if (! isset($types[$selectedType])) {
-            $selectedType = DataExportService::TYPE_HAZARD_REPORTS;
+        $formatError = null;
+        $rawType = (string) $request->query('data_type', DataExportService::TYPE_HAZARD_REPORTS);
+        $selectedType = isset($types[$rawType]) ? $rawType : DataExportService::TYPE_HAZARD_REPORTS;
+
+        if ($request->has('data_type') && ! isset($types[$rawType])) {
+            $formatError = 'Format filter salah: jenis data ekspor tidak valid.';
+        }
+
+        $startDate = (string) $request->query('start_date', '');
+        $endDate = (string) $request->query('end_date', '');
+        if ($formatError === null && $startDate !== '' && ! $this->isValidIsoDate($startDate)) {
+            $formatError = 'Format filter salah: format tanggal mulai tidak valid (gunakan YYYY-MM-DD).';
+        }
+        if ($formatError === null && $endDate !== '' && ! $this->isValidIsoDate($endDate)) {
+            $formatError = 'Format filter salah: format tanggal akhir tidak valid (gunakan YYYY-MM-DD).';
+        }
+
+        $departmentId = (string) $request->query('department_id', '');
+        if ($formatError === null && $departmentId !== '' && (! ctype_digit($departmentId) || ! Department::whereKey((int) $departmentId)->exists())) {
+            $formatError = 'Format filter salah: departemen yang dipilih tidak ditemukan.';
+            $departmentId = '';
         }
 
         $status = (string) $request->query('status', '');
         $validStatuses = array_keys($types[$selectedType]['statuses']);
         if ($status !== '' && ! in_array($status, $validStatuses, true)) {
+            $formatError ??= 'Format filter salah: status tidak valid untuk jenis data yang dipilih.';
             $status = '';
         }
 
-        return ExportFilter::fromArray($selectedType, [
-            'start_date' => $request->query('start_date', ''),
-            'end_date' => $request->query('end_date', ''),
-            'department_id' => $request->query('department_id', ''),
+        $filter = ExportFilter::fromArray($selectedType, [
+            'start_date' => $this->isValidIsoDate($startDate) ? $startDate : '',
+            'end_date' => $this->isValidIsoDate($endDate) ? $endDate : '',
+            'department_id' => $departmentId,
             'status' => $status,
         ]);
+
+        return [$filter, $formatError];
+    }
+
+    private function isValidIsoDate(string $value): bool
+    {
+        if (! preg_match('/^\d{4}-\d{2}-\d{2}$/', $value)) {
+            return false;
+        }
+        [$year, $month, $day] = array_map('intval', explode('-', $value));
+
+        return checkdate($month, $day, $year);
     }
 
     /**
      * @return array{count: int, headers: array<int, string>, rows: array<int, array<int, mixed>>, date_error: ?string}
      */
-    private function buildPreview(ExportFilter $filter): array
+    private function buildPreview(ExportFilter $filter, ?string $queryFormatError = null): array
     {
+        if ($queryFormatError !== null) {
+            return [
+                'count' => 0,
+                'headers' => [],
+                'rows' => [],
+                'date_error' => $queryFormatError,
+            ];
+        }
+
         if ($filter->hasInvertedDateRange()) {
             return [
                 'count' => 0,
