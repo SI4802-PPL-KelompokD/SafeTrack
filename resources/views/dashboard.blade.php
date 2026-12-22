@@ -504,7 +504,7 @@
             </div>
         </header>
 
-        <div class="content-area">
+        <div class="content-area" data-dashboard-role="{{ $roleType }}">
             @if (session('success'))
                 <div class="alert-box success" role="alert">{{ session('success') }}</div>
             @endif
@@ -525,42 +525,6 @@
                     <a href="{{ route('dashboard') }}" class="btn-primary">Muat Ulang Dashboard</a>
                 </section>
             @else
-                {{-- Hero Banner Sesuai Role --}}
-                <section class="welcome-hero-card" data-dashboard-role="{{ $roleType }}">
-                    <div style="position:relative;z-index:2;">
-                        <div class="hero-badge">
-                            @if ($isAdmin)
-                                RINGKASAN KESELURUHAN ORGANISASI &middot; {{ strtoupper($periodLabel) }}
-                            @elseif ($isHseEmployee)
-                                RINGKASAN PRIBADI &middot; KARYAWAN DEPARTEMEN HSE &middot; {{ strtoupper($periodLabel) }}
-                            @else
-                                RINGKASAN PRIBADI &middot; {{ strtoupper($user->department?->name ?? 'KARYAWAN') }} &middot; {{ strtoupper($periodLabel) }}
-                            @endif
-                        </div>
-                        <h1>Selamat Datang, {{ $user->name }}!</h1>
-                        <p>
-                            @if ($isAdmin)
-                                Pantau ringkasan keseluruhan laporan bahaya, inspeksi harian, safety talk, serta pencapaian SAP dari seluruh pengguna pada bulan {{ $periodLabel }}.
-                            @elseif ($isHseEmployee)
-                                Pantau ringkasan aktivitas keselamatan milik Anda beserta progres pencapaian terhadap target bulanan Departemen HSE pada bulan {{ $periodLabel }}.
-                            @else
-                                Pantau ringkasan laporan bahaya, inspeksi harian, safety talk, dan perolehan poin SAP K3 milik Anda pada bulan {{ $periodLabel }}.
-                            @endif
-                        </p>
-                    </div>
-                    <div class="hero-actions">
-                        @if ($isAdmin)
-                            <a href="{{ route('hazards.index') }}" class="btn-hero btn-hero-accent">Daftar Laporan Bahaya</a>
-                            <a href="{{ route('sap.index') }}" class="btn-hero btn-hero-glass">Rekap SAP</a>
-                            <a href="{{ route('admin.pengguna.index') }}" class="btn-hero btn-hero-glass">Kelola Karyawan</a>
-                        @else
-                            <a href="{{ route('daily-inspections.create') }}" class="btn-hero btn-hero-accent">+ Buat Inspeksi Harian</a>
-                            <a href="{{ route('hazards.mine') }}" class="btn-hero btn-hero-glass">Laporan Saya</a>
-                            <a href="{{ route('profile.edit') }}" class="btn-hero btn-hero-glass">Kelola Profil</a>
-                        @endif
-                    </div>
-                </section>
-
                 {{-- Ringkasan Operasional Khusus Admin --}}
                 @if ($isAdmin && $adminOverview)
                     <section class="admin-mini-strip" aria-label="Ringkasan operasional organisasi">
