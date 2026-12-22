@@ -104,8 +104,8 @@ class KonversiPoinSapTest extends DuskTestCase
         $this->center($browser, self::REFRESH)->pause($this->demoMilliseconds(14));
 
         return $browser->waitForReload(function (Browser $page): void {
-            $page->click(self::REFRESH)->waitForDialog()->pause($this->demoMilliseconds(7))->acceptDialog();
-        }, 20)->waitFor('.alert-box.success')->assertSeeIn('.alert-box.success', 'Rekap pencapaian SAP berhasil diperbarui')->pause($this->demoMilliseconds(12));
+            $page->click(self::REFRESH)->waitForDialog()->pause($this->demoMilliseconds(9))->acceptDialog();
+        }, 20)->waitFor('.alert-box.success')->assertSeeIn('.alert-box.success', 'Rekap pencapaian SAP berhasil diperbarui')->pause($this->demoMilliseconds(14));
     }
 
     private function personalDashboard(Browser $browser, User $employee): Browser
@@ -121,12 +121,12 @@ class KonversiPoinSapTest extends DuskTestCase
         $this->reward();
         $this->activities($this->employee, $points);
         $this->browse(function (Browser $browser) use ($points, $case): void {
-            $this->calculate($browser)->assertSeeIn(self::TOP, self::BIKE)
+            $this->calculate($browser)->assertSeeIn(self::TOP, self::BIKE)->pause($this->demoMilliseconds(12))
                 ->assertCount(self::RESULTS.' tbody tr', 1)
                 ->assertSeeIn(self::RESULTS, $this->employee->name)
                 ->assertSeeIn(self::RESULTS.' tbody td:nth-child(3)', $points.' pts')
                 ->assertSeeIn(self::RESULTS.' tbody td:nth-child(4)', '10 pts')
-                ->assertSeeIn(self::RESULTS, self::BIKE)->scrollIntoView(self::RESULTS)->screenshot($case);
+                ->assertSeeIn(self::RESULTS, self::BIKE)->scrollIntoView(self::RESULTS)->pause($this->demoMilliseconds(12))->screenshot($case);
         });
         $summary = $this->summary($this->employee);
         $this->assertTrue($summary->reward_eligible);
@@ -151,9 +151,9 @@ class KonversiPoinSapTest extends DuskTestCase
         $this->target();
         $this->activities($this->hse, 10);
         $this->browse(function (Browser $browser): void {
-            $this->calculate($browser)->assertSeeIn(self::RESULTS, self::TARGET)
+            $this->calculate($browser)->pause($this->demoMilliseconds(12))->assertSeeIn(self::RESULTS, self::TARGET)
                 ->assertSeeIn(self::RESULTS, $this->hse->name)
-                ->assertSeeIn(self::RESULTS, '10 pts')->scrollIntoView(self::RESULTS)->screenshot('TC-03');
+                ->assertSeeIn(self::RESULTS, '10 pts')->scrollIntoView(self::RESULTS)->pause($this->demoMilliseconds(12))->screenshot('TC-03');
         });
         $summary = $this->summary($this->hse);
         $this->assertTrue($summary->target_met);
@@ -172,10 +172,10 @@ class KonversiPoinSapTest extends DuskTestCase
     {
         $this->twoRewards();
         $this->browse(function (Browser $browser): void {
-            $this->calculate($browser)->assertSeeIn(self::TOTAL, '30')
+            $this->calculate($browser)->assertSeeIn(self::TOTAL, '30')->pause($this->demoMilliseconds(12))
                 ->assertCount(self::RESULTS.' tbody tr', 2)
                 ->assertSeeIn(self::RESULTS, self::BIKE)->assertSeeIn(self::RESULTS, self::VOUCHER)
-                ->scrollIntoView(self::RESULTS)->screenshot('TC-04');
+                ->scrollIntoView(self::RESULTS)->pause($this->demoMilliseconds(12))->screenshot('TC-04');
         });
         $summary = $this->summary($this->employee);
         $this->assertSame(30, $summary->total_points);
@@ -218,11 +218,12 @@ class KonversiPoinSapTest extends DuskTestCase
         $this->browse(function (Browser $browser) use ($points, $case): void {
             $this->calculate($browser)->assertSeeIn(self::TOTAL, (string) $points)
                 ->assertSeeIn('#statTargetMet', '0 HSE')->assertSeeIn('#statTargetMet', '0 Reward')
+                ->pause($this->demoMilliseconds(14))
                 ->assertPresent(self::EMPTY)->assertMissing(self::RESULTS);
             if ($case === 'TC-07') {
                 $browser->assertSeeIn(self::TOP, self::BELOW);
             }
-            $browser->screenshot($case);
+            $browser->scrollIntoView(self::EMPTY)->screenshot($case);
         });
         $summary = $this->summary($employee);
         $this->assertSame($points, $summary->total_points);
@@ -290,8 +291,9 @@ class KonversiPoinSapTest extends DuskTestCase
         $this->browse(function (Browser $browser): void {
             $this->calculate($browser)->assertSeeIn(self::TOP, $this->employee->name)
                 ->assertSeeIn(self::TOP, self::BIKE)->assertSeeIn(self::TOP, self::VOUCHER)
-                ->assertSeeIn(self::RESULTS, self::BIKE)->assertSeeIn(self::RESULTS, self::VOUCHER);
-            $this->personalDashboard($browser, $this->employee)->assertSee('Hak Reward K3')
+                ->assertSeeIn(self::RESULTS, self::BIKE)->assertSeeIn(self::RESULTS, self::VOUCHER)
+                ->scrollIntoView(self::RESULTS)->pause($this->demoMilliseconds(18));
+            $this->personalDashboard($browser, $this->employee)->pause($this->demoMilliseconds(10))->assertSee('Hak Reward K3')
                 ->assertSeeIn(self::PERSONAL_REWARDS, 'Sepeda (10 pts)')
                 ->assertSeeIn(self::PERSONAL_REWARDS, self::VOUCHER.' (25 pts)')
                 ->assertSee('Menuju: Jaket K3')->assertSee('30 / 50 poin')->assertDontSee('🎁');
@@ -311,8 +313,9 @@ class KonversiPoinSapTest extends DuskTestCase
         $this->browse(function (Browser $browser): void {
             $this->calculate($browser)->assertSeeIn('#hseAchievementTable', $this->hse->name)
                 ->assertSeeIn('#hseAchievementTable', self::TARGET)
-                ->assertSeeIn(self::RESULTS, $this->hse->name)->assertSeeIn(self::RESULTS, self::TARGET);
-            $this->personalDashboard($browser, $this->hse)
+                ->assertSeeIn(self::RESULTS, $this->hse->name)->assertSeeIn(self::RESULTS, self::TARGET)
+                ->scrollIntoView(self::RESULTS)->pause($this->demoMilliseconds(18));
+            $this->personalDashboard($browser, $this->hse)->pause($this->demoMilliseconds(10))
                 ->assertSeeIn(self::PERSONAL_TARGET, 'Target K3 (HSE)')
                 ->assertSeeIn(self::PERSONAL_TARGET, self::TARGET)
                 ->assertSee('Ambang 10 pts (tercapai pada 12 pts)')->assertDontSee('🎁')
@@ -351,8 +354,8 @@ class KonversiPoinSapTest extends DuskTestCase
         $this->activities($other, 25);
 
         $this->browse(function (Browser $browser): void {
-            $browser->visitRoute('sap.index')->waitForLocation('/login')
-                ->visitRoute('dashboard')->waitForLocation('/login');
+            $browser->visitRoute('sap.index')->waitForLocation('/login')->pause($this->demoMilliseconds(8))
+                ->visitRoute('dashboard')->waitForLocation('/login')->pause($this->demoMilliseconds(8));
             $this->calculate($browser)->assertSeeIn(self::RESULTS, 'Karyawan Lain')
                 ->assertSeeIn(self::RESULTS, 'Motor Mini');
             $before = KonversiPoinSap::orderBy('id')->get()->toArray();

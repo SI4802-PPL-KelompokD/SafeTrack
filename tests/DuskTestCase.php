@@ -14,6 +14,9 @@ use RuntimeException;
 
 abstract class DuskTestCase extends BaseTestCase
 {
+    /** @var resource|null */
+    private static $managedServer = null;
+
     /** @var list<string> */
     protected array $additionalBrowserArguments = [];
 
@@ -29,6 +32,8 @@ abstract class DuskTestCase extends BaseTestCase
         if (static::runningInSail()) {
             return;
         }
+
+        static::ensureIsolatedDuskRuntime();
 
         $driverUrl = getenv('DUSK_DRIVER_URL');
         $duskEnvPath = __DIR__.'/../.env.dusk';
@@ -54,6 +59,143 @@ abstract class DuskTestCase extends BaseTestCase
 
             static::startChromeDriver(['--port=9515']);
         }
+    }
+
+    /**
+     * Saat dijalankan langsung lewat `php artisan dusk` tanpa scripts/test-xampp.zsh,
+     * siapkan prefix tabel sementara & server HTTP lokal terisolasi secara otomatis.
+     */
+    private static function ensureIsolatedDuskRuntime(): void
+    {
+        $existingPrefix = getenv('XAMPP_TEST_TABLE_PREFIX');
+        if ($existingPrefix !== false && $existingPrefix !== '') {
+            return;
+        }
+
+        $duskEnvPath = __DIR__.'/../.env.dusk';
+        if (! file_exists($duskEnvPath)) {
+            return;
+        }
+
+        $prefix = 'dusk_'.bin2hex(random_bytes(6)).'_';
+        $socket = @stream_socket_server('tcp://127.0.0.1:0');
+        if ($socket === false) {
+            throw new RuntimeException('Gagal mengalokasikan port lokal untuk server Dusk.');
+        }
+
+        $socketName = stream_socket_get_name($socket, false);
+        fclose($socket);
+        $port = explode(':', (string) $socketName)[1] ?? '8019';
+        $appUrl = "http://127.0.0.1:{$port}";
+
+        $duskEnv = static::parseEnvFile($duskEnvPath);
+        $caseSeconds = getenv('DUSK_CASE_SECONDS');
+        if ($caseSeconds === false || $caseSeconds === '') {
+            $caseSeconds = $duskEnv['DUSK_CASE_SECONDS'] ?? '30';
+        }
+
+        $runtimeEnv = [
+            'APP_ENV' => 'testing',
+            'APP_DEBUG' => 'false',
+            'APP_KEY' => $duskEnv['APP_KEY'] ?? 'base64:'.base64_encode(random_bytes(32)),
+            'APP_URL' => $appUrl,
+            'DB_CONNECTION' => 'mysql',
+            'DB_HOST' => $duskEnv['DB_HOST'] ?? '127.0.0.1',
+            'DB_PORT' => $duskEnv['DB_PORT'] ?? '3306',
+            'DB_DATABASE' => $duskEnv['DB_DATABASE'] ?? 'safetrack_dusk',
+            'DB_USERNAME' => $duskEnv['DB_USERNAME'] ?? 'root',
+            'DB_PASSWORD' => $duskEnv['DB_PASSWORD'] ?? '',
+            'DB_URL' => '',
+            'DB_SOCKET' => '',
+            'XAMPP_TEST_TABLE_PREFIX' => $prefix,
+            'SESSION_DRIVER' => 'database',
+            'SESSION_COOKIE' => 'dusk_'.getmypid(),
+            'CACHE_STORE' => 'file',
+            'CACHE_PREFIX' => 'dusk_'.getmypid(),
+            'QUEUE_CONNECTION' => 'sync',
+            'MAIL_MAILER' => 'array',
+            'BCRYPT_ROUNDS' => '4',
+            'DUSK_CASE_SECONDS' => (string) $caseSeconds,
+            'DUSK_HEADLESS' => getenv('DUSK_HEADLESS') !== false ? (string) getenv('DUSK_HEADLESS') : ($duskEnv['DUSK_HEADLESS'] ?? 'false'),
+            'DUSK_BROWSER' => $duskEnv['DUSK_BROWSER'] ?? 'chrome',
+            'DUSK_DRIVER_URL' => $duskEnv['DUSK_DRIVER_URL'] ?? 'http://127.0.0.1:9515',
+        ];
+
+        foreach ($runtimeEnv as $key => $value) {
+            putenv("{$key}={$value}");
+            $_ENV[$key] = $value;
+            $_SERVER[$key] = $value;
+        }
+
+        $publicDir = realpath(__DIR__.'/../public');
+        $serverScript = realpath(__DIR__.'/../vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php');
+        if ($publicDir === false || $serverScript === false) {
+            throw new RuntimeException('Direktori public atau server.php Laravel tidak ditemukan.');
+        }
+
+        $procEnv = array_filter(
+            array_merge(getenv() ?: [], $_ENV, $runtimeEnv),
+            static fn (mixed $value): bool => is_string($value)
+        );
+        $descriptors = [
+            0 => ['pipe', 'r'],
+            1 => ['file', '/dev/null', 'w'],
+            2 => ['file', '/dev/null', 'w'],
+        ];
+
+        $command = [PHP_BINARY, '-S', "127.0.0.1:{$port}", $serverScript];
+        $process = proc_open($command, $descriptors, $pipes, $publicDir, $procEnv);
+        if (! is_resource($process)) {
+            throw new RuntimeException('Gagal menyalakan server HTTP lokal untuk Dusk.');
+        }
+
+        if (isset($pipes[0]) && is_resource($pipes[0])) {
+            fclose($pipes[0]);
+        }
+
+        static::$managedServer = $process;
+        register_shutdown_function(static function (): void {
+            if (is_resource(static::$managedServer)) {
+                proc_terminate(static::$managedServer);
+                proc_close(static::$managedServer);
+                static::$managedServer = null;
+            }
+        });
+
+        for ($attempt = 0; $attempt < 50; $attempt++) {
+            $check = @fsockopen('127.0.0.1', (int) $port, $errno, $errstr, 0.2);
+            if ($check !== false) {
+                fclose($check);
+
+                return;
+            }
+            usleep(100_000);
+        }
+
+        throw new RuntimeException("Server HTTP lokal Dusk di {$appUrl} tidak merespons.");
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private static function parseEnvFile(string $path): array
+    {
+        $values = [];
+        $lines = file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+        if ($lines === false) {
+            return $values;
+        }
+
+        foreach ($lines as $line) {
+            $trimmed = trim($line);
+            if ($trimmed === '' || str_starts_with($trimmed, '#') || ! str_contains($trimmed, '=')) {
+                continue;
+            }
+            [$key, $val] = explode('=', $trimmed, 2);
+            $values[trim($key)] = trim($val, " \t\n\r\0\x0B\"'");
+        }
+
+        return $values;
     }
 
     public function createApplication(): Application
