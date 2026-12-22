@@ -961,7 +961,7 @@
                         <div class="profile-hero-meta">
                             <span>{{ $user->nik ?? '-' }}</span>
                             <span class="sep">·</span>
-                            <span>{{ $user->department?->name ?? 'Dept Health, Safety & Environment (HSE)' }}</span>
+                            <span>{{ $user->department?->name ?? 'Belum ditetapkan' }}</span>
                             <span class="sep">·</span>
                             <span>{{ $user->role_label }}</span>
                         </div>
@@ -1066,7 +1066,7 @@
                                 type="text"
                                 id="dept_field"
                                 class="form-input"
-                                value="{{ $user->department?->name ?? 'Dept Health, Safety & Environment (HSE)' }}"
+                                value="{{ $user->department?->name ?? 'Belum ditetapkan' }}"
                                 disabled
                                 readonly
                                 tabindex="-1"

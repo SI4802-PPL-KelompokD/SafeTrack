@@ -1,4 +1,4 @@
-@extends('layouts.safetrack', ['title' => 'Jejak Audit'])
+@extends('layouts.safetrack', ['title' => 'Jejak Audit', 'pageTitle' => 'Jejak Audit'])
 
 @section('content')
     <div class="page-head"><h1>Jejak Audit</h1></div>

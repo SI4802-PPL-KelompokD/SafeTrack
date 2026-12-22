@@ -302,10 +302,24 @@ class DataExportTest extends TestCase
     }
 
     /**
-     * TC-07 (Alur Alternatif 4'): Tidak ada data yang sesuai filter -> tampil pemberitahuan & file tidak dibuat.
+     * TC-07 (Alur Alternatif 4'): Tidak ada data yang sesuai filter -> tampil warning, tombol export nonaktif & file tidak dibuat.
      */
     public function test_case_07_empty_filter_result_shows_notice_without_file(): void
     {
+        // Halaman pratinjau langsung menampilkan warning 0 baris dan menonaktifkan tombol ekspor
+        $this->actingAs($this->adminUser)
+            ->get(route('admin.exports.index', [
+                'data_type' => DataExportService::TYPE_HAZARD_REPORTS,
+                'start_date' => '2099-01-01',
+                'end_date' => '2099-01-31',
+            ]))
+            ->assertOk()
+            ->assertSee('data-export-empty', false)
+            ->assertSee('Peringatan: Tidak Ada Data Sesuai Filter (0 Baris)')
+            ->assertSee('aria-disabled="true"', false)
+            ->assertSee('disabled', false);
+
+        // Request POST langsung tetap ditolak dan tidak membuat audit_logs
         $response = $this->actingAs($this->adminUser)->post(route('admin.exports.download'), [
             'data_type' => DataExportService::TYPE_HAZARD_REPORTS,
             'start_date' => '2099-01-01',
@@ -321,10 +335,22 @@ class DataExportTest extends TestCase
     }
 
     /**
-     * TC-08: Rentang tanggal akhir sebelum tanggal mulai ditolak dengan pesan validasi.
+     * TC-08: Format filter salah atau rentang tanggal terbalik -> warning tampil, tombol nonaktif, dan POST ditolak.
      */
     public function test_case_08_invalid_date_range_rejected(): void
     {
+        // Format tanggal tidak valid pada GET preview menampilkan warning dan menonaktifkan tombol ekspor
+        $this->actingAs($this->adminUser)
+            ->get(route('admin.exports.index', [
+                'data_type' => DataExportService::TYPE_HAZARD_REPORTS,
+                'start_date' => 'bukan-tanggal',
+            ]))
+            ->assertOk()
+            ->assertSee('data-export-validation-error', false)
+            ->assertSee('Format filter salah')
+            ->assertSee('aria-disabled="true"', false);
+
+        // Rentang tanggal terbalik pada POST ditolak dengan pesan validasi dan tanpa audit_logs
         $response = $this->actingAs($this->adminUser)
             ->from(route('admin.exports.index'))
             ->post(route('admin.exports.download'), [
@@ -335,6 +361,10 @@ class DataExportTest extends TestCase
 
         $response->assertRedirect(route('admin.exports.index'));
         $response->assertSessionHasErrors('end_date');
+
+        $this->assertDatabaseMissing('audit_logs', [
+            'action' => 'export_excel',
+        ]);
     }
 
     /**
