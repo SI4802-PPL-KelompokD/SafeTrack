@@ -13,12 +13,12 @@ trait UsesXamppTestTables
     {
         $prefix = DB::connection()->getTablePrefix();
         if (! app()->environment('testing') || config('database.default') !== 'mysql'
-            || ! preg_match('/^st(?:3|7|27|28)_[a-f0-9]{12}_$/D', $prefix)
+            || ! preg_match('/^(?:st(?:3|7|27|28)|dusk)_[a-f0-9]{12}_$/D', $prefix)
             || $prefix !== getenv('XAMPP_TEST_TABLE_PREFIX')
             || DB::scalar('SELECT DATABASE()') !== 'safetrack_dusk'
             || (int) DB::scalar('SELECT @@port') !== 3306
             || DB::scalar('SELECT @@datadir') !== '/Applications/XAMPP/xamppfiles/var/mysql/') {
-            throw new RuntimeException('Gunakan skrip pengujian XAMPP sesuai PBI untuk MySQL XAMPP.');
+            throw new RuntimeException('Gunakan skrip pengujian XAMPP sesuai PBI atau php artisan dusk untuk MySQL XAMPP.');
         }
 
         $created = [];
@@ -35,7 +35,7 @@ trait UsesXamppTestTables
                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'");
             foreach ($tables as $table) {
                 $name = $table->name;
-                if (! preg_match('/^[a-z0-9_]+$/D', $name) || preg_match('/^st(?:3|7|27|28)_/', $name)) {
+                if (! preg_match('/^[a-z0-9_]+$/D', $name) || preg_match('/^(?:st(?:3|7|27|28)|dusk)_/', $name)) {
                     continue;
                 }
                 $ddl = DB::selectOne("SHOW CREATE TABLE `{$name}`")->{'Create Table'};

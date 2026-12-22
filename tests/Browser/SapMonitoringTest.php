@@ -34,23 +34,32 @@ class SapMonitoringTest extends DuskTestCase
         $this->prepareEmployees();
     }
 
+    private function scrollTo(Browser $browser, string $selector): Browser
+    {
+        $behavior = $this->demoMilliseconds(1) > 0 ? 'smooth' : 'instant';
+        $browser->script("document.querySelector('{$selector}')?.scrollIntoView({block: 'center', behavior: '{$behavior}'})");
+
+        return $browser;
+    }
+
     private function openSap(Browser $browser, int $month = 12): Browser
     {
         return $browser->loginAs($this->admin)
             ->visitRoute('sap.index', ['year' => 2026, 'month' => $month])
             ->waitFor(self::BUTTON)->assertSelected('#selectMonth', (string) $month)
-            ->assertSelected('#selectYear', '2026')->pause($this->demoMilliseconds(15));
+            ->assertSelected('#selectYear', '2026')->pause($this->demoMilliseconds(14));
     }
 
     private function refreshSap(Browser $browser, bool $success = true): Browser
     {
+        $this->scrollTo($browser, self::BUTTON)->pause($this->demoMilliseconds(8));
         $browser->waitForReload(function (Browser $page): void {
-            $page->click(self::BUTTON)->waitForDialog()->pause($this->demoMilliseconds(8))->acceptDialog();
+            $page->click(self::BUTTON)->waitForDialog()->pause($this->demoMilliseconds(10))->acceptDialog();
         }, 20);
         $alert = $success ? '.alert-box.success' : '.alert-box.error';
 
         return $browser->waitFor($alert)->assertSeeIn($alert, $success ? self::SUCCESS : self::FAILURE)
-            ->assertEnabled(self::BUTTON)->pause($this->demoMilliseconds(12));
+            ->assertEnabled(self::BUTTON)->pause($this->demoMilliseconds(14));
     }
 
     public function test_tc01_admin_opens_december_and_searches_for_budi(): void
@@ -59,8 +68,10 @@ class SapMonitoringTest extends DuskTestCase
         $this->calculate($this->sari)->update(['calculated_at' => self::ORIGINAL_TIME]);
         $before = $this->snapshot();
         $this->browse(function (Browser $browser): void {
-            $browser->visit('/login')->waitFor('#login')->type('login', 'admin')
-                ->type('password', 'DemoOnly!2026')->press('Masuk ke workspace')->waitForLocation('/dashboard', 15)
+            $browser->visit('/login')->waitFor('#login')->pause($this->demoMilliseconds(7))
+                ->type('login', 'admin')->pause($this->demoMilliseconds(7))
+                ->type('password', 'DemoOnly!2026')->pause($this->demoMilliseconds(7))
+                ->press('Masuk ke workspace')->waitForLocation('/dashboard', 15)->pause($this->demoMilliseconds(8))
                 ->visitRoute('sap.index', self::PERIOD)->waitFor(self::BUTTON)
                 ->assertSelected('#selectMonth', '12')->assertSelected('#selectYear', '2026')
                 ->assertSee('Pencapaian SAP Karyawan')->assertSeeIn('.page-tag', 'SAFETY ACHIEVEMENT POINTS')
@@ -68,9 +79,10 @@ class SapMonitoringTest extends DuskTestCase
                 ->assertSee('Rata-rata Poin')->assertSee('Konversi Terpenuhi')
                 ->assertSee('Top 3 Karyawan Non-HSE')->assertSee('Pencapaian HSE')
                 ->assertSeeIn(self::TOTAL, '4')->assertSeeIn(self::UPDATED, self::DISPLAY_TIME)
-                ->assertSeeIn(self::BUTTON, 'Hitung Ulang SAP')->screenshot('TC-01')->pause($this->demoMilliseconds(20))
-                ->type('#inputSearch', 'Budi')->click('#btnFilterSubmit')
-                ->waitForTextIn(self::TOP, $this->budi->name)->assertQueryStringHas('search', 'Budi')->screenshot('TC-01-search');
+                ->assertSeeIn(self::BUTTON, 'Hitung Ulang SAP')->screenshot('TC-01')->pause($this->demoMilliseconds(16))
+                ->type('#inputSearch', 'Budi')->pause($this->demoMilliseconds(10))->click('#btnFilterSubmit')
+                ->waitForTextIn(self::TOP, $this->budi->name)->assertQueryStringHas('search', 'Budi');
+            $this->scrollTo($browser, self::TOP)->screenshot('TC-01-search');
         });
         $this->assertSame($before, $this->snapshot());
     }
@@ -79,11 +91,13 @@ class SapMonitoringTest extends DuskTestCase
     {
         $this->fixtures->fourSources($this->budi, $this->admin);
         $this->browse(function (Browser $browser): void {
-            $this->openSap($browser)->assertSeeIn(self::TOP, $this->budi->name);
+            $this->openSap($browser)->pause($this->demoMilliseconds(12));
+            $this->scrollTo($browser, self::TOP)->pause($this->demoMilliseconds(16))
+                ->assertSeeIn(self::TOP, $this->budi->name);
             foreach ([4, 5, 6, 7] as $column) {
                 $browser->assertSeeIn(self::TOP." tbody td:nth-child($column)", '1');
             }
-            $browser->assertSeeIn(self::TOP, '4 pts')->screenshot('TC-02');
+            $browser->assertSeeIn(self::TOP, '4 pts')->pause($this->demoMilliseconds(14))->screenshot('TC-02');
         });
         $this->assertFourSources();
     }
@@ -92,6 +106,7 @@ class SapMonitoringTest extends DuskTestCase
     {
         $this->browse(function (Browser $browser): void {
             $this->refreshSap($this->openSap($browser))->assertSeeIn('#statParticipating', '0 / 8')
+                ->pause($this->demoMilliseconds(10))
                 ->loginAs($this->andi)->visitRoute('sap.mine', self::PERIOD)
                 ->waitFor('#employeeSapPoints')->assertSeeIn('#employeeSapPoints', '0 poin')->screenshot('TC-03');
         });
@@ -105,10 +120,12 @@ class SapMonitoringTest extends DuskTestCase
         $this->calculate($this->sari);
         $this->browse(function (Browser $browser): void {
             $this->openSap($browser)->assertSeeIn(self::TOTAL, '4')->assertDontSeeIn(self::TOP, $this->sari->name);
+            $this->scrollTo($browser, self::TOP)->pause($this->demoMilliseconds(16));
             $this->fixtures->report($this->sari);
-            $browser->refresh()->waitForTextIn(self::TOP, $this->sari->name)
+            $browser->refresh()->waitForTextIn(self::TOP, $this->sari->name)->pause($this->demoMilliseconds(14))
                 ->assertSeeIn(self::TOP.' tr[data-rank="2"]', '1 pts')
-                ->assertSeeIn(self::TOTAL, '5')->screenshot('TC-04');
+                ->assertSeeIn(self::TOTAL, '5');
+            $this->scrollTo($browser, self::TOP)->screenshot('TC-04');
         });
         $this->assertSame($before, $this->summary($this->budi)->getAttributes());
         $this->assertSame(1, $this->summary($this->sari)->total_points);
@@ -157,9 +174,10 @@ class SapMonitoringTest extends DuskTestCase
         $this->calculate($this->budi, self::NOVEMBER);
         $this->browse(function (Browser $browser): void {
             $this->openSap($browser, 11)->assertSeeIn(self::TOTAL, '0');
-            $this->refreshSap($browser)->assertSeeIn(self::TOTAL, '0')->assertSee(self::EMPTY_TOP)->screenshot('TC-08')->pause($this->demoMilliseconds(15));
-            $browser->select('#selectMonth', '10')->click('#btnFilterSubmit')
-                ->waitFor(self::TOP)->assertSeeIn(self::TOP, '1 pts')->screenshot('TC-08-october');
+            $this->refreshSap($browser)->assertSeeIn(self::TOTAL, '0')->assertSee(self::EMPTY_TOP)->screenshot('TC-08')->pause($this->demoMilliseconds(12));
+            $browser->select('#selectMonth', '10')->pause($this->demoMilliseconds(10))->click('#btnFilterSubmit')
+                ->waitFor(self::TOP)->assertSeeIn(self::TOP, '1 pts');
+            $this->scrollTo($browser, self::TOP)->screenshot('TC-08-october');
         });
         $this->assertSame($october, $this->summary($this->budi, self::OCTOBER)->getAttributes());
         $this->assertSame(self::OCTOBER, SapEntry::sole()->period->toDateString());
@@ -179,10 +197,12 @@ class SapMonitoringTest extends DuskTestCase
     {
         $id = $this->reviewSubmissions();
         $this->browse(function (Browser $browser): void {
-            $this->openSap($browser, 11)->type('#inputSearch', 'Budi')->click('#btnFilterSubmit')
-                ->waitForTextIn(self::TOP, $this->budi->name)->assertDontSeeIn(self::TOP, $this->sari->name)
-                ->assertSeeIn(self::TOP.' tbody td:nth-child(7)', '1')->assertSeeIn(self::TOP, '1 pts')
-                ->screenshot('TC-10');
+            $this->openSap($browser, 11)->type('#inputSearch', 'Budi')->pause($this->demoMilliseconds(12))
+                ->click('#btnFilterSubmit')
+                ->waitForTextIn(self::TOP, $this->budi->name)->pause($this->demoMilliseconds(14))
+                ->assertDontSeeIn(self::TOP, $this->sari->name)
+                ->assertSeeIn(self::TOP.' tbody td:nth-child(7)', '1')->assertSeeIn(self::TOP, '1 pts');
+            $this->scrollTo($browser, self::TOP)->screenshot('TC-10');
         });
         $this->assertNovemberResolution($id);
     }
@@ -192,8 +212,9 @@ class SapMonitoringTest extends DuskTestCase
         $this->fourActivities();
         $before = $this->snapshot();
         $this->browse(function (Browser $browser): void {
-            $this->openSap($browser)->select('#selectMonth', '1')->select('#selectYear', '2025')
-                ->click('#btnFilterSubmit')->waitForText(self::EMPTY_TOP)
+            $this->openSap($browser)->select('#selectMonth', '1')->pause($this->demoMilliseconds(10))
+                ->select('#selectYear', '2025')->pause($this->demoMilliseconds(10))
+                ->click('#btnFilterSubmit')->waitForText(self::EMPTY_TOP)->pause($this->demoMilliseconds(14))
                 ->assertQueryStringHas('month', '1')->assertQueryStringHas('year', '2025')
                 ->assertSeeIn(self::UPDATED, 'belum pernah diperbarui')->assertSeeIn(self::TOTAL, '0')
                 ->assertSeeIn('#statParticipating', '0 / 0')->assertSeeIn('#statAveragePoints', '0')->screenshot('TC-11');
@@ -231,9 +252,12 @@ class SapMonitoringTest extends DuskTestCase
         $before = $this->snapshot();
         $this->browse(function (Browser $browser): void {
             $this->openSap($browser)->assertSeeIn(self::TOP, '4 pts');
+            $this->scrollTo($browser, self::TOP)->pause($this->demoMilliseconds(16));
             $this->assertAutomaticFailure($this->failAutomaticCalculation());
-            $browser->refresh()->waitFor(self::TOP)->assertSeeIn(self::TOP, '4 pts')
-                ->assertSeeIn(self::UPDATED, self::DISPLAY_TIME)->screenshot('TC-13');
+            $browser->refresh()->waitFor(self::TOP)->pause($this->demoMilliseconds(14))
+                ->assertSeeIn(self::TOP, '4 pts')
+                ->assertSeeIn(self::UPDATED, self::DISPLAY_TIME);
+            $this->scrollTo($browser, self::TOP)->screenshot('TC-13');
         });
         $this->assertSame($before, $this->snapshot());
     }
@@ -299,8 +323,9 @@ class SapMonitoringTest extends DuskTestCase
         $report = $this->fixtures->report($this->budi);
         $this->browse(function (Browser $browser) use ($report): void {
             $this->openSap($browser)->assertSeeIn(self::TOP, '1 pts');
+            $this->scrollTo($browser, self::TOP)->pause($this->demoMilliseconds(12));
             $report->delete();
-            $browser->refresh()->waitForText(self::EMPTY_TOP)->assertSeeIn(self::TOTAL, '0');
+            $browser->refresh()->waitForText(self::EMPTY_TOP)->assertSeeIn(self::TOTAL, '0')->pause($this->demoMilliseconds(12));
             $this->refreshSap($browser)->assertSee(self::EMPTY_TOP)->assertSeeIn(self::TOTAL, '0')->screenshot('TC-16');
         });
         $this->assertZero($this->budi);
