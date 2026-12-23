@@ -7,23 +7,28 @@ use App\Models\Department;
 use App\Models\HazardCategory;
 use App\Models\HazardReport;
 use App\Models\KonversiPoinSap;
+use App\Models\Reward;
 use App\Models\SapMonthlySummary;
+use App\Models\SapPointRule;
 use App\Models\SapTarget;
 use App\Models\User;
 use App\Models\WorkArea;
 use App\Services\SapCalculationService;
 use App\Services\SapConversionService;
 use Database\Seeders\DemoSeeder;
+use Database\Seeders\Pbi21Pbi22SafetyTalkSeeder;
 use Database\Seeders\Pbi24DuskSeeder;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use RuntimeException;
 use Tests\Concerns\RefreshesXamppDatabase;
 use Tests\TestCase;
 
-class KonversiPoinSapFeatureTest extends TestCase
+class Pbi24KonversiPoinSapTest extends TestCase
 {
     use RefreshesXamppDatabase;
 
@@ -594,6 +599,146 @@ class KonversiPoinSapFeatureTest extends TestCase
             ->assertViewHas('conversionRecords', fn (Collection $records): bool => $records->count() === 4
                 && $records->contains('rekap_sap_id', $summary->id))
             ->assertSeeText($this->nonHseEmployee->name);
+    }
+
+    public function test_tc15_pbi22_rule_threshold_changes_affect_conversion_on_recalculate(): void
+    {
+        $admin = User::where('username', 'admin')->sole();
+        $period = ['year' => 2026, 'month' => 12];
+        HazardReport::withoutEvents(function (): void {
+            HazardReport::factory()->open()->count(12)->create(['reporter_id' => $this->nonHseEmployee->id]);
+            HazardReport::factory()->open()->count(10)->create(['reporter_id' => $this->hseEmployee->id]);
+        });
+
+        // BEFORE: Belum ada aturan dari form #ST-26 (PBI-22) -> tidak ada konversi.
+        $this->actingAs($admin)->post(route('sap.recalculate'), $period)->assertRedirect();
+        $this->assertDatabaseCount(self::CONVERSIONS, 0);
+        $this->assertFalse(SapMonthlySummary::where('user_id', $this->nonHseEmployee->id)->sole()->reward_eligible);
+        $this->assertNull(SapMonthlySummary::where('user_id', $this->hseEmployee->id)->sole()->target_met);
+
+        // INPUT ATURAN VIA ENDPOINT #ST-26: Reward Non-HSE = 10 & Target HSE = 10.
+        $rewardId = $this->actingAs($admin)
+            ->postJson(route('sap.aturan-konversi.reward.store'), ['name' => self::BIKE, 'required_points' => 10])
+            ->assertCreated()
+            ->json('data.id');
+        $targetId = $this->actingAs($admin)
+            ->postJson(route('sap.aturan-konversi.target-hse.store'), ['ambang_poin' => 10])
+            ->assertCreated()
+            ->json('data.id');
+
+        // AFTER 1: Hitung ulang -> keduanya terbit sesuai aturan dari #ST-26.
+        $this->actingAs($admin)->post(route('sap.recalculate'), $period)->assertRedirect();
+        $this->assertDatabaseCount(self::CONVERSIONS, 2);
+        $this->assertTrue(SapMonthlySummary::where('user_id', $this->nonHseEmployee->id)->sole()->reward_eligible);
+        $this->assertTrue(SapMonthlySummary::where('user_id', $this->hseEmployee->id)->sole()->target_met);
+
+        // PERUBAHAN ANGKA NAIK VIA #ST-26: Reward 10 -> 15 (> 12 pts) & HSE 10 -> 15 (> 10 pts).
+        $this->actingAs($admin)
+            ->putJson(route('sap.aturan-konversi.reward.update', $rewardId), ['name' => self::BIKE, 'required_points' => 15])
+            ->assertOk();
+        $this->actingAs($admin)
+            ->putJson(route('sap.aturan-konversi.target-hse.update', $targetId), ['ambang_poin' => 15])
+            ->assertOk();
+
+        // AFTER 2: Hitung ulang -> keduanya tercabut karena poin < ambang baru.
+        $this->actingAs($admin)->post(route('sap.recalculate'), $period)->assertRedirect();
+        $this->assertDatabaseCount(self::CONVERSIONS, 0);
+        $this->assertFalse(SapMonthlySummary::where('user_id', $this->nonHseEmployee->id)->sole()->reward_eligible);
+        $this->assertFalse(SapMonthlySummary::where('user_id', $this->hseEmployee->id)->sole()->target_met);
+
+        // PERUBAHAN ANGKA TURUN VIA #ST-26: Reward 15 -> 12 (== 12 pts).
+        $this->actingAs($admin)
+            ->putJson(route('sap.aturan-konversi.reward.update', $rewardId), ['name' => self::BIKE, 'required_points' => 12])
+            ->assertOk();
+        $this->actingAs($admin)->post(route('sap.recalculate'), $period)->assertRedirect();
+
+        $this->assertDatabaseCount(self::CONVERSIONS, 1);
+        $this->assertDatabaseHas(self::CONVERSIONS, [
+            'aturan_konversi_id' => Reward::findOrFail($rewardId)->aturanKonversi()->sole()->id,
+            'poin_saat_konversi' => 12,
+            'ambang_saat_konversi' => 12,
+            'keterangan' => self::BIKE,
+        ]);
+        $this->assertTrue(SapMonthlySummary::where('user_id', $this->nonHseEmployee->id)->sole()->reward_eligible);
+    }
+
+    public function test_tc16_pbi11_hazard_submission_and_pbi14_verification_trigger_sap_conversion(): void
+    {
+        Storage::fake('local');
+        $admin = User::where('username', 'admin')->sole();
+        $hazardAdmin = app(Pbi21Pbi22SafetyTalkSeeder::class)->verificationAdmin();
+        $category = HazardCategory::query()->where('is_active', true)->firstOrFail();
+
+        $this->actingAs($admin)
+            ->postJson(route('sap.aturan-konversi.reward.store'), ['name' => self::BIKE, 'required_points' => 10])
+            ->assertCreated();
+
+        // BEFORE: 9 laporan valid -> 9 pts (< 10), belum dapat reward.
+        HazardReport::withoutEvents(fn () => HazardReport::factory()->open()->count(9)->create([
+            'reporter_id' => $this->nonHseEmployee->id,
+        ]));
+        $this->calculationService->calculateForUser($this->nonHseEmployee);
+        $this->assertDatabaseHas('history_sap', $this->expectedMonthlySummary('2026-12-01', 9, false));
+        $this->assertDatabaseCount(self::CONVERSIONS, 0);
+
+        // AKSI 1 (PBI-11): Karyawan kirim laporan ke-10 -> status pending_verification -> poin TETAP 9.
+        $clientRequestId = (string) Str::uuid();
+        $this->actingAs($this->nonHseEmployee)->post(route('hazards.store'), [
+            'client_request_id' => $clientRequestId,
+            'title' => 'Tumpahan oli jalur produksi TC-16',
+            'work_area_id' => null,
+            'location' => 'Line A',
+            'description' => 'Tumpahan oli licin di jalur pejalan kaki area produksi.',
+            'category_id' => $category->id,
+            'immediate_action' => 'Memasang garis pembatas sementara.',
+            'risk_level' => 'medium',
+            'photos' => [UploadedFile::fake()->image('bukti-tc16.jpg')],
+        ])->assertRedirect();
+
+        $report = HazardReport::where('client_request_id', $clientRequestId)->sole();
+        $this->assertSame(HazardReport::STATUS_PENDING, $report->status);
+        $this->assertDatabaseHas('history_sap', $this->expectedMonthlySummary('2026-12-01', 9, false));
+        $this->assertDatabaseCount(self::CONVERSIONS, 0);
+
+        // AKSI 2 (PBI-14): Admin verifikasi laporan menjadi Open -> poin otomatis 9 -> 10 & reward terbit.
+        $this->actingAs($hazardAdmin)->patch(route('hazards.status.update', $report), [
+            'status' => HazardReport::STATUS_OPEN,
+        ])->assertRedirect();
+
+        $this->assertSame(HazardReport::STATUS_OPEN, $report->fresh()->status);
+        $this->assertNotNull($report->fresh()->verified_at);
+        $this->assertDatabaseHas('history_sap', $this->expectedMonthlySummary('2026-12-01', 10, true));
+        $this->assertDatabaseCount(self::CONVERSIONS, 1);
+        $this->assertDatabaseHas(self::CONVERSIONS, [
+            'poin_saat_konversi' => 10,
+            'ambang_saat_konversi' => 10,
+            'keterangan' => self::BIKE,
+        ]);
+    }
+
+    public function test_tc17_sap_point_rule_weight_change_in_db_triggers_conversion(): void
+    {
+        AturanKonversiPoin::factory()->nonHseReward(10, self::BIKE)->create();
+        HazardReport::withoutEvents(fn () => HazardReport::factory()->open()->count(3)->create([
+            'reporter_id' => $this->nonHseEmployee->id,
+        ]));
+
+        // BEFORE: 3 laporan x bobot DB 1 = 3 pts (< 10) -> belum konversi.
+        $this->calculationService->calculateForUser($this->nonHseEmployee);
+        $this->assertDatabaseHas('history_sap', $this->expectedMonthlySummary('2026-12-01', 3, false));
+        $this->assertDatabaseCount(self::CONVERSIONS, 0);
+
+        // UBAH BOBOT DI TABEL sap_point_rules: hazard_verified 1 -> 4 poin per laporan.
+        SapPointRule::where('activity', SapCalculationService::ACTIVITY_HAZARD)->update(['points' => 4]);
+
+        // AFTER: 3 laporan x bobot DB 4 = 12 pts (>= 10) -> reward Sepeda otomatis terbit.
+        $this->calculationService->calculateForUser($this->nonHseEmployee);
+        $this->assertDatabaseHas('history_sap', $this->expectedMonthlySummary('2026-12-01', 12, true));
+        $this->assertDatabaseHas(self::CONVERSIONS, [
+            'poin_saat_konversi' => 12,
+            'ambang_saat_konversi' => 10,
+            'keterangan' => self::BIKE,
+        ]);
     }
 
     private function createRekapSap(User $user, Department $department, int $totalPoints): SapMonthlySummary

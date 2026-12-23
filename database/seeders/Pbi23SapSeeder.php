@@ -88,13 +88,15 @@ class Pbi23SapSeeder extends Seeder
         ]);
     }
 
-    public function inspection(User $employee, string $date = '2026-12-05'): DailyInspection
+    public function inspection(User $employee, string $date = '2026-12-05', string $status = 'reviewed'): DailyInspection
     {
         return DailyInspection::create([
             'client_request_id' => (string) Str::uuid(),
             'inspector_id' => $employee->id, 'department_id' => $employee->department_id,
             'work_area_id' => WorkArea::firstOrFail()->id, 'shift_id' => Shift::firstOrFail()->id,
-            'inspection_date' => $date, 'status' => 'submitted',
+            'inspection_date' => $date,
+            'status' => $status,
+            'reviewed_at' => in_array($status, ['reviewed', 'closed'], true) ? $date.' 08:00:00' : null,
         ]);
     }
 

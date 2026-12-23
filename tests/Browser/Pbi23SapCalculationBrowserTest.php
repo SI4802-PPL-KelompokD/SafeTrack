@@ -2,17 +2,26 @@
 
 namespace Tests\Browser;
 
+use App\Models\HazardReport;
 use App\Models\SapEntry;
+use App\Models\SapPointRule;
+use App\Models\User;
+use App\Services\SapCalculationService;
 use App\Support\IdFormat;
+use Database\Seeders\Pbi21Pbi22SafetyTalkSeeder;
 use Illuminate\Support\Facades\DB;
 use Laravel\Dusk\Browser;
 use Tests\Concerns\BuildsSapFixtures;
+use Tests\Concerns\PrintsSapTestAudit;
 use Tests\Concerns\UsesXamppTestTables;
 use Tests\DuskTestCase;
 
-class SapMonitoringTest extends DuskTestCase
+class Pbi23SapCalculationBrowserTest extends DuskTestCase
 {
-    use BuildsSapFixtures, UsesXamppTestTables;
+    use BuildsSapFixtures, PrintsSapTestAudit, UsesXamppTestTables;
+
+    /** @var list<string> */
+    private const AUDIT_TABLES = ['sap_point_rules', 'hazard_reports', 'pencapaian', 'history_sap', 'sap_log_perhitungan'];
 
     private const BUTTON = '#btnRecalculateSap';
 
@@ -26,12 +35,36 @@ class SapMonitoringTest extends DuskTestCase
 
     private const PERIOD = ['month' => 12, 'year' => 2026];
 
+    private ?string $currentUsername = null;
+
     protected function setUp(): void
     {
         parent::setUp();
 
         $this->createIsolatedXamppTables();
         $this->prepareEmployees();
+        $this->currentUsername = null;
+    }
+
+    protected function tearDown(): void
+    {
+        try {
+            $this->cleanupSapAuditArtifacts();
+        } finally {
+            parent::tearDown();
+        }
+    }
+
+    private function ensureLoggedInAs(Browser $browser, User $user): Browser
+    {
+        if ($this->currentUsername === $user->username) {
+            return $browser;
+        }
+
+        $this->loginViaForm($browser, $user->username);
+        $this->currentUsername = $user->username;
+
+        return $browser;
     }
 
     private function scrollTo(Browser $browser, string $selector): Browser
@@ -44,17 +77,17 @@ class SapMonitoringTest extends DuskTestCase
 
     private function openSap(Browser $browser, int $month = 12): Browser
     {
-        return $browser->loginAs($this->admin)
+        return $this->ensureLoggedInAs($browser, $this->admin)
             ->visitRoute('sap.index', ['year' => 2026, 'month' => $month])
             ->waitFor(self::BUTTON)->assertSelected('#selectMonth', (string) $month)
-            ->assertSelected('#selectYear', '2026')->pause($this->demoMilliseconds(14));
+            ->assertSelected('#selectYear', '2026')->pause($this->demoMilliseconds(10));
     }
 
     private function refreshSap(Browser $browser, bool $success = true): Browser
     {
         $this->scrollTo($browser, self::BUTTON)->pause($this->demoMilliseconds(8));
         $browser->waitForReload(function (Browser $page): void {
-            $page->click(self::BUTTON)->waitForDialog()->pause($this->demoMilliseconds(10))->acceptDialog();
+            $this->confirmSapRefresh($page, self::BUTTON);
         }, 20);
         $alert = $success ? '.alert-box.success' : '.alert-box.error';
 
@@ -106,8 +139,8 @@ class SapMonitoringTest extends DuskTestCase
     {
         $this->browse(function (Browser $browser): void {
             $this->refreshSap($this->openSap($browser))->assertSeeIn('#statParticipating', '0 / 8')
-                ->pause($this->demoMilliseconds(10))
-                ->loginAs($this->andi)->visitRoute('sap.mine', self::PERIOD)
+                ->pause($this->demoMilliseconds(8));
+            $this->ensureLoggedInAs($browser, $this->andi)->visitRoute('sap.mine', self::PERIOD)
                 ->waitFor('#employeeSapPoints')->assertSeeIn('#employeeSapPoints', '0 poin')->screenshot('TC-03');
         });
         $this->assertZero($this->andi);
@@ -291,10 +324,10 @@ class SapMonitoringTest extends DuskTestCase
         $this->fourActivities();
         $before = $this->snapshot();
         $this->browse(function (Browser $browser): void {
-            $browser->visitRoute('sap.index')->waitForLocation('/login')->assertMissing(self::BUTTON)->screenshot('TC-15-guest')->pause($this->demoMilliseconds(18));
+            $browser->visitRoute('sap.index')->waitForLocation('/login')->assertMissing(self::BUTTON)->screenshot('TC-15-guest')->pause($this->demoMilliseconds(12));
             $this->tryUnauthorizedRefresh($browser, 302);
-            $browser->loginAs($this->budi)->visitRoute('sap.mine', self::PERIOD)
-                ->waitFor('#employeeSapPoints')->assertSeeIn('#employeeSapPoints', '4 poin')->assertMissing(self::BUTTON)->screenshot('TC-15-personal')->pause($this->demoMilliseconds(24));
+            $this->ensureLoggedInAs($browser, $this->budi)->visitRoute('sap.mine', self::PERIOD)
+                ->waitFor('#employeeSapPoints')->assertSeeIn('#employeeSapPoints', '4 poin')->assertMissing(self::BUTTON)->screenshot('TC-15-personal')->pause($this->demoMilliseconds(16));
             $this->tryUnauthorizedRefresh($browser, 403);
             $browser->visitRoute('sap.index')->waitForText('403')->assertMissing(self::BUTTON)->screenshot('TC-15');
         });
@@ -318,17 +351,186 @@ class SapMonitoringTest extends DuskTestCase
         $browser->waitUntil('window.refreshStatus !== undefined')->assertScript('window.refreshStatus', $expectedStatus);
     }
 
+    private function submitCableReport(Browser $browser): HazardReport
+    {
+        $this->ensureLoggedInAs($browser, $this->budi);
+        $report = $this->submitHazardViaPbi11Form(
+            $browser,
+            'Kabel terkelupas di area produksi',
+            'Gedung A lantai 1',
+            'Kabel mesin press terkelupas dekat jalur pejalan kaki.',
+            'Memasang garis pembatas.',
+        );
+        $this->assertSame($this->budi->id, $report->reporter_id);
+        $this->assertSame(HazardReport::STATUS_PENDING, $report->status);
+        $this->assertSame(1, $report->photos()->count());
+        $this->assertDatabaseCount('pencapaian', 0);
+
+        return $report;
+    }
+
     public function test_tc16_deleted_report_is_not_counted_again(): void
     {
-        $report = $this->fixtures->report($this->budi);
-        $this->browse(function (Browser $browser) use ($report): void {
+        $this->browse(function (Browser $browser): void {
+            $report = $this->submitCableReport($browser);
+            $verifier = app(Pbi21Pbi22SafetyTalkSeeder::class)->verificationAdmin();
+            $this->ensureLoggedInAs($browser, $verifier);
+            $this->verifyHazardViaPbi14Form($browser, $report);
+            $this->assertSame($verifier->id, $report->refresh()->verified_by);
+            $entry = SapEntry::sole();
+            $this->assertSame($report->id, $entry->source_id);
+            $this->assertSame($this->budi->id, $entry->user_id);
+            $this->assertFalse($entry->is_void);
+            $this->assertSame(1, $this->summary($this->budi)->total_points);
+            $before = $this->captureSapAuditState(self::AUDIT_TABLES, self::DECEMBER);
+            $this->openSap($browser)->assertSeeIn(self::TOP, '1 pts')->screenshot('TC-16-open');
+
+            $browser->visitRoute('hazards.index')
+                ->waitFor('@delete-report-'.$report->id)->click('@delete-report-'.$report->id)
+                ->waitFor('#deleteModal')->type('#deleteReason', 'Laporan ganda dengan laporan sebelumnya')
+                ->click('@confirm-delete')->waitForText('Laporan bahaya berhasil dihapus.');
+            $this->assertSoftDeleted($report);
+            $this->assertZero($this->budi);
+            $this->openSap($browser)->assertSee(self::EMPTY_TOP)->assertSeeIn(self::TOTAL, '0');
+            $this->refreshSap($browser)->assertSeeIn(self::TOTAL, '0');
+            $this->refreshSap($browser)->assertSeeIn(self::TOTAL, '0')->screenshot('TC-16');
+            $this->assertTrue($entry->refresh()->is_void);
+            $this->assertDatabaseCount('pencapaian', 1);
+            $archived = $this->captureSapAuditState(self::AUDIT_TABLES, self::DECEMBER);
+            $this->printSapAuditComparison('ST-27 TC-16 / Arsip dan dua kali hitung ulang', $before, $archived);
+
+            $browser->visitRoute('hazards.index', ['archive' => 1])
+                ->waitFor('@restore-report-'.$report->id)->click('@restore-report-'.$report->id)
+                ->waitFor('#restoreModal')->click('@confirm-restore')
+                ->waitForText('Laporan bahaya berhasil dipulihkan.');
+            $this->assertNotSoftDeleted($report);
+            $this->assertSame(1, $this->summary($this->budi)->total_points);
             $this->openSap($browser)->assertSeeIn(self::TOP, '1 pts');
-            $this->scrollTo($browser, self::TOP)->pause($this->demoMilliseconds(12));
-            $report->delete();
-            $browser->refresh()->waitForText(self::EMPTY_TOP)->assertSeeIn(self::TOTAL, '0')->pause($this->demoMilliseconds(12));
-            $this->refreshSap($browser)->assertSee(self::EMPTY_TOP)->assertSeeIn(self::TOTAL, '0')->screenshot('TC-16');
+            $this->refreshSap($browser)->assertSeeIn(self::TOTAL, '1')->screenshot('TC-16-restored');
+            $this->assertFalse($entry->refresh()->is_void);
+            $this->assertDatabaseCount('pencapaian', 1);
+            $this->printSapAuditComparison('ST-27 TC-16 / Pulihkan dan hitung ulang', $archived,
+                $this->captureSapAuditState(self::AUDIT_TABLES, self::DECEMBER));
         });
-        $this->assertZero($this->budi);
-        $this->assertTrue(SapEntry::sole()->is_void);
+    }
+
+    /**
+     * ST-27 TC-17: Pembuktian bobot poin dibaca dinamis dari tabel database sap_point_rules.
+     * Alur: 4 sumber valid bobot 1/1/1/1 = 4 pts -> ubah bobot DB jadi 3/2/2/5 -> Hitung Ulang -> 12 pts.
+     */
+    public function test_tc17_dynamic_point_weights_from_database_change_total_points(): void
+    {
+        $this->fourActivities();
+        $auditTables = ['sap_point_rules', 'pencapaian', 'history_sap', 'sap_log_perhitungan'];
+        $beforeAudit = $this->captureSapAuditState($auditTables, self::DECEMBER);
+
+        $this->browse(function (Browser $browser): void {
+            // BEFORE: 4 aktivitas valid dengan bobot bawaan 1 -> total 4 pts.
+            $this->openSap($browser)->assertSeeIn(self::TOTAL, '4')->assertSeeIn(self::TOP, '4 pts');
+            $this->scrollTo($browser, self::TOP)->pause($this->demoMilliseconds(10))->screenshot('TC-17-before-4pts');
+
+            // AKSI: Ubah bobot poin pada tabel sap_point_rules di database (3 + 2 + 2 + 5 = 12).
+            foreach ([
+                SapCalculationService::ACTIVITY_HAZARD => 3,
+                SapCalculationService::ACTIVITY_INSPECTION => 2,
+                SapCalculationService::ACTIVITY_SAFETY_TALK => 2,
+                SapCalculationService::ACTIVITY_RESOLUTION => 5,
+            ] as $activity => $points) {
+                SapPointRule::where('activity', $activity)->update(['points' => $points]);
+            }
+
+            // AFTER: Klik Hitung Ulang SAP -> kolom aktivitas tetap 1/1/1/1, total poin naik 4 -> 12 pts.
+            $this->refreshSap($browser)
+                ->assertSeeIn(self::TOTAL, '12')
+                ->assertSeeIn(self::TOP, '12 pts');
+            foreach ([4, 5, 6, 7] as $column) {
+                $browser->assertSeeIn(self::TOP." tbody td:nth-child({$column})", '1');
+            }
+            $this->scrollTo($browser, self::TOP)->pause($this->demoMilliseconds(10))->screenshot('TC-17');
+        });
+
+        $this->assertSame([1, 1, 1, 1, 12], array_values($this->summary($this->budi)->only(self::COUNTS)));
+        $this->printSapAuditComparison('ST-27 TC-17 (Bobot DB sap_point_rules: 1/1/1/1 = 4 pts -> 3/2/2/5 = 12 pts)', $beforeAudit, $this->captureSapAuditState($auditTables, self::DECEMBER));
+    }
+
+    /**
+     * ST-27 TC-18: Konektivitas PBI-11 (Buat Laporan) -> PBI-14 (Verifikasi) -> PBI-23 (Poin Otomatis).
+     */
+    public function test_tc18_pbi11_hazard_form_and_pbi14_verification_add_sap_points(): void
+    {
+        $hazardAdmin = app(Pbi21Pbi22SafetyTalkSeeder::class)->verificationAdmin();
+        $beforeAudit = $this->captureSapAuditState(self::AUDIT_TABLES, self::DECEMBER);
+
+        $this->browse(function (Browser $browser) use ($hazardAdmin): void {
+            // BEFORE: Admin login via /login -> Budi belum punya aktivitas -> /sap menampilkan 0 pts.
+            $this->openSap($browser)->assertSeeIn(self::TOTAL, '0')->assertSee(self::EMPTY_TOP)
+                ->pause($this->demoMilliseconds(5))->screenshot('TC-18-before-0pts');
+
+            // AKSI 1 (Form PBI-11): Logout -> Budi login via /login -> kirim laporan -> pending_verification -> poin tetap 0.
+            $report = $this->submitCableReport($browser);
+
+            // AKSI 2 (Form PBI-14): Logout -> Admin Verifikator login via /login -> verifikasi laporan -> Open -> poin otomatis masuk!
+            $this->ensureLoggedInAs($browser, $hazardAdmin);
+            $this->verifyHazardViaPbi14Form($browser, $report);
+
+            // AFTER: Admin buka /sap -> Budi langsung tampil 1 pts (hazard_count = 1) tanpa refresh manual.
+            $browser->visitRoute('sap.index', self::PERIOD)
+                ->waitFor(self::TOP)
+                ->assertSeeIn(self::TOTAL, '1')
+                ->assertSeeIn(self::TOP, $this->budi->name)
+                ->assertSeeIn(self::TOP.' tbody td:nth-child(4)', '1')
+                ->assertSeeIn(self::TOP, '1 pts');
+            $this->scrollTo($browser, self::TOP)->pause($this->demoMilliseconds(6))->screenshot('TC-18');
+        });
+
+        $this->assertSame([1, 0, 0, 0, 1], array_values($this->summary($this->budi)->only(self::COUNTS)));
+        $this->printSapAuditComparison('ST-27 TC-18 (Login Visual + E2E PBI-11 -> PBI-14 -> PBI-23: 0 pts -> 1 pts otomatis)', $beforeAudit, $this->captureSapAuditState(self::AUDIT_TABLES, self::DECEMBER));
+    }
+
+    /**
+     * ST-27 TC-19: Inspeksi Harian hanya boleh diisi Karyawan (Admin 403), dan poin masuk saat dikirim.
+     */
+    public function test_tc19_pbi17_submission_earns_one_point_and_pbi25_review_keeps_it(): void
+    {
+        $auditTables = ['daily_inspection', 'pencapaian', 'history_sap', 'sap_log_perhitungan'];
+        $beforeAudit = [];
+
+        $this->browse(function (Browser $browser) use (&$beforeAudit, $auditTables): void {
+            // 1. Admin login via /login dan diblokir 403 saat mencoba membuka form buat inspeksi harian.
+            $this->ensureLoggedInAs($browser, $this->admin)
+                ->visitRoute('daily-inspections.create')
+                ->waitForText('403')
+                ->pause($this->demoMilliseconds(4));
+
+            $beforeAudit = $this->captureSapAuditState($auditTables, self::DECEMBER);
+            $this->ensureLoggedInAs($browser, $this->budi);
+            $inspection = $this->submitDailyInspectionViaPbi17Form($browser);
+            $this->assertSame('submitted', $inspection->status);
+            $this->assertDatabaseCount('inspection_answer', 5);
+            $entry = SapEntry::sole();
+            $this->assertSame($inspection->id, $entry->source_id);
+            $this->assertSame($this->budi->id, $entry->user_id);
+            $this->assertSame(1, $this->summary($this->budi)->total_points);
+            $this->printSapAuditComparison('ST-27 TC-19 / Kirim inspeksi', $beforeAudit,
+                $this->captureSapAuditState($auditTables, self::DECEMBER));
+            $browser->visitRoute('sap.mine', self::PERIOD)->waitFor('#employeeSapPoints')
+                ->assertSeeIn('#employeeSapPoints', '1 poin')->screenshot('TC-19-submitted');
+
+            $this->ensureLoggedInAs($browser, $this->admin);
+            $reviewed = $this->reviewDailyInspectionViaPbi25Modal($browser, $inspection);
+            $this->assertSame('closed', $reviewed->status);
+            $this->assertSame($entry->id, SapEntry::sole()->id);
+
+            // 4. AFTER: Buka /sap tanpa Refresh manual -> Budi otomatis tampil 1 pts (inspection_count = 1).
+            $this->openSap($browser)
+                ->assertSeeIn(self::TOTAL, '1')
+                ->assertSeeIn(self::TOP, $this->budi->name)
+                ->assertSeeIn(self::TOP.' tbody td:nth-child(5)', '1')
+                ->assertSeeIn(self::TOP, '1 pts');
+            $this->scrollTo($browser, self::TOP)->pause($this->demoMilliseconds(6))->screenshot('TC-19');
+        });
+
+        $this->assertSame([0, 1, 0, 0, 1], array_values($this->summary($this->budi)->only(self::COUNTS)));
+        $this->printSapAuditComparison('ST-27 TC-19 (Login Visual + Admin 403 + PBI-17 kirim 0 ke 1, PBI-25 review tetap 1)', $beforeAudit, $this->captureSapAuditState($auditTables, self::DECEMBER));
     }
 }
