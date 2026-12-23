@@ -409,11 +409,30 @@ class Pbi24KonversiPoinSapBrowserTest extends DuskTestCase
             $this->calculate($browser)->assertSeeIn(self::RESULTS, self::BIKE)->assertSeeIn(self::TOTAL, '12');
             $beforeAudit = $this->captureSapAuditState($auditTables, $this->period);
 
-            // 2. Arsipkan 3 laporan lama + Admin hapus laporan ke-12 lewat modal asli PBI-16 (/laporan-bahaya) -> turun 12 -> 8 pts.
-            HazardReport::where('reporter_id', $this->employee->id)
+            $this->center($browser, self::RESULTS)->screenshot('TC-06-sebelum-arsip');
+            $reports = HazardReport::where('reporter_id', $this->employee->id)
                 ->where('id', '!=', $twelfthReport->id)
-                ->orderBy('id')->limit(3)->delete();
-            $this->deleteHazardViaPbi16Modal($browser, $twelfthReport, 'Koreksi laporan duplikat untuk pengujian pencabutan reward TC-06.');
+                ->orderBy('id')->limit(3)->get()->push($twelfthReport);
+            $this->assertCount(4, $reports);
+            foreach ($reports as $index => $report) {
+                $this->deleteHazardViaPbi16Modal($browser, $report, 'Laporan ganda dengan laporan sebelumnya');
+                $this->assertSoftDeleted($report);
+                $this->assertDatabaseHas('audit_logs', [
+                    'action' => 'arsip',
+                    'entity_type' => 'hazard_report',
+                    'entity_id' => $report->id,
+                    'actor_id' => $this->admin->id,
+                ]);
+                $this->assertDatabaseHas('pencapaian', [
+                    'activity' => SapCalculationService::ACTIVITY_HAZARD,
+                    'source_id' => $report->id,
+                    'user_id' => $this->employee->id,
+                    'is_void' => true,
+                ]);
+                $summary = $this->summary($this->employee);
+                $this->assertSame(11 - $index, $summary->total_points);
+                $this->assertSame($index < 2, $summary->reward_eligible);
+            }
 
             // 3. AFTER: Total turun 8 pts -> Sepeda tercabut.
             $this->calculate($browser)->assertSeeIn(self::TOTAL, '8')
@@ -440,8 +459,8 @@ class Pbi24KonversiPoinSapBrowserTest extends DuskTestCase
             $this->calculate($browser)->assertSeeIn(self::TOTAL, '9')
                 ->assertSeeIn('#statTargetMet', '0 HSE')->assertSeeIn('#statTargetMet', '0 Reward')
                 ->assertPresent(self::EMPTY)->assertMissing(self::RESULTS)
-                ->assertSeeIn(self::TOP, self::BELOW)
-                ->scrollIntoView(self::EMPTY)->pause($this->demoMilliseconds(5))->screenshot('TC-07');
+                ->assertSeeIn(self::TOP, self::BELOW)->assertSeeIn(self::TOP, '9 pts');
+            $this->center($browser, self::TOP)->pause($this->demoMilliseconds(5))->screenshot('TC-07');
         });
 
         $summary = $this->summary($this->employee);
@@ -471,8 +490,8 @@ class Pbi24KonversiPoinSapBrowserTest extends DuskTestCase
             // 3. AFTER: 10 pts tersimpan aman, 0 HSE & 0 Reward.
             $this->calculate($browser)->assertSeeIn(self::TOTAL, '10')
                 ->assertSeeIn('#statTargetMet', '0 HSE')->assertSeeIn('#statTargetMet', '0 Reward')
-                ->assertPresent(self::EMPTY)->assertMissing(self::RESULTS)
-                ->scrollIntoView(self::EMPTY)->pause($this->demoMilliseconds(5))->screenshot('TC-08');
+                ->assertPresent(self::EMPTY)->assertMissing(self::RESULTS)->assertSeeIn(self::TOP, '10 pts');
+            $this->center($browser, self::TOP)->pause($this->demoMilliseconds(5))->screenshot('TC-08');
         });
 
         $summary = $this->summary($this->employee);

@@ -388,6 +388,7 @@ class Pbi23SapCalculationBrowserTest extends DuskTestCase
             $browser->visitRoute('hazards.index')
                 ->waitFor('@delete-report-'.$report->id)->click('@delete-report-'.$report->id)
                 ->waitFor('#deleteModal')->type('#deleteReason', 'Laporan ganda dengan laporan sebelumnya')
+                ->assertVisible('#deleteModal')->pause($this->demoMilliseconds(4))->screenshot('TC-16-arsip')
                 ->click('@confirm-delete')->waitForText('Laporan bahaya berhasil dihapus.');
             $this->assertSoftDeleted($report);
             $this->assertZero($this->budi);
@@ -401,7 +402,8 @@ class Pbi23SapCalculationBrowserTest extends DuskTestCase
 
             $browser->visitRoute('hazards.index', ['archive' => 1])
                 ->waitFor('@restore-report-'.$report->id)->click('@restore-report-'.$report->id)
-                ->waitFor('#restoreModal')->click('@confirm-restore')
+                ->waitFor('#restoreModal')->assertVisible('#restoreModal')
+                ->pause($this->demoMilliseconds(4))->screenshot('TC-16-pulihkan')->click('@confirm-restore')
                 ->waitForText('Laporan bahaya berhasil dipulihkan.');
             $this->assertNotSoftDeleted($report);
             $this->assertSame(1, $this->summary($this->budi)->total_points);
