@@ -79,7 +79,7 @@ class Pbi15HazardResolutionVerificationTest extends TestCase
 
     #[TestWith(['accepted', '', 'review_notes', 'Alasan verifikasi wajib diisi.'])]
     #[TestWith(['rejected', '   ', 'review_notes', 'Alasan verifikasi wajib diisi.'])]
-    #[TestWith(['invalid', 'Bukti cukup jelas.', 'decision', 'Keputusan verifikasi tidak valid.'])]
+    #[TestWith(['invalid', 'Bukti telah diperiksa.', 'decision', 'Keputusan verifikasi tidak valid.'])]
     public function test_ts15_03_tc15_05_tc15_06_invalid_input_keeps_submission_pending(
         string $decision,
         string $notes,
@@ -152,6 +152,9 @@ class Pbi15HazardResolutionVerificationTest extends TestCase
         $this->actingAs($admin)->patch($this->url($resolution), $this->decision($firstDecision))->assertRedirect();
         $original = $resolution->refresh()->getRawOriginal();
 
+        $this->get(route('hazards.show', $report))->assertOk()
+            ->assertSeeText($firstDecision === 'accepted' ? 'Disetujui' : 'Ditolak')
+            ->assertDontSee('dusk="verify-resolution-'.$resolution->id.'"', false);
         $this->patchJson($this->url($resolution), [
             'decision' => $secondDecision, 'review_notes' => 'Mengganti hasil sebelumnya.',
         ])->assertUnprocessable()->assertJsonValidationErrors('resolution');
@@ -181,9 +184,12 @@ class Pbi15HazardResolutionVerificationTest extends TestCase
     {
         $user = ($role === 'super_admin' ? User::where('role', $role)->first() : null)
             ?? User::factory()->create(['role' => $role]);
-        $resolution = $this->submission(HazardReport::factory()->open()->create());
+        $report = HazardReport::factory()->open()->create();
+        $resolution = $this->submission($report);
 
-        $this->actingAs($user)->patchJson($this->url($resolution), $this->decision('accepted'))->assertForbidden();
+        $this->actingAs($user)->get(route('hazards.show', $report))->assertOk()
+            ->assertDontSee('dusk="verify-resolution-'.$resolution->id.'"', false);
+        $this->patchJson($this->url($resolution), $this->decision('accepted'))->assertForbidden();
 
         $this->assertPendingAndUnclaimed($resolution);
     }
@@ -231,7 +237,10 @@ class Pbi15HazardResolutionVerificationTest extends TestCase
         $this->patch($statusUrl, ['status' => 'closed'])->assertSessionHas('success');
 
         $this->assertSame('closed', $report->refresh()->status);
-        $this->assertSame('in_progress', $report->histories()->sole()->from_status);
+        $history = $report->histories()->sole();
+        $this->assertSame('in_progress', $history->from_status);
+        $this->assertSame('closed', $history->to_status);
+        $this->assertSame($admin->id, $history->actor_id);
     }
 
     public function test_ts15_05_tc15_13_only_accepted_submission_earns_sap_in_its_submission_month(): void

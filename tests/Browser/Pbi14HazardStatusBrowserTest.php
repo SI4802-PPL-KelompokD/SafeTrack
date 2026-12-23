@@ -258,21 +258,33 @@ class Pbi14HazardStatusBrowserTest extends DuskTestCase
 
     public function test_ts14_05_tc14_12_only_one_admin_wins_concurrent_browser_requests(): void
     {
-        [$firstAdmin, $report] = $this->fixture();
-        $secondAdmin = $this->admin('Dewi Lestari', 'dewi.hse');
+        [$firstAdmin, $report] = $this->fixture($this->admin('Admin 1', 'admin1'));
+        $secondAdmin = $this->admin('Admin 2', 'admin2');
+        $this->assertOpenAndUnchanged($report);
 
         $this->browse(function (Browser $first, Browser $second) use ($firstAdmin, $secondAdmin, $report): void {
-            $this->login($first, $firstAdmin);
-            $this->login($second, $secondAdmin);
-            $first->visitRoute('hazards.show', $report);
-            $second->visitRoute('hazards.show', $report);
-            $this->pauseForObservation($second);
+            foreach ([[$first, $second, $firstAdmin], [$second, $first, $secondAdmin]] as $index => [$browser, $otherBrowser, $admin]) {
+                $this->showAdminSession($browser, $otherBrowser);
+                $this->login($browser, $admin);
+                $browser->assertAuthenticatedAs($admin)->visitRoute('hazards.show', $report)
+                    ->assertSeeIn('.page-head', $report->title)
+                    ->assertSeeIn('.page-head', 'Open');
+                $this->evidence($browser, 'admin-'.($index + 1).'-open');
+                $this->pauseForObservation($browser, 3500);
+                $browser->waitForReload(fn (Browser $page) => $page->clickLink('Ubah Status'))
+                    ->waitFor('#ubah-status select')->select('#ubah-status select', 'in_progress')
+                    ->assertSelected('#ubah-status select', 'in_progress');
+                $this->evidence($browser, 'admin-'.($index + 1).'-siap-ubah-ke-proses');
+                $this->pauseForObservation($browser, 3500);
+            }
 
+            $firstStatus = $first->value('#ubah-status select');
+            $secondStatus = $second->value('#ubah-status select');
             DB::beginTransaction();
             try {
                 HazardReport::query()->lockForUpdate()->findOrFail($report->id);
-                $this->startStatusRequest($first, $report->id, 'in_progress');
-                $this->startStatusRequest($second, $report->id, 'in_progress');
+                $this->startStatusRequest($first, $report->id, $firstStatus);
+                $this->startStatusRequest($second, $report->id, $secondStatus);
 
                 $deadline = microtime(true) + 6;
                 do {
@@ -291,15 +303,38 @@ class Pbi14HazardStatusBrowserTest extends DuskTestCase
                 DB::rollBack();
             }
 
-            $firstStatus = $this->statusResponse($first)['status'];
-            $secondStatus = $this->statusResponse($second)['status'];
-            $this->assertEqualsCanonicalizing([200, 403], [$firstStatus, $secondStatus]);
-            $winner = $firstStatus === 200 ? $firstAdmin : $secondAdmin;
+            $firstResponse = $this->statusResponse($first);
+            $secondResponse = $this->statusResponse($second);
+            $this->assertEqualsCanonicalizing([200, 403], [$firstResponse['status'], $secondResponse['status']]);
+
+            $firstAdminWon = $firstResponse['status'] === 200;
+            $winner = $firstAdminWon ? $firstAdmin : $secondAdmin;
+            $winningResponse = $firstAdminWon ? $firstResponse : $secondResponse;
+            $losingResponse = $firstAdminWon ? $secondResponse : $firstResponse;
+            $this->assertTrue($winningResponse['redirected']);
+            $this->assertSame(route('hazards.show', $report), $winningResponse['url']);
+            $this->assertFalse($losingResponse['redirected']);
+
             $this->assertSame($winner->id, $report->refresh()->assigned_admin_id);
             $this->assertSame('in_progress', $report->status);
-            $this->assertSame($winner->id, $report->histories()->sole()->actor_id);
-            $first->refresh()->waitFor('.hazard-history');
-            $this->pauseForObservation($first);
+            $history = $report->histories()->sole();
+            $this->assertSame($winner->id, $history->actor_id);
+            $this->assertSame('open', $history->from_status);
+            $this->assertSame('in_progress', $history->to_status);
+
+            foreach ([[$first, $second, $firstResponse], [$second, $first, $secondResponse]] as $index => [$browser, $otherBrowser, $response]) {
+                $this->showAdminSession($browser, $otherBrowser);
+                $browser->visitRoute('hazards.show', $report)->waitFor('.hazard-history')
+                    ->assertSeeIn('.page-head', 'Proses')
+                    ->assertSeeIn('[aria-labelledby=report-info-title]', $winner->name)
+                    ->assertSeeIn('.hazard-history', 'Open → Proses');
+                if ($response['status'] === 403) {
+                    $browser->assertDontSeeLink('Ubah Status');
+                }
+                $browser->scrollIntoView('.hazard-history');
+                $this->evidence($browser, 'admin-'.($index + 1).'-riwayat-http-'.$response['status']);
+                $this->pauseForObservation($browser, 3500);
+            }
         });
     }
 
@@ -407,12 +442,14 @@ class Pbi14HazardStatusBrowserTest extends DuskTestCase
             }).then(async response => {
                 const body = response.headers.get('content-type')?.includes('application/json')
                     ? await response.json() : null;
-                window.pbi14Response = {status: response.status, body};
-            }).catch(error => {window.pbi14Response = {status: 0, body: String(error)};});
+                window.pbi14Response = {status: response.status, body, redirected: response.redirected, url: response.url};
+            }).catch(error => {
+                window.pbi14Response = {status: 0, body: String(error), redirected: false, url: ''};
+            });
             JS, [route('hazards.status.update', $reportId, absolute: false), $status]);
     }
 
-    /** @return array{status: int, body: mixed} */
+    /** @return array{status: int, body: mixed, redirected: bool, url: string} */
     private function statusResponse(Browser $browser): array
     {
         $browser->waitUntil('window.pbi14Response !== null');
@@ -452,9 +489,9 @@ class Pbi14HazardStatusBrowserTest extends DuskTestCase
     }
 
     /** @return array{User, HazardReport} */
-    private function fixture(): array
+    private function fixture(?User $admin = null): array
     {
-        $admin = $this->admin();
+        $admin ??= $this->admin();
         $this->warehouse = Department::query()->create([
             'code' => 'GDG-'.Str::upper(Str::random(8)),
             'name' => 'Operasional Gudang',
@@ -498,9 +535,17 @@ class Pbi14HazardStatusBrowserTest extends DuskTestCase
         $this->pauseForObservation($browser);
     }
 
-    private function pauseForObservation(Browser $browser): void
+    private function showAdminSession(Browser $browser, Browser $otherBrowser): void
     {
-        $milliseconds = (int) env('DUSK_PBI14_STEP_MS', config('dusk.headless') ? 0 : 1500);
+        if (! config('dusk.headless')) {
+            $otherBrowser->driver->manage()->window()->minimize();
+            $browser->maximize();
+        }
+    }
+
+    private function pauseForObservation(Browser $browser, int $defaultMilliseconds = 1500): void
+    {
+        $milliseconds = (int) env('DUSK_PBI14_STEP_MS', config('dusk.headless') ? 0 : $defaultMilliseconds);
 
         $browser->pauseIf($milliseconds > 0, $milliseconds);
     }
