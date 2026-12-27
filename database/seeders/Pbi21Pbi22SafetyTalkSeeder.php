@@ -30,12 +30,17 @@ use Ramsey\Uuid\Uuid;
 class Pbi21Pbi22SafetyTalkSeeder extends Seeder
 {
     private User $admin;
+
     private User $admin2;
+
     private User $karyawan;
+
     private User $hse;
 
     private int $created = 0;
+
     private int $verified = 0;
+
     private int $archived = 0;
 
     public function run(): void
@@ -69,6 +74,18 @@ class Pbi21Pbi22SafetyTalkSeeder extends Seeder
     }
 
     // ------------------------------------------------------------------ akun
+
+    /** Pakai akun verifikator yang sama tanpa menambahkan kegiatan Safety Talk. */
+    public function verificationAdmin(): User
+    {
+        if (! app()->environment('local', 'testing')) {
+            throw new \RuntimeException('Akun demo hanya boleh disiapkan di local atau testing.');
+        }
+
+        $this->ensureSecondAdmin();
+
+        return User::where('username', 'admin2')->where('role', 'admin')->where('is_active', true)->sole();
+    }
 
     /** Admin kedua (role admin) untuk skenario dua admin memverifikasi bersamaan. */
     private function ensureSecondAdmin(): void

@@ -11,11 +11,15 @@ use Laravel\Dusk\Browser;
 use Laravel\Dusk\TestCase as BaseTestCase;
 use PHPUnit\Framework\Attributes\BeforeClass;
 use RuntimeException;
+use Tests\Browser\Pbi23SapCalculationBrowserTest;
+use Tests\Browser\Pbi24KonversiPoinSapBrowserTest;
 
 abstract class DuskTestCase extends BaseTestCase
 {
     /** @var resource|null */
     private static $managedServer = null;
+
+    private int $demoStartedAt;
 
     /** @var list<string> */
     protected array $additionalBrowserArguments = [];
@@ -129,6 +133,10 @@ abstract class DuskTestCase extends BaseTestCase
 
         $publicDir = realpath(__DIR__.'/../public');
         $serverScript = realpath(__DIR__.'/../vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php');
+        if (in_array(static::class, [Pbi23SapCalculationBrowserTest::class, Pbi24KonversiPoinSapBrowserTest::class], true)) {
+            $serverScript = realpath(__DIR__.'/../scripts/pbi23-dusk-server.php');
+            $runtimeEnv['SESSION_EXPIRE_ON_CLOSE'] = 'true';
+        }
         if ($publicDir === false || $serverScript === false) {
             throw new RuntimeException('Direktori public atau server.php Laravel tidak ditemukan.');
         }
@@ -239,19 +247,17 @@ abstract class DuskTestCase extends BaseTestCase
     /** Sisakan waktu membaca hasil setelah interaksi terakhir selama demo. */
     public function browse(Closure $callback): void
     {
-        $start = hrtime(true);
+        $this->demoStartedAt = hrtime(true);
         parent::browse($callback);
         $target = $this->demoMilliseconds(100);
         if ($target === 0) {
             return;
         }
 
-        $remaining = $target - intdiv(hrtime(true) - $start, 1_000_000);
-        if ($remaining > 0) {
-            static::$browsers->first()->pause($remaining);
-        }
+        $remaining = $target - intdiv(hrtime(true) - $this->demoStartedAt, 1_000_000);
+        static::$browsers->first()->pause(max($remaining, $this->demoMilliseconds(5)));
 
-        $duration = intdiv(hrtime(true) - $start, 1_000_000);
+        $duration = intdiv(hrtime(true) - $this->demoStartedAt, 1_000_000);
         $directory = base_path(config('dusk.artifacts'));
         file_put_contents($directory.'/timings.tsv', $this->nameWithDataSet()."\t".$duration.PHP_EOL, FILE_APPEND | LOCK_EX);
     }
@@ -317,6 +323,8 @@ abstract class DuskTestCase extends BaseTestCase
                 json_encode($driver->getCapabilities()->toArray(), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)
             );
         }
+
+        $this->demoStartedAt = hrtime(true);
 
         return $driver;
     }

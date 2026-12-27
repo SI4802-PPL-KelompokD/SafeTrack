@@ -33,6 +33,7 @@ trait UsesXamppTestTables
         Schema::withoutForeignKeyConstraints(function () use ($prefix, &$created): void {
             $tables = DB::select("SELECT TABLE_NAME AS name FROM information_schema.TABLES
                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'");
+
             foreach ($tables as $table) {
                 $name = $table->name;
                 if (! preg_match('/^[a-z0-9_]+$/D', $name) || preg_match('/^(?:st(?:3|7|27|28)|dusk)_/', $name)) {
@@ -45,7 +46,7 @@ trait UsesXamppTestTables
                 $created[] = $prefix.$name;
             }
         });
-        foreach (['company', 'roles', 'departments'] as $master) {
+        foreach (['roles', 'departments'] as $master) {
             if (in_array($prefix.$master, $created, true)) {
                 DB::statement("INSERT INTO `{$prefix}{$master}` SELECT * FROM `{$master}`");
             }

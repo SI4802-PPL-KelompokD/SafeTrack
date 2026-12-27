@@ -8,17 +8,23 @@ use App\Models\Department;
 use App\Models\HazardCategory;
 use App\Models\HazardReport;
 use App\Models\HazardResolution;
+use App\Models\InspectionQuestion;
 use App\Models\KonversiPoinSap;
 use App\Models\SafetyTalk;
 use App\Models\SapEntry;
 use App\Models\SapMonthlySummary;
+use App\Models\SapPointRule;
 use App\Models\Shift;
 use App\Models\User;
 use App\Models\WorkArea;
 use App\Services\SapCalculationService;
 use Carbon\Carbon;
+use Database\Seeders\Pbi21Pbi22SafetyTalkSeeder;
+use Database\Seeders\Pbi23SapSeeder;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use RuntimeException;
@@ -26,7 +32,7 @@ use Tests\Concerns\BuildsSapFixtures;
 use Tests\Concerns\RefreshesXamppDatabase;
 use Tests\TestCase;
 
-class SapCalculationTest extends TestCase
+class Pbi23SapCalculationTest extends TestCase
 {
     use BuildsSapFixtures;
     use RefreshesXamppDatabase;
@@ -46,6 +52,7 @@ class SapCalculationTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $this->travelTo(Pbi23SapSeeder::DUSK_TIME_UTC);
         $this->prepareEmployees();
 
         $this->sapService = app(SapCalculationService::class);
@@ -116,17 +123,8 @@ class SapCalculationTest extends TestCase
             'updated_at' => $now,
         ]);
 
-        // 4. Buat Hazard Resolution yang accepted
-        $resolution = HazardResolution::create([
-            'hazard_report_id' => $hazard->id,
-            'submitted_by' => $this->employeeUser->id,
-            'department_id' => $this->opsDept->id,
-            'client_request_id' => (string) Str::uuid(),
-            'description' => 'Kabel sudah diisolasi dan dirapikan.',
-            'status' => 'accepted',
-            'reviewed_at' => $now,
-            'submitted_at' => $now,
-        ]);
+        $verifier = app(Pbi21Pbi22SafetyTalkSeeder::class)->verificationAdmin();
+        $resolution = $this->resolveEarlierReport($this->sari, $this->employeeUser, $verifier, 1);
 
         // Jalankan perhitungan otomatis UC-25
         $summary = $this->sapService->calculateForUser($this->employeeUser, $now);
@@ -141,7 +139,7 @@ class SapCalculationTest extends TestCase
         $this->assertEquals(4, $summary->total_points);
 
         // Pastikan ledger sap_entries mencatat 4 baris unik
-        $this->assertDatabaseCount('pencapaian', 4);
+        $this->assertSame(4, $this->employeeUser->sapEntries()->count());
         $this->assertDatabaseHas('pencapaian', [
             'user_id' => $this->employeeUser->id,
             'activity' => 'hazard_verified',
@@ -590,6 +588,23 @@ class SapCalculationTest extends TestCase
             ->assertRedirect(route(self::INDEX, $period));
     }
 
+    public function test_hse_refresh_preserves_nine_points_and_activity_progress(): void
+    {
+        $this->travelTo('2026-12-10 10:00:00');
+        $hse = User::where('username', 'hse')->sole();
+        $this->prepareHseActivityTargets($hse, self::DECEMBER);
+        AturanKonversiPoin::factory()->hseTarget(10)->create();
+        $summary = $this->submitActivities($hse, hazards: 6, inspections: 3);
+
+        $this->refreshSap()->assertSessionHas('success', self::SUCCESS);
+        $this->assertSame(9, $summary->refresh()->total_points);
+        $this->assertFalse($summary->target_met);
+        $this->assertSame(9, $hse->sapEntries()->where('period', self::DECEMBER)->where('is_void', false)->count());
+        $this->actingAs($hse)->get(route('sap.mine', self::PERIOD))->assertOk()
+            ->assertDontSee('Belum terdapat data pencapaian')
+            ->assertSeeInOrder(['6 / 4', '3 / 3', '0 / 1', '83,33%', 'Target belum terpenuhi']);
+    }
+
     public function test_tc01_admin_reads_december_without_recalculating(): void
     {
         $this->fourActivities()->update(['calculated_at' => self::ORIGINAL_TIME]);
@@ -603,7 +618,7 @@ class SapCalculationTest extends TestCase
 
     public function test_tc02_four_valid_sources_earn_four_points(): void
     {
-        $this->fixtures->fourSources($this->budi, $this->admin);
+        $this->fourActivities();
         $this->assertFourSources();
     }
 
@@ -619,10 +634,12 @@ class SapCalculationTest extends TestCase
         $this->fourActivities()->update(['calculated_at' => self::ORIGINAL_TIME]);
         $before = $this->summary($this->budi)->getAttributes();
         $this->calculate($this->sari);
-        $this->fixtures->report($this->sari);
+        $report = $this->submitPendingReport($this->sari, self::OIL_REPORT);
+        $this->assertZero($this->sari);
+        $this->changeReportStatus($report, HazardReport::STATUS_OPEN);
         $this->assertSame(1, $this->summary($this->sari)->total_points);
         $this->assertSame($before, $this->summary($this->budi)->getAttributes());
-        $this->assertDatabaseCount('sap_log_perhitungan', 1);
+        $this->assertSame(1, DB::table('sap_log_perhitungan')->where('period', self::DECEMBER)->where('user_id', $this->sari->id)->count());
         $this->assertDatabaseHas('sap_log_perhitungan', [
             'user_id' => $this->sari->id, 'trigger_type' => 'auto_hazard', 'status' => 'success', 'processed_count' => 1,
         ]);
@@ -631,6 +648,11 @@ class SapCalculationTest extends TestCase
     public function test_tc05_admin_refreshes_all_eight_employees(): void
     {
         $this->fourActivities()->update(['calculated_at' => self::ORIGINAL_TIME]);
+        $employees = User::orderBy('id')->pluck('username', 'id')->all();
+        $before = $this->snapshot();
+        $this->seed(Pbi23SapSeeder::class);
+        $this->assertSame($employees, User::orderBy('id')->pluck('username', 'id')->all());
+        $this->assertSame($before, $this->snapshot());
         $this->travelTo(Carbon::parse('2026-12-16 03:00:00'));
         $this->refreshSap()->assertSessionHas('success', self::SUCCESS);
         $this->assertSame(8, SapMonthlySummary::where('period', self::DECEMBER)->where('calculated_at', now())->count());
@@ -643,12 +665,12 @@ class SapCalculationTest extends TestCase
         $id = $this->missedInspection();
         $this->refreshSap()->assertSessionHas('success');
         $this->assertDatabaseHas('history_sap', ['id' => $id, 'inspection_count' => 2, 'total_points' => 5]);
-        $this->assertDatabaseCount('pencapaian', 5);
+        $this->assertSame(5, SapEntry::where('period', self::DECEMBER)->count());
     }
 
     public function test_tc07_two_refreshes_do_not_duplicate_a_report(): void
     {
-        $report = $this->fixtures->report($this->budi);
+        $report = $this->verifiedReportAt();
         foreach ([1, 2] as $attempt) {
             $this->refreshSap()->assertSessionHas('success');
             $this->assertSame(1, $this->summary($this->budi)->total_points);
@@ -658,9 +680,25 @@ class SapCalculationTest extends TestCase
 
     public function test_tc08_last_second_of_october_wib_stays_out_of_november(): void
     {
-        $this->fixtures->report($this->budi, '2026-10-31 16:59:59');
+        $report = $this->verifiedReportAt('2026-10-31 16:59:59');
         $october = $this->summary($this->budi, self::OCTOBER)->getAttributes();
-        $this->fixtures->report($this->budi, '2026-10-31 17:00:00');
+        $this->refreshSap(11)->assertSessionHas('success');
+        $this->assertSame(0, $this->summary($this->budi, self::NOVEMBER)->total_points);
+        $this->assertSame($october, $this->summary($this->budi, self::OCTOBER)->getAttributes());
+        $entry = SapEntry::sole();
+        $this->assertSame($report->id, $entry->source_id);
+        $this->assertSame($this->budi->id, $entry->user_id);
+        $this->assertSame(SapCalculationService::ACTIVITY_HAZARD, $entry->activity);
+        $this->assertSame(1, $entry->points);
+        $this->assertFalse($entry->is_void);
+        $this->assertSame(self::OCTOBER, $entry->period->toDateString());
+    }
+
+    public function test_tc08_midnight_report_belongs_to_november_only(): void
+    {
+        $this->verifiedReportAt('2026-10-31 16:59:59');
+        $october = $this->summary($this->budi, self::OCTOBER)->getAttributes();
+        $this->verifiedReportAt('2026-10-31 17:00:00');
         $this->refreshSap(11)->assertSessionHas('success');
         $this->assertSame($october, $this->summary($this->budi, self::OCTOBER)->getAttributes());
         $this->assertSame(1, $this->summary($this->budi, self::NOVEMBER)->total_points);
@@ -669,8 +707,10 @@ class SapCalculationTest extends TestCase
 
     public function test_tc09_draft_talk_does_not_earn_points(): void
     {
-        $this->draftTalk();
-        $this->calculate($this->budi);
+        $talk = $this->submitPendingSapTalk($this->budi, '2026-12-20');
+        $this->assertPendingTalkWithoutPoints($talk);
+        $this->refreshSap()->assertSessionHas('success');
+        $this->assertPendingTalkWithoutPoints($talk->refresh());
         $this->assertZero($this->budi);
         $this->assertDatabaseCount('pencapaian', 0);
     }
@@ -682,6 +722,23 @@ class SapCalculationTest extends TestCase
         $this->refreshSap()->assertSessionHas('success');
         $this->assertZero($this->budi);
         $this->assertNovemberResolution($id);
+    }
+
+    public function test_tc10_refresh_ignores_inconsistent_legacy_sources(): void
+    {
+        $this->fourActivities();
+        $entry = $this->budi->sapEntries()->where('activity', SapCalculationService::ACTIVITY_RESOLUTION)->sole();
+        $resolution = HazardResolution::findOrFail($entry->source_id);
+        $report = HazardReport::where('reporter_id', $this->budi->id)->sole();
+        DB::table('penyelesaian')->where('id', $resolution->id)->update(['hazard_report_id' => $report->id]);
+        DB::table('hazard_reports')->where('id', $report->id)->update(['status' => HazardReport::STATUS_PENDING]);
+        $this->refreshSap()->assertSessionHas('success');
+        $this->assertSame(2, $this->summary($this->budi)->total_points);
+        $this->assertTrue($entry->refresh()->is_void);
+        DB::table('hazard_reports')->where('id', $report->id)->update(['status' => HazardReport::STATUS_OPEN, 'verified_at' => null]);
+        DB::table('penyelesaian')->where('id', $resolution->id)->update(['hazard_report_id' => $resolution->hazard_report_id, 'reviewed_by' => null]);
+        $this->refreshSap()->assertSessionHas('success');
+        $this->assertSame(2, $this->summary($this->budi)->total_points);
     }
 
     public function test_tc11_empty_january_does_not_create_summaries(): void
@@ -736,25 +793,239 @@ class SapCalculationTest extends TestCase
     {
         $this->fourActivities();
         $before = $this->snapshot();
-        $this->get(route(self::INDEX))->assertRedirect(route('login'));
+        $this->actingAsGuest()->get(route(self::INDEX))->assertRedirect(route('login'));
         $this->post(route(self::ACTION), self::PERIOD)->assertRedirect(route('login'));
         $this->actingAs($this->budi)->get(route(self::INDEX))->assertForbidden();
         $this->post(route(self::ACTION), self::PERIOD)->assertForbidden();
         $this->assertSame($before, $this->snapshot());
-        $this->assertDatabaseCount('sap_log_perhitungan', 0);
+        $this->assertSame(0, DB::table('sap_log_perhitungan')->where('trigger_type', 'manual_refresh')->count());
     }
 
     public function test_tc16_deleted_report_stays_void_after_refresh(): void
     {
-        $report = $this->fixtures->report($this->budi);
+        $this->assertBudiStartsWithoutReports();
+        $report = $this->verifiedReportAt();
         $this->assertSame(1, $this->summary($this->budi)->total_points);
+        $entry = SapEntry::sole();
+        $this->assertSame($report->id, $entry->source_id);
+        $this->assertSame($this->budi->id, $entry->user_id);
+        $this->assertSame(1, $entry->points);
+        $this->assertFalse($entry->is_void);
         $report->delete();
         $this->assertZero($this->budi);
         $this->refreshSap()->assertSessionHas('success');
         $this->assertZero($this->budi);
-        $this->assertTrue(SapEntry::sole()->is_void);
+        $this->refreshSap()->assertSessionHas('success');
+        $this->assertZero($this->budi);
+        $this->assertTrue($entry->refresh()->is_void);
+        $this->assertDatabaseCount('pencapaian', 1);
         $report->restore();
         $this->assertSame(1, $this->summary($this->budi)->total_points);
-        $this->assertFalse(SapEntry::sole()->is_void);
+        $this->refreshSap()->assertSessionHas('success');
+        $this->assertSame(1, $this->summary($this->budi)->total_points);
+        $this->assertFalse($entry->refresh()->is_void);
+        $this->assertDatabaseCount('pencapaian', 1);
+    }
+
+    public function test_tc17_point_weights_are_read_dynamically_from_sap_point_rules_table(): void
+    {
+        // BEFORE: 4 sumber valid dengan bobot bawaan DB (1, 1, 1, 1) -> total 4 poin.
+        $this->fourActivities();
+        $this->assertSame([1, 1, 1, 1, 4], array_values($this->summary($this->budi)->only(self::COUNTS)));
+
+        // Ubah bobot poin di tabel sap_point_rules (3 + 2 + 2 + 5 = 12 poin).
+        $customWeights = [
+            SapCalculationService::ACTIVITY_HAZARD => 3,
+            SapCalculationService::ACTIVITY_INSPECTION => 2,
+            SapCalculationService::ACTIVITY_SAFETY_TALK => 2,
+            SapCalculationService::ACTIVITY_RESOLUTION => 5,
+        ];
+        $rules = [];
+        foreach ($customWeights as $activity => $points) {
+            $rules[$activity] = SapPointRule::where('activity', $activity)
+                ->where('effective_from', '<=', self::DECEMBER)->orderByDesc('effective_from')->firstOrFail();
+            $rules[$activity]->update(['points' => $points]);
+        }
+
+        // AFTER 1: Hitung ulang -> jumlah aktivitas tetap 1/1/1/1, tetapi total poin naik 4 -> 12.
+        $this->refreshSap()->assertSessionHas('success');
+        $this->assertSame([1, 1, 1, 1, 12], array_values($this->summary($this->budi)->only(self::COUNTS)));
+        foreach ($customWeights as $activity => $points) {
+            $this->assertDatabaseHas('pencapaian', [
+                'user_id' => $this->budi->id,
+                'activity' => $activity,
+                'point_rule_id' => $rules[$activity]->id,
+                'points' => $points,
+                'is_void' => false,
+            ]);
+        }
+
+        // AFTER 2: Ubah bobot hazard_verified 3 -> 6 -> total poin naik 12 -> 15.
+        $rules[SapCalculationService::ACTIVITY_HAZARD]->update(['points' => 6]);
+        $this->refreshSap()->assertSessionHas('success');
+        $this->assertSame([1, 1, 1, 1, 15], array_values($this->summary($this->budi)->only(self::COUNTS)));
+    }
+
+    public function test_tc17_expired_weight_is_not_reused_between_two_valid_rules(): void
+    {
+        $activity = SapCalculationService::ACTIVITY_HAZARD;
+        $previous = SapPointRule::where('activity', $activity)->sole();
+        $previous->update([
+            'effective_from' => '2020-01-01',
+            'effective_until' => '2026-10-31',
+            'points' => 4,
+        ]);
+        $replacement = SapPointRule::create([
+            'activity' => $activity,
+            'effective_from' => self::DECEMBER,
+            'points' => 3,
+        ]);
+
+        $this->verifiedReportAt('2026-10-15 03:00:00');
+        $report = $this->verifiedReportAt('2026-11-15 03:00:00');
+        $this->verifiedReportAt();
+
+        $this->assertSame(4, $this->summary($this->budi, self::OCTOBER)->total_points);
+        $this->assertSame(1, $this->summary($this->budi, self::NOVEMBER)->total_points);
+        $this->assertSame(3, $this->summary($this->budi)->total_points);
+        $entry = SapEntry::where('activity', $activity)->where('source_id', $report->id)->sole();
+        $this->assertDatabaseHas('sap_point_rules', [
+            'id' => $entry->point_rule_id,
+            'activity' => $activity,
+            'effective_from' => self::NOVEMBER,
+            'effective_until' => '2026-11-30',
+            'points' => 1,
+        ]);
+
+        $this->sapService->recalculateAll(self::NOVEMBER, $this->admin->id);
+        $this->assertSame(1, $this->summary($this->budi, self::NOVEMBER)->total_points);
+        $this->assertSame($entry->point_rule_id, $entry->fresh()->point_rule_id);
+        $this->assertSame(3, SapPointRule::where('activity', $activity)->count());
+        $this->assertSame(4, $previous->refresh()->points);
+        $this->assertSame(3, $replacement->refresh()->points);
+    }
+
+    /** @param array{title: string, location: string, description: string, action: string} $input */
+    private function submitPendingReport(User $employee, array $input): HazardReport
+    {
+        $id = (string) Str::uuid();
+        $this->actingAs($employee)->post(route('hazards.store'), [
+            'client_request_id' => $id,
+            'title' => $input['title'],
+            'location' => $input['location'],
+            'description' => $input['description'],
+            'category_id' => HazardCategory::where('name', 'Kondisi Tidak Aman')->where('is_active', true)->sole()->id,
+            'immediate_action' => $input['action'],
+            'risk_level' => 'medium',
+            'photos' => [UploadedFile::fake()->image('temuan.jpg')],
+        ])->assertRedirect()->assertSessionHasNoErrors();
+
+        $report = HazardReport::where('client_request_id', $id)->sole();
+        $this->trackSapUpload($report->photos()->sole()->path);
+        $this->assertSame(HazardReport::STATUS_PENDING, $report->status);
+        $this->assertSame($employee->id, $report->reporter_id);
+        $this->assertDatabaseMissing('pencapaian', ['activity' => SapCalculationService::ACTIVITY_HAZARD, 'source_id' => $report->id]);
+
+        return $report;
+    }
+
+    private function changeReportStatus(HazardReport $report, string $status): void
+    {
+        $admin = app(Pbi21Pbi22SafetyTalkSeeder::class)->verificationAdmin();
+        $this->actingAs($admin)->patch(route('hazards.status.update', $report), ['status' => $status])
+            ->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertSame($status, $report->refresh()->status);
+    }
+
+    public function test_tc18_pbi11_submission_waits_for_pbi14_verification_before_earning_points(): void
+    {
+        Storage::fake('local');
+        $this->assertBudiStartsWithoutReports();
+        $report = $this->submitPendingReport($this->budi, self::CABLE_REPORT);
+        $this->assertDatabaseCount('history_sap', 0);
+        $this->assertDatabaseCount('pencapaian', 0);
+
+        $this->changeReportStatus($report, HazardReport::STATUS_OPEN);
+        $entryId = SapEntry::sole()->id;
+        $this->assertSingleReportPoint($report, HazardReport::STATUS_OPEN, $entryId);
+        $this->assertDatabaseHas('sap_log_perhitungan', [
+            'trigger_type' => 'auto_hazard', 'user_id' => $this->budi->id, 'status' => 'success',
+        ]);
+
+        $repair = $this->submitRepair($report, $this->sari, 'perbaikan.jpg');
+        $this->reviewRepair($repair, app(Pbi21Pbi22SafetyTalkSeeder::class)->verificationAdmin(), true);
+        foreach ([HazardReport::STATUS_IN_PROGRESS, HazardReport::STATUS_CLOSED] as $status) {
+            $this->changeReportStatus($report, $status);
+            $this->assertSingleReportPoint($report, $status, $entryId);
+            $this->assertSame(1, $this->summary($this->sari)->total_points);
+        }
+        $this->assertNotNull($report->closed_at);
+        $this->assertDatabaseCount('pencapaian', 2);
+    }
+
+    public function test_tc18_refresh_excludes_legacy_rejected_report_even_with_verification_date(): void
+    {
+        $report = $this->verifiedReportAt();
+        $this->assertSame(1, $this->summary($this->budi)->total_points);
+        /** ST-18 tidak menyediakan pilihan rejected. Simulasikan inkonsistensi data lama di tabel uji. */
+        DB::table('hazard_reports')->where('id', $report->id)->update(['status' => HazardReport::STATUS_REJECTED]);
+        $this->assertNotNull($report->refresh()->verified_at);
+        $this->refreshSap()->assertSessionHas('success');
+        $this->assertZero($this->budi);
+        $this->assertTrue(SapEntry::sole()->is_void);
+    }
+
+    public function test_tc19_employee_earns_one_point_at_submission_and_review_does_not_duplicate_it(): void
+    {
+        $this->travelTo('2026-12-10 10:00:00');
+        $area = WorkArea::where('name', 'PIT/Front Loading')->firstOrFail();
+        $shift = Shift::where('code', 'PAGI')->firstOrFail();
+        $hseDept = Department::where('code', 'HSE')->firstOrFail();
+        $answers = InspectionQuestion::whereBelongsTo($area)->activeOrdered()->get()
+            ->map(fn (InspectionQuestion $q): array => ['question_id' => (string) $q->id, 'answer' => 'yes'])
+            ->all();
+        $payload = [
+            'work_area_id' => $area->id,
+            'shift_id' => $shift->id,
+            'pic_department_id' => $hseDept->id,
+            'inspection_date' => '2026-12-10',
+            'answers' => $answers,
+        ];
+
+        // Admin/Super Admin ditolak 403 saat mencoba mengisi inspeksi harian.
+        $this->actingAs($this->admin)->get(route('daily-inspections.create'))->assertForbidden();
+        $this->actingAs($this->admin)->post(route('daily-inspections.store'), $payload)->assertForbidden();
+
+        $this->assertDatabaseCount('pencapaian', 0);
+        $this->actingAs($this->budi)->post(route('daily-inspections.store'), $payload)
+            ->assertRedirect(route('daily-inspections.index'));
+        $inspection = DailyInspection::where('inspector_id', $this->budi->id)->latest('id')->firstOrFail();
+        $this->assertSame('submitted', $inspection->status);
+        $this->assertDatabaseCount('inspection_answer', 5);
+        $entry = SapEntry::sole();
+        $this->assertSame($inspection->id, $entry->source_id);
+        $this->assertSame($this->budi->id, $entry->user_id);
+        $this->assertSame([0, 1, 0, 0, 1], array_values($this->summary($this->budi)->only(self::COUNTS)));
+
+        $this->actingAs($this->admin)->patch(route('daily-inspections.review.update', $inspection), [
+            'department_id' => $this->opsDept->id,
+            'review_notes' => 'Hasil inspeksi harian sudah direview dan sesuai standar keselamatan.',
+        ])->assertRedirect(route('daily-inspections.show', $inspection));
+
+        $this->assertSame('closed', $inspection->fresh()->status);
+        $this->assertSame($entry->id, SapEntry::sole()->id);
+        $this->assertSame([0, 1, 0, 0, 1], array_values($this->summary($this->budi)->only(self::COUNTS)));
+        $this->assertDatabaseHas('pencapaian', [
+            'user_id' => $this->budi->id,
+            'activity' => SapCalculationService::ACTIVITY_INSPECTION,
+            'source_id' => $inspection->id,
+            'points' => 1,
+            'is_void' => false,
+        ]);
+        $this->assertDatabaseHas('sap_log_perhitungan', [
+            'trigger_type' => 'auto_inspection',
+            'user_id' => $this->budi->id,
+            'status' => 'success',
+        ]);
     }
 }

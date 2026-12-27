@@ -938,7 +938,7 @@
                                             @elseif ($summary->reward_eligible && $summary->eligibleReward)
                                                 <span class="badge-reward eligible" title="Berhak atas reward sesuai ambang poin">{{ $summary->eligibleReward->name }} ({{ $summary->eligibleReward->required_points }} pts)</span>
                                             @else
-                                                <span class="badge-reward not-eligible" title="Poin belum mencapai ambang reward aktif">Belum Mencapai Ambang</span>
+                                                <span class="badge-reward not-eligible" dusk="sap-reward-status-{{ $summary->user_id }}">{{ $nonHseStatuses[$summary->id] }}</span>
                                             @endif
                                         </td>
                                         <td style="font-size:12px;color:var(--text-muted);">
