@@ -2,6 +2,7 @@
 
 namespace Tests\Concerns;
 
+use App\Jobs\CalculateSapForUserJob;
 use App\Models\HazardReport;
 use App\Models\SafetyTalk;
 use App\Models\SapCalculationLog;
@@ -11,13 +12,33 @@ use App\Models\User;
 use App\Services\SapActivityCollector;
 use App\Services\SapCalculationService;
 use Database\Seeders\DemoSeeder;
+use Database\Seeders\Pbi21Pbi22SafetyTalkSeeder;
 use Database\Seeders\Pbi23SapSeeder;
-use Illuminate\Database\Eloquent\Model;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
 use RuntimeException;
 
 trait BuildsSapFixtures
 {
+    use SubmitsSapActivities;
+
+    private const OIL_REPORT = [
+        'title' => 'Tumpahan oli di area produksi',
+        'location' => 'Area Produksi Line A',
+        'description' => 'Tumpahan oli di dekat jalur pejalan kaki berisiko terpeleset.',
+        'action' => 'Memasang rambu peringatan sementara.',
+    ];
+
+    private const CABLE_REPORT = [
+        'title' => 'Kabel terkelupas di area produksi',
+        'location' => 'Gedung A lantai 1',
+        'description' => 'Kabel mesin press terkelupas dekat jalur pejalan kaki.',
+        'action' => 'Memasang garis pembatas.',
+    ];
+
     private const DECEMBER = Pbi23SapSeeder::MONTH;
 
     private const NOVEMBER = '2026-11-01';
@@ -54,14 +75,60 @@ trait BuildsSapFixtures
         $this->budi = $this->fixtures->employee('budi', 'Budi Santoso');
         $this->sari = $this->fixtures->employee('sari', 'Sari Utami');
         $this->andi = $this->fixtures->employee('andi', 'Andi Pratama');
-        User::factory()->count(3)->create();
+        foreach (['qa_tc04' => 'Siti Rahma (TC-04)', 'qa_tc06' => 'Andi Wijaya (TC-06)', 'qa_tc07' => 'Rina Kusuma (TC-07/09)'] as $key => $name) {
+            $this->fixtures->employee($key, $name);
+        }
+    }
+
+    private function assertSingleReportPoint(HazardReport $report, string $status, int $entryId): void
+    {
+        $this->assertSame($status, $report->refresh()->status);
+        $this->assertNotNull($report->verified_at);
+        $this->assertSame(1, $report->histories()->where('to_status', $status)->count());
+        $entry = $this->budi->sapEntries()->where('activity', SapCalculationService::ACTIVITY_HAZARD)->sole();
+        $this->assertSame($entryId, $entry->id);
+        $this->assertSame($report->id, $entry->source_id);
+        $this->assertSame(1, $entry->points);
+        $this->assertFalse($entry->is_void);
+        $this->assertSame([1, 0, 0, 0, 1], array_values($this->summary($this->budi)->only(self::COUNTS)));
+    }
+
+    private function verifiedReportAt(string $time = '2026-12-05 03:00:00'): HazardReport
+    {
+        $verifier = app(Pbi21Pbi22SafetyTalkSeeder::class)->verificationAdmin();
+
+        return Carbon::withTestNow($time, fn () => $this->openReportThroughForm($this->budi, $verifier));
     }
 
     private function fourActivities(): SapMonthlySummary
     {
-        Model::withoutEvents(fn () => $this->fixtures->fourSources($this->budi, $this->admin));
+        $verifier = app(Pbi21Pbi22SafetyTalkSeeder::class)->verificationAdmin();
+        Carbon::withTestNow('2026-12-06 03:00:00', function () use ($verifier): void {
+            $report = $this->openReportThroughForm($this->budi, $verifier);
+            $inspection = $this->submitSapInspection($this->budi, '2026-12-05');
+            $talk = $this->submitPendingSapTalk($this->budi, '2026-12-05');
+            $this->verifySapTalk($talk, $verifier);
+            $repair = $this->resolveEarlierReport($this->sari, $this->budi, $verifier, 1);
+            $this->assertSame($this->sari->id, $repair->report->reporter_id);
+            foreach ([
+                SapCalculationService::ACTIVITY_HAZARD => $report->id,
+                SapCalculationService::ACTIVITY_INSPECTION => $inspection->id,
+                SapCalculationService::ACTIVITY_SAFETY_TALK => $talk->id,
+                SapCalculationService::ACTIVITY_RESOLUTION => $repair->id,
+            ] as $activity => $sourceId) {
+                $this->assertDatabaseHas('pencapaian', [
+                    'user_id' => $this->budi->id,
+                    'period' => self::DECEMBER,
+                    'activity' => $activity,
+                    'source_id' => $sourceId,
+                    'points' => 1,
+                    'is_void' => false,
+                ]);
+            }
+        });
+        $this->assertFourSources();
 
-        return $this->calculate($this->budi);
+        return $this->summary($this->budi);
     }
 
     private function calculate(User $user, string $month = self::DECEMBER): SapMonthlySummary
@@ -77,8 +144,8 @@ trait BuildsSapFixtures
     private function assertFourSources(): void
     {
         $this->assertSame([1, 1, 1, 1, 4], array_values($this->summary($this->budi)->only(self::COUNTS)));
-        $this->assertDatabaseCount('history_sap', 1);
-        $this->assertDatabaseCount('pencapaian', 4);
+        $this->assertSame(1, SapMonthlySummary::where('period', self::DECEMBER)->count());
+        $this->assertSame(4, SapEntry::where('period', self::DECEMBER)->count());
         $this->assertEqualsCanonicalizing([
             'hazard_verified', 'inspection_reviewed', SafetyTalk::ACTIVITY_SAP, 'resolution_accepted',
         ], SapEntry::where('user_id', $this->budi->id)->where('period', self::DECEMBER)
@@ -90,29 +157,52 @@ trait BuildsSapFixtures
         $this->assertSame([0, 0, 0, 0, 0], array_values($this->summary($employee)->only(self::COUNTS)));
     }
 
+    private function assertBudiStartsWithoutReports(): void
+    {
+        $this->assertDatabaseMissing('hazard_reports', ['reporter_id' => $this->budi->id]);
+        $this->assertDatabaseMissing('history_sap', ['user_id' => $this->budi->id, 'period' => self::DECEMBER]);
+        $this->assertDatabaseMissing('pencapaian', ['user_id' => $this->budi->id, 'period' => self::DECEMBER]);
+    }
+
     private function missedInspection(): int
     {
         $summary = $this->fourActivities();
-        Model::withoutEvents(fn () => $this->fixtures->inspection($this->budi, '2026-12-09'));
+        Queue::fakeFor(fn () => $this->submitSapInspection($this->budi, '2026-12-09'), [CalculateSapForUserJob::class]);
         $this->assertFourSources();
 
         return $summary->id;
     }
 
-    private function draftTalk(): void
+    private function assertPendingTalkWithoutPoints(SafetyTalk $talk): void
     {
-        SafetyTalk::factory()->byUser($this->budi)->heldOn('2026-12-05')->create();
-        $this->assertDatabaseHas('safety_talk', ['status' => 'draft', 'verified_at' => null]);
+        $this->assertSame($this->budi->id, $talk->created_by);
+        $this->assertSame(SafetyTalk::STATUS_PENDING, $talk->status);
+        $this->assertNull($talk->verified_at);
+        $this->assertDatabaseMissing('pencapaian', [
+            'activity' => SafetyTalk::ACTIVITY_SAP,
+            'source_id' => $talk->id,
+        ]);
     }
 
     private function reviewSubmissions(): int
     {
-        $report = $this->fixtures->report($this->sari, '2026-11-10 04:00:00');
-        $review = ['reviewed_by' => $this->admin->id, 'reviewed_at' => '2026-12-01 01:00:00'];
-        $first = $this->fixtures->submission($report, $this->budi, '2026-11-15 04:00:00');
-        $second = $this->fixtures->submission($report, $this->budi, '2026-11-30 16:59:59');
-        $first->update(['status' => 'rejected'] + $review);
-        $second->update(['status' => 'accepted'] + $review);
+        $verifier = app(Pbi21Pbi22SafetyTalkSeeder::class)->verificationAdmin();
+        $report = Carbon::withTestNow('2026-11-10 04:00:00', fn () => $this->openReportThroughForm($this->sari, $verifier));
+        $url = route('hazards.resolutions.store', $report);
+        $this->actingAs($this->sari)->post($url, ['photo' => UploadedFile::fake()->image('bukti.jpg')])->assertForbidden();
+        $this->assertSame(0, $report->resolutions()->count());
+        $first = Carbon::withTestNow('2026-11-15 04:00:00', fn () => $this->submitRepair($report, $this->budi, 'bukti-awal.jpg'));
+        $this->actingAs($this->budi)->post($url, ['client_request_id' => (string) Str::uuid(), 'photo' => UploadedFile::fake()->image('bukti.jpg')])->assertForbidden();
+        $this->assertSame(1, $report->resolutions()->count());
+        Carbon::withTestNow('2026-11-16 04:00:00', fn () => $this->reviewRepair($first, $verifier, false));
+        $this->assertSame(0, $this->budi->sapEntries()->count());
+        $second = Carbon::withTestNow('2026-11-30 16:59:59', fn () => $this->submitRepair($report, $this->budi, 'bukti-baru.jpg'));
+        $this->assertNotSame($first->id, $second->id);
+        $this->assertSame(0, $this->budi->sapEntries()->count());
+        Carbon::withTestNow('2026-12-01 01:00:00', fn () => $this->reviewRepair($second, $verifier, true));
+        $this->assertSame(2, $report->resolutions()->count());
+        $this->assertSame('rejected', $first->refresh()->status);
+        $this->assertSame('2026-12-01', $second->reviewed_at->toDateString());
 
         return $second->id;
     }
@@ -129,15 +219,18 @@ trait BuildsSapFixtures
 
     private function prepareRollback(): void
     {
-        Model::withoutEvents(fn () => HazardReport::factory()->open()->count(91)->create([
-            'reporter_id' => $this->budi->id, 'reported_at' => '2026-12-05 03:00:00',
-            'verified_at' => '2026-12-05 04:00:00',
-        ]));
+        $verifier = app(Pbi21Pbi22SafetyTalkSeeder::class)->verificationAdmin();
+        Carbon::withTestNow('2026-12-05 03:00:00', function () use ($verifier): void {
+            for ($i = 1; $i <= 91; $i++) {
+                $this->openReportThroughForm($this->budi, $verifier, $i);
+            }
+        });
+        $this->assertSame(91, $this->summary($this->budi)->total_points);
         $this->calculate($this->budi)->update(['calculated_at' => self::ORIGINAL_TIME]);
         $this->assertSame(91, $this->summary($this->budi)->total_points);
         $this->assertDatabaseCount('pencapaian', 91);
         $this->calculate($this->sari)->update(['calculated_at' => self::ORIGINAL_TIME]);
-        Model::withoutEvents(fn () => $this->fixtures->inspection($this->budi, '2026-12-09'));
+        Queue::fakeFor(fn () => $this->submitSapInspection($this->budi, '2026-12-09'), [CalculateSapForUserJob::class]);
     }
 
     /** @return array<string, list<array<string, mixed>>> */
@@ -157,7 +250,7 @@ trait BuildsSapFixtures
         $collector->method('collectForUser')->willThrowException(new RuntimeException(self::READ_ERROR));
         $this->app->instance(SapActivityCollector::class, $collector);
 
-        return $this->fixtures->report($this->budi, '2026-12-10 05:00:00');
+        return Carbon::withTestNow('2026-12-10 05:00:00', fn () => $this->openReportThroughForm($this->budi, app(Pbi21Pbi22SafetyTalkSeeder::class)->verificationAdmin(), 2));
     }
 
     private function assertAutomaticFailure(HazardReport $report): void

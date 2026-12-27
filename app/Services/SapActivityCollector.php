@@ -57,10 +57,8 @@ class SapActivityCollector
 
         return HazardReport::where('reporter_id', $userId)
             ->whereBetween('reported_at', [$startOfMonth->copy()->utc(), $endOfMonth->utc()])
-            ->where(function (Builder $query): void {
-                $query->whereNotNull('verified_at')
-                    ->orWhereIn('status', HazardReport::PUBLIC_STATUSES);
-            })
+            ->whereIn('status', HazardReport::PUBLIC_STATUSES)
+            ->whereNotNull('verified_at')
             ->get()
             ->map(static fn (HazardReport $hazard): array => [
                 'source_id' => $hazard->id,
@@ -132,6 +130,9 @@ class SapActivityCollector
 
         return HazardResolution::where('submitted_by', $userId)
             ->where('status', HazardResolution::STATUS_ACCEPTED)
+            ->whereNotNull('reviewed_by')
+            ->whereNotNull('reviewed_at')
+            ->whereHas('report', fn (Builder $query) => $query->where('reporter_id', '!=', $userId))
             ->whereBetween(DB::raw('COALESCE(submitted_at, created_at)'), [$startOfMonth->copy()->utc(), $endOfMonth->utc()])
             ->get()
             ->map(static fn (HazardResolution $resolution): array => [

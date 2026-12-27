@@ -173,7 +173,7 @@ class SapCalculationService
         $rules = [];
         foreach ($activities as $activity) {
             $rules[$activity] = $matchedRules->get($activity)?->first()
-                ?? $this->resolveDefaultRule($activity);
+                ?? $this->resolveDefaultRule($activity, $periodDate);
         }
 
         return $rules;
@@ -207,16 +207,17 @@ class SapCalculationService
         );
     }
 
-    private function resolveDefaultRule(string $activity): SapPointRule
+    /** Bobot bawaan hanya mengisi bulan yang tidak memiliki aturan aktif. */
+    private function resolveDefaultRule(string $activity, string $periodDate): SapPointRule
     {
         return SapPointRule::firstOrCreate(
             [
                 'activity' => $activity,
-                'effective_from' => '2020-01-01',
+                'effective_from' => $periodDate,
             ],
             [
                 'points' => 1,
-                'effective_until' => null,
+                'effective_until' => Carbon::parse($periodDate)->endOfMonth()->toDateString(),
             ]
         );
     }

@@ -47,6 +47,13 @@ port=$(php -r '$s = stream_socket_server("tcp://127.0.0.1:0"); echo explode(":",
 export APP_URL="http://127.0.0.1:$port"
 (
     cd public
+    if [[ "$suite" == st28 ]]; then
+        export LOG_CHANNEL=stderr LOG_STDERR_FORMATTER='Monolog\Formatter\JsonFormatter'
+    fi
+    if [[ "$suite" == st27 || "$suite" == st28 ]]; then
+        export SESSION_EXPIRE_ON_CLOSE=true
+        exec php -S "127.0.0.1:$port" ../scripts/pbi23-dusk-server.php
+    fi
     exec php -S "127.0.0.1:$port" ../vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php
 ) >"$DUSK_ARTIFACTS/http.log" 2>&1 &
 web_pid=$!

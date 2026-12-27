@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\SapCalculationLog;
 use App\Services\SapCalculationService;
+use App\Services\SapConversionService;
 use App\Services\SapMonitoringService;
 use App\Support\IdFormat;
 use Carbon\Carbon;
@@ -32,13 +33,14 @@ class SapController extends Controller
      * Tampilkan halaman Monitoring Pencapaian SAP Bulanan.
      * Khusus Admin (UC-24 langkah 3 & UC-28).
      */
-    public function index(Request $request, SapMonitoringService $monitoringService): View
+    public function index(Request $request, SapMonitoringService $monitoringService, SapConversionService $conversionService): View
     {
         $filter = $this->resolvePeriodRequest($request, true);
         $periodDate = $filter['period']->format('Y-m-01');
 
         try {
             $monitoringData = $monitoringService->getMonthlyMonitoringData($periodDate, $filter['search']);
+            $monitoringData['nonHseStatuses'] = $conversionService->nonHseStatuses($monitoringData['summaries']);
         } catch (Throwable $exception) {
             Log::error('Gagal memuat monitoring pencapaian SAP.', [
                 'period' => $periodDate,

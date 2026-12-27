@@ -11,6 +11,8 @@ use Laravel\Dusk\Browser;
 use Laravel\Dusk\TestCase as BaseTestCase;
 use PHPUnit\Framework\Attributes\BeforeClass;
 use RuntimeException;
+use Tests\Browser\Pbi23SapCalculationBrowserTest;
+use Tests\Browser\Pbi24KonversiPoinSapBrowserTest;
 
 abstract class DuskTestCase extends BaseTestCase
 {
@@ -131,6 +133,10 @@ abstract class DuskTestCase extends BaseTestCase
 
         $publicDir = realpath(__DIR__.'/../public');
         $serverScript = realpath(__DIR__.'/../vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php');
+        if (in_array(static::class, [Pbi23SapCalculationBrowserTest::class, Pbi24KonversiPoinSapBrowserTest::class], true)) {
+            $serverScript = realpath(__DIR__.'/../scripts/pbi23-dusk-server.php');
+            $runtimeEnv['SESSION_EXPIRE_ON_CLOSE'] = 'true';
+        }
         if ($publicDir === false || $serverScript === false) {
             throw new RuntimeException('Direktori public atau server.php Laravel tidak ditemukan.');
         }

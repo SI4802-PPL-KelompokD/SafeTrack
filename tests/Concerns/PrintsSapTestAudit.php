@@ -4,7 +4,6 @@ namespace Tests\Concerns;
 
 use App\Models\DailyInspection;
 use App\Models\Department;
-use App\Models\HazardCategory;
 use App\Models\HazardReport;
 use App\Models\SafetyTalk;
 use App\Models\Shift;
@@ -18,13 +17,35 @@ trait PrintsSapTestAudit
 {
     private const DEMO_PASSWORD = 'DemoOnly!2026';
 
-    /** Gambar JPEG 1x1 valid untuk uji unggah form PBI-11. */
-    private const VALID_JPG_BASE64 = '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCAAIAAgDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fbn/9oADAMBAAIRAxEAPwDJooorxD7o/9k=';
-
     /** @var list<string> */
     private array $uploadedHazardPaths = [];
 
     private ?string $tempPhotoPath = null;
+
+    /** @return \Closure(Browser): void */
+    private function exactSapValue(string $selector, string $expected): \Closure
+    {
+        return function (Browser $browser) use ($selector, $expected): void {
+            $this->assertSame($expected, trim($browser->text($selector)), $selector);
+        };
+    }
+
+    protected function fitSapTablesForScreenshot(Browser $browser): void
+    {
+        $browser->assertScript(<<<'JS'
+            return [...document.querySelectorAll('#top3NonHseTable, #hseAchievementTable, #sapConversionTable')].every(table => {
+                const frame = table.parentElement;
+                const width = Math.min(frame.clientWidth, window.innerWidth - frame.getBoundingClientRect().left);
+                if (width <= 0) return true;
+                table.style.zoom = 1;
+                if (table.scrollWidth > width) {
+                    table.style.zoom = (width - 10) / table.scrollWidth;
+                }
+                frame.scrollLeft = 0;
+                return table.getBoundingClientRect().width <= width + 1;
+            });
+            JS, true);
+    }
 
     protected function cleanupSapAuditArtifacts(): void
     {
@@ -39,28 +60,37 @@ trait PrintsSapTestAudit
         }
     }
 
-    protected function temporaryHazardPhoto(): string
+    protected function temporaryHazardPhoto(string $label = 'TEMUAN'): string
     {
-        if ($this->tempPhotoPath !== null && is_file($this->tempPhotoPath)) {
-            return $this->tempPhotoPath;
-        }
-
         $directory = storage_path('app/dusk-fixtures');
         if (! is_dir($directory)) {
             mkdir($directory, 0755, true);
         }
 
         $this->tempPhotoPath = $directory.DIRECTORY_SEPARATOR.'sap-e2e-'.getmypid().'.jpg';
-        file_put_contents($this->tempPhotoPath, base64_decode(self::VALID_JPG_BASE64));
+        $image = imagecreatetruecolor(320, 200);
+        $background = imagecolorallocate($image, 226, 232, 240);
+        $ink = imagecolorallocate($image, 15, 42, 74);
+        imagefill($image, 0, 0, $background);
+        imagestring($image, 5, 20, 68, 'UJI TEKNIS SAP', $ink);
+        imagestring($image, 4, 20, 103, $label, $ink);
+        $this->assertTrue(imagejpeg($image, $this->tempPhotoPath));
 
         return $this->tempPhotoPath;
     }
 
-    private function confirmSapRefresh(Browser $browser, string $button): void
+    private function openSapRefreshDialog(Browser $browser, string $button): void
     {
+        $month = $browser->script("return document.querySelector('#selectMonth').selectedOptions[0].text.trim()")[0];
+        $year = $browser->value('#selectYear');
         $browser->click($button)->waitForDialog();
         $message = $browser->driver->switchTo()->alert()->getText();
-        $this->assertStringStartsWith('Jalankan hitung ulang poin SAP untuk periode ', $message);
+        $this->assertStringStartsWith("Jalankan hitung ulang poin SAP untuk periode {$month} {$year}?", $message);
+    }
+
+    private function confirmSapRefresh(Browser $browser, string $button): void
+    {
+        $this->openSapRefreshDialog($browser, $button);
         $browser->pause($this->demoMilliseconds(6))->acceptDialog();
     }
 
@@ -126,13 +156,14 @@ trait PrintsSapTestAudit
         string $description = 'Tumpahan oli di dekat jalur pejalan kaki berisiko terpeleset.',
         string $action = 'Memasang rambu peringatan sementara.',
     ): HazardReport {
-        $category = HazardCategory::query()->where('is_active', true)->orderBy('name')->firstOrFail();
+        $category = $this->sapHazardCategory();
 
         $browser->visit('/laporan-bahaya/create')
             ->waitFor('#hazardForm')
             ->pause($this->demoMilliseconds(6))
             ->type('#title', $title)
             ->select('#category_id', (string) $category->id)
+            ->assertSelected('category_id', (string) $category->id)
             ->select('#risk_level', 'medium')
             ->type('#location', $location)
             ->type('#description', $description)
@@ -144,6 +175,7 @@ trait PrintsSapTestAudit
             ->pause($this->demoMilliseconds(8));
 
         $report = HazardReport::query()->where('title', $title)->latest('id')->firstOrFail();
+        $this->assertSame($category->id, $report->category_id);
         foreach ($report->photos()->pluck('path') as $path) {
             $this->uploadedHazardPaths[] = $path;
         }
@@ -232,34 +264,43 @@ trait PrintsSapTestAudit
         return $inspection->fresh();
     }
 
-    /**
-     * Mencatat Safety Talk lewat form asli PBI-20 lalu memverifikasinya lewat form asli PBI-21.
-     */
-    protected function submitAndVerifySafetyTalkViaPbi20And21(
-        Browser $browser,
-        User $employee,
-        User $admin,
-        string $topic,
-    ): SafetyTalk {
+    private function submitSafetyTalkViaPbi20(Browser $browser, User $employee, string $topic): SafetyTalk
+    {
         $this->loginViaForm($browser, $employee->username)
             ->visitRoute('safety-talks.create')
             ->waitFor('#talkForm')
             ->pause($this->demoMilliseconds(4))
             ->type('#topic', $topic)
             ->type('#participants_count', '12')
-            ->type('#content', 'Pembahasan prosedur keselamatan kerja, APD wajib, dan jalur evakuasi area kerja.')
+            ->type('#content', self::TALK_CONTENT)
             ->pause($this->demoMilliseconds(4))
             ->click('#talkSubmit')
             ->waitForText('Safety Talk dicatat dan menunggu verifikasi HSE.')
             ->pause($this->demoMilliseconds(4));
 
-        $talk = SafetyTalk::query()->where('topic', $topic)->latest('id')->firstOrFail();
+        $talk = SafetyTalk::where('created_by', $employee->id)->where('topic', $topic)->latest('id')->firstOrFail();
+        $browser->assertRouteIs('safety-talks.show', [$talk])->assertSee($topic)->assertSee('Belum Diverifikasi');
+
+        return $talk;
+    }
+
+    protected function submitAndVerifySafetyTalkViaPbi20And21(
+        Browser $browser,
+        User $employee,
+        User $admin,
+        string $topic,
+        ?\Closure $onPending = null,
+    ): SafetyTalk {
+        $talk = $this->submitSafetyTalkViaPbi20($browser, $employee, $topic);
+        if ($onPending !== null) {
+            $onPending($talk);
+        }
 
         $this->loginViaForm($browser, $admin->username)
             ->visitRoute('safety-talks.show', $talk)
             ->waitFor('#verifikasi')
             ->pause($this->demoMilliseconds(4))
-            ->type('#note', 'Diverifikasi oleh HSE untuk pencapaian SAP.')
+            ->type('#note', 'Materi sesuai')
             ->click('#verifikasi form[action$="/verifikasi"] button[type="submit"]')
             ->waitForText('Kegiatan terverifikasi. Pencapaian SAP diperbarui.')
             ->pause($this->demoMilliseconds(5));
@@ -302,13 +343,13 @@ trait PrintsSapTestAudit
     }
 
     /**
-     * Mencetak laporan BEFORE vs AFTER ke STDERR agar terlihat jelas di terminal
-     * tanpa memicu peringatan output PHPUnit.
+     * Catat kondisi awal, tahapan penting dan hasil akhir untuk satu kasus SAP.
      *
      * @param  array<string, array{count: int, rows: list<string>}>  $before
      * @param  array<string, array{count: int, rows: list<string>}>  $after
+     * @param  array<string, array<string, array{count: int, rows: list<string>}>>  $checkpoints
      */
-    protected function printSapAuditComparison(string $caseTitle, array $before, array $after): void
+    protected function printSapAuditComparison(string $caseTitle, array $before, array $after, array $checkpoints = []): void
     {
         $database = (string) DB::connection()->getDatabaseName();
         $prefix = (string) DB::connection()->getTablePrefix();
@@ -318,24 +359,17 @@ trait PrintsSapTestAudit
             str_repeat('=', 74),
             "[AUDIT BEFORE -> AFTER] {$caseTitle}",
             "Database : {$database} | Prefix tabel: ".($prefix !== '' ? $prefix : '(tanpa prefix)'),
-            str_repeat('-', 74),
-            'BEFORE (Kondisi Awal / Input):',
         ];
 
-        foreach ($before as $table => $entry) {
-            $lines[] = "  * {$prefix}{$table} ({$entry['count']} baris):";
-            foreach ($entry['rows'] === [] ? ['(kosong)'] : $entry['rows'] as $row) {
-                $lines[] = "      {$row}";
-            }
-        }
-
-        $lines[] = str_repeat('-', 74);
-        $lines[] = 'AFTER (Kondisi Akhir / Output):';
-
-        foreach ($after as $table => $entry) {
-            $lines[] = "  * {$prefix}{$table} ({$entry['count']} baris):";
-            foreach ($entry['rows'] === [] ? ['(kosong)'] : $entry['rows'] as $row) {
-                $lines[] = "      {$row}";
+        $stages = ['BEFORE (Kondisi Awal / Input)' => $before, ...$checkpoints, 'AFTER (Kondisi Akhir / Output)' => $after];
+        foreach ($stages as $label => $snapshot) {
+            $lines[] = str_repeat('-', 74);
+            $lines[] = $label.':';
+            foreach ($snapshot as $table => $entry) {
+                $lines[] = "  * {$prefix}{$table} ({$entry['count']} baris):";
+                foreach ($entry['rows'] === [] ? ['(kosong)'] : $entry['rows'] as $row) {
+                    $lines[] = "      {$row}";
+                }
             }
         }
 

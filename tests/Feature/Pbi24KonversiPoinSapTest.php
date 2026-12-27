@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Data\ExportFilter;
 use App\Models\AturanKonversiPoin;
 use App\Models\Department;
 use App\Models\HazardCategory;
@@ -13,24 +14,29 @@ use App\Models\SapPointRule;
 use App\Models\SapTarget;
 use App\Models\User;
 use App\Models\WorkArea;
+use App\Services\Exports\SapSummaryExportStrategy;
 use App\Services\SapCalculationService;
 use App\Services\SapConversionService;
 use Database\Seeders\DemoSeeder;
 use Database\Seeders\Pbi21Pbi22SafetyTalkSeeder;
+use Database\Seeders\Pbi23SapSeeder;
 use Database\Seeders\Pbi24DuskSeeder;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use RuntimeException;
+use Symfony\Component\Process\Process;
 use Tests\Concerns\RefreshesXamppDatabase;
+use Tests\Concerns\SubmitsSapActivities;
 use Tests\TestCase;
 
 class Pbi24KonversiPoinSapTest extends TestCase
 {
-    use RefreshesXamppDatabase;
+    use RefreshesXamppDatabase, SubmitsSapActivities;
 
     private const CONVERSIONS = 'konversi_poin_sap';
 
@@ -57,7 +63,7 @@ class Pbi24KonversiPoinSapTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $this->travelTo('2026-12-03 10:00:00');
+        $this->travelTo('2026-12-10 10:00:00');
         $this->seed(DemoSeeder::class);
 
         $this->conversionService = app(SapConversionService::class);
@@ -86,6 +92,16 @@ class Pbi24KonversiPoinSapTest extends TestCase
         ]);
         $this->assertTrue($summary->fresh()->reward_eligible);
         $this->assertNull($summary->fresh()->target_met);
+        $filter = new ExportFilter('sap_summaries', [
+            'department_id' => $this->nonHseDepartment->id,
+            'start_date' => '2026-12-01',
+            'end_date' => '2026-12-31',
+        ]);
+        $dataset = app(SapSummaryExportStrategy::class)->buildDataset($filter, now()->toDateTimeString());
+        $this->assertSame([[
+            1, '2026-12', $this->nonHseEmployee->name, $this->nonHseDepartment->name, 'Non-HSE',
+            7, 2, 0, 1, 10, '-', 'Layak Reward',
+        ]], $dataset['rows']);
     }
 
     public function test_tc02_non_hse_exceeding_threshold_creates_reward_conversion_record(): void
@@ -109,16 +125,34 @@ class Pbi24KonversiPoinSapTest extends TestCase
 
     public function test_tc03_hse_reaches_exact_threshold_and_marks_monthly_target_met(): void
     {
-        $summary = $this->createRekapSap($this->hseEmployee, $this->hseDepartment, 10);
-        $rule = AturanKonversiPoin::factory()->hseTarget(10)->create();
+        $employee = $this->hseEmployee;
+        $admin = app(Pbi21Pbi22SafetyTalkSeeder::class)->verificationAdmin();
+        $this->prepareHseActivityTargets($employee, Pbi23SapSeeder::MONTH);
+        $targetId = $this->actingAs($admin)->postJson(route('sap.aturan-konversi.target-hse.store'), ['ambang_poin' => 10])
+            ->assertCreated()->json('data.id');
+        $summary = $this->submitActivities($employee, hazards: 6, inspections: 3);
+        $this->assertFalse($summary->target_met);
+        $this->actingAs($employee)->get(route('sap.mine'))->assertOk()
+            ->assertSeeInOrder(['6 / 4', '3 / 3', '0 / 1', '83,33%']);
 
-        $results = $this->conversionService->convert($summary);
+        $talk = $this->submitPendingSapTalk($employee, '2026-12-10');
+        $this->assertNull($talk->verified_at);
+        $this->assertSame(9, $summary->refresh()->total_points);
+        $this->assertDatabaseCount(self::CONVERSIONS, 0);
+        $this->verifySapTalk($talk, $admin);
 
-        $this->assertCount(1, $results);
+        $this->assertSame(10, $summary->refresh()->total_points);
+        $this->assertSame(1, $summary->safety_talk_count);
+        $this->assertDatabaseHas('pencapaian', [
+            'activity' => SapCalculationService::ACTIVITY_SAFETY_TALK,
+            'source_id' => $talk->id, 'user_id' => $employee->id, 'points' => 1, 'is_void' => false,
+        ]);
+        $this->actingAs($employee)->get(route('sap.mine'))->assertOk()
+            ->assertSeeInOrder(['6 / 4', '3 / 3', '1 / 1', 'Pencapaian', '100,00%', self::TARGET_MET]);
         $this->assertDatabaseCount(self::CONVERSIONS, 1);
         $this->assertDatabaseHas(self::CONVERSIONS, [
             'rekap_sap_id' => $summary->id,
-            'aturan_konversi_id' => $rule->id,
+            'aturan_konversi_id' => $targetId,
             'poin_saat_konversi' => 10,
             'ambang_saat_konversi' => 10,
             'keterangan' => self::TARGET_MET,
@@ -160,6 +194,11 @@ class Pbi24KonversiPoinSapTest extends TestCase
 
         $original = $this->conversionService->convert($summary)->sole()->getAttributes();
         $this->travel(5)->minutes();
+        $reports = HazardReport::count();
+        $this->seed(Pbi24DuskSeeder::class);
+        $this->assertSame($reports, HazardReport::count());
+        $this->assertSame(1, AturanKonversiPoin::count());
+        $this->assertDatabaseMissing('history_sap', ['user_id' => $this->hseEmployee->id, 'period' => Pbi23SapSeeder::MONTH]);
         $results = $this->conversionService->convert($summary);
         $this->assertSame($original, $results->sole()->getAttributes());
 
@@ -178,7 +217,7 @@ class Pbi24KonversiPoinSapTest extends TestCase
         $this->conversionService->convert($summary);
         $this->assertDatabaseCount(self::CONVERSIONS, 1);
 
-        $summary->update(['hazard_count' => 8, 'total_points' => 8]);
+        $this->archiveReports($summary, 4);
         $results = $this->conversionService->convert($summary);
 
         $this->assertCount(0, $results);
@@ -190,58 +229,93 @@ class Pbi24KonversiPoinSapTest extends TestCase
     {
         $summary = $this->createRekapSap($this->nonHseEmployee, $this->nonHseDepartment, 9);
         AturanKonversiPoin::factory()->nonHseReward(10, self::BIKE)->create();
+        Log::spy();
 
         $results = $this->conversionService->convert($summary);
 
+        Log::shouldNotHaveReceived('error');
         $this->assertCount(0, $results);
         $this->assertDatabaseCount(self::CONVERSIONS, 0);
         $this->assertFalse($summary->fresh()->reward_eligible);
+        $this->assertNonHseStatus('Belum Mencapai Ambang · Kurang 1 poin');
     }
 
-    public function test_tc08_no_conversion_rules_configured_causes_no_conversion_and_no_error(): void
+    private function assertNonHseStatus(string $status): void
+    {
+        $admin = app(Pbi21Pbi22SafetyTalkSeeder::class)->verificationAdmin();
+        $this->actingAs($admin)->get(route('sap.index', ['month' => 12, 'year' => 2026]))
+            ->assertOk()->assertSeeText($status);
+    }
+
+    private function assertMissingRuleLogged(SapMonthlySummary $summary, string $category): void
+    {
+        Log::shouldHaveReceived('error')->once()->withArgs(
+            fn (string $message, array $context): bool => str_contains($message, 'UC-26')
+                && $context['reason'] === 'no_active_rule'
+                && $context['kategori'] === $category
+                && $context['rekap_sap_id'] === $summary->id
+                && $context['user_id'] === $summary->user_id
+                && $context['period'] === $summary->period->format('Y-m-01')
+                && $context['total_points'] === $summary->total_points
+        );
+    }
+
+    public function test_tc08_missing_rules_log_conversion_failure_and_keep_points(): void
     {
         $summary = $this->createRekapSap($this->nonHseEmployee, $this->nonHseDepartment, 10);
+        Log::spy();
 
         $results = $this->conversionService->convert($summary);
 
+        $this->assertMissingRuleLogged($summary, AturanKonversiPoin::KATEGORI_NON_HSE);
+        $this->assertSame(10, $summary->fresh()->total_points);
         $this->assertCount(0, $results);
         $this->assertDatabaseCount(self::CONVERSIONS, 0);
         $this->assertFalse($summary->fresh()->reward_eligible);
         $this->assertNull($summary->fresh()->target_met);
+        $this->assertNonHseStatus('Belum ada aturan aktif');
     }
 
     public function test_tc09_inactive_conversion_rule_is_ignored(): void
     {
         $summary = $this->createRekapSap($this->nonHseEmployee, $this->nonHseDepartment, 10);
         AturanKonversiPoin::factory()->nonHseReward(10, self::BIKE)->nonaktif()->create();
+        Log::spy();
 
         $results = $this->conversionService->convert($summary);
 
+        $this->assertMissingRuleLogged($summary, AturanKonversiPoin::KATEGORI_NON_HSE);
         $this->assertCount(0, $results);
         $this->assertDatabaseCount(self::CONVERSIONS, 0);
         $this->assertFalse($summary->fresh()->reward_eligible);
+        $this->assertNonHseStatus('Reward Non-HSE nonaktif');
     }
 
     public function test_tc10_non_hse_employee_does_not_receive_hse_target_rule(): void
     {
         $summary = $this->createRekapSap($this->nonHseEmployee, $this->nonHseDepartment, 10);
         AturanKonversiPoin::factory()->hseTarget(10)->create();
+        Log::spy();
 
         $results = $this->conversionService->convert($summary);
 
+        $this->assertMissingRuleLogged($summary, AturanKonversiPoin::KATEGORI_NON_HSE);
         $this->assertCount(0, $results);
         $this->assertDatabaseCount(self::CONVERSIONS, 0);
         $this->assertNull($summary->fresh()->target_met);
         $this->assertFalse($summary->fresh()->reward_eligible);
+        $this->assertNonHseStatus('Belum ada aturan Non-HSE');
     }
 
     public function test_tc11_hse_employee_does_not_receive_non_hse_reward_rule(): void
     {
         $summary = $this->createRekapSap($this->hseEmployee, $this->hseDepartment, 10);
         AturanKonversiPoin::factory()->nonHseReward(10, self::BIKE)->create();
+        Log::spy();
 
         $results = $this->conversionService->convert($summary);
 
+        $this->assertMissingRuleLogged($summary, AturanKonversiPoin::KATEGORI_HSE);
         $this->assertCount(0, $results);
         $this->assertDatabaseCount(self::CONVERSIONS, 0);
         $this->assertFalse($summary->fresh()->reward_eligible);
@@ -298,7 +372,11 @@ class Pbi24KonversiPoinSapTest extends TestCase
         $this->assertDatabaseCount(self::CONVERSIONS, 1);
 
         // Naikkan poin dan tambah aturan baru ambang 20, lalu simulasikan kegagalan saat insert aturan kedua
-        $summary->update(['hazard_count' => 22, 'total_points' => 25]);
+        $verifier = app(Pbi21Pbi22SafetyTalkSeeder::class)->verificationAdmin();
+        for ($i = 8; $i <= 22; $i++) {
+            $this->openReportThroughForm($this->nonHseEmployee, $verifier, $i);
+        }
+        $this->assertSame(25, $summary->refresh()->total_points);
         $ruleTwo = AturanKonversiPoin::factory()->nonHseReward(20, 'Helm')->create();
         $ruleThree = AturanKonversiPoin::factory()->nonHseReward(25, 'Jaket')->create();
         Log::spy();
@@ -343,12 +421,7 @@ class Pbi24KonversiPoinSapTest extends TestCase
 
     public function test_tc14_unauthenticated_and_cross_employee_conversion_access_boundaries(): void
     {
-        $otherEmployee = User::factory()->create([
-            'name' => 'Karyawan Lain',
-            'department_id' => $this->nonHseDepartment->id,
-            'role' => 'employee',
-            'is_active' => true,
-        ]);
+        $otherEmployee = (new Pbi23SapSeeder)->employee('dusk_karyawan_b', 'Karyawan Lain');
 
         $summaryA = $this->createRekapSap($this->nonHseEmployee, $this->nonHseDepartment, 10);
         $summaryB = $this->createRekapSap($otherEmployee, $this->nonHseDepartment, 25);
@@ -458,7 +531,7 @@ class Pbi24KonversiPoinSapTest extends TestCase
         AturanKonversiPoin::factory()->nonHseReward()->create();
         AturanKonversiPoin::factory()->nonHseReward(25, self::VOUCHER)->create();
         $old = $this->conversionService->convert($summary)->first()->getAttributes();
-        $summary->fresh()->update(['hazard_count' => 2, 'total_points' => 12]);
+        $this->archiveReports($summary, 18);
 
         $results = $this->conversionService->convert($summary);
 
@@ -494,13 +567,33 @@ class Pbi24KonversiPoinSapTest extends TestCase
         $rule = AturanKonversiPoin::factory()->nonHseReward()->create();
         $previous = $this->conversionService->convert($summary)->sole()->getAttributes();
         $rule->update(['aktif' => false, 'ambang_poin' => 20]);
+        Log::spy();
 
         $this->assertSame($previous, $this->conversionService->convert($summary)->sole()->getAttributes());
+        $this->assertMissingRuleLogged($summary, AturanKonversiPoin::KATEGORI_NON_HSE);
+        $this->assertTrue($summary->fresh()->reward_eligible);
         AturanKonversiPoin::factory()->nonHseReward(25, self::VOUCHER)->create();
         $this->assertSame($previous, $this->conversionService->convert($summary)->sole()->getAttributes());
-        $summary->update(['hazard_count' => 9, 'total_points' => 9]);
+        $this->archiveReports($summary, 3);
         $this->assertCount(0, $this->conversionService->convert($summary));
         $this->assertFalse($summary->fresh()->reward_eligible);
+    }
+
+    public function test_tc09_missing_hse_rule_logs_failure_without_revoking_a_met_target(): void
+    {
+        $summary = $this->createRekapSap($this->hseEmployee, $this->hseDepartment, 10);
+        $rule = AturanKonversiPoin::factory()->hseTarget(10)->create();
+        $previous = $this->conversionService->convert($summary)->sole()->getAttributes();
+        $this->assertTrue($summary->fresh()->target_met);
+        $rule->update(['aktif' => false]);
+        Log::spy();
+
+        $this->conversionService->convert($summary);
+
+        $this->assertMissingRuleLogged($summary, AturanKonversiPoin::KATEGORI_HSE);
+        $this->assertTrue($summary->refresh()->target_met);
+        $this->assertSame(10, $summary->total_points);
+        $this->assertSame($previous, $summary->conversions()->sole()->getAttributes());
     }
 
     public function test_tc11_department_change_does_not_turn_an_old_reward_into_an_hse_target(): void
@@ -565,10 +658,9 @@ class Pbi24KonversiPoinSapTest extends TestCase
     public function test_tc01_an_automatic_point_update_earns_a_reward_only_for_the_matching_month(): void
     {
         AturanKonversiPoin::factory()->nonHseReward()->create();
-        $reporter = ['reporter_id' => $this->nonHseEmployee->id];
-        HazardReport::factory()->open()->create($reporter + ['reported_at' => '2026-11-30 16:59:59']);
-        HazardReport::withoutEvents(fn () => HazardReport::factory()->open()->count(9)->create($reporter));
-        HazardReport::factory()->open()->create($reporter);
+        $verifier = app(Pbi21Pbi22SafetyTalkSeeder::class)->verificationAdmin();
+        Carbon::withTestNow('2026-11-30 16:59:59', fn () => $this->openReportThroughForm($this->nonHseEmployee, $verifier));
+        $this->submitActivities($this->nonHseEmployee, 10);
 
         $this->assertDatabaseHas('history_sap', $this->expectedMonthlySummary('2026-11-01', 1, false));
         $this->assertDatabaseHas('history_sap', $this->expectedMonthlySummary('2026-12-01', 10, true));
@@ -605,10 +697,8 @@ class Pbi24KonversiPoinSapTest extends TestCase
     {
         $admin = User::where('username', 'admin')->sole();
         $period = ['year' => 2026, 'month' => 12];
-        HazardReport::withoutEvents(function (): void {
-            HazardReport::factory()->open()->count(12)->create(['reporter_id' => $this->nonHseEmployee->id]);
-            HazardReport::factory()->open()->count(10)->create(['reporter_id' => $this->hseEmployee->id]);
-        });
+        $this->submitActivities($this->nonHseEmployee, 12);
+        $this->submitActivities($this->hseEmployee, 10);
 
         // BEFORE: Belum ada aturan dari form #ST-26 (PBI-22) -> tidak ada konversi.
         $this->actingAs($admin)->post(route('sap.recalculate'), $period)->assertRedirect();
@@ -667,17 +757,14 @@ class Pbi24KonversiPoinSapTest extends TestCase
         Storage::fake('local');
         $admin = User::where('username', 'admin')->sole();
         $hazardAdmin = app(Pbi21Pbi22SafetyTalkSeeder::class)->verificationAdmin();
-        $category = HazardCategory::query()->where('is_active', true)->firstOrFail();
+        $category = $this->sapHazardCategory();
 
         $this->actingAs($admin)
             ->postJson(route('sap.aturan-konversi.reward.store'), ['name' => self::BIKE, 'required_points' => 10])
             ->assertCreated();
 
         // BEFORE: 9 laporan valid -> 9 pts (< 10), belum dapat reward.
-        HazardReport::withoutEvents(fn () => HazardReport::factory()->open()->count(9)->create([
-            'reporter_id' => $this->nonHseEmployee->id,
-        ]));
-        $this->calculationService->calculateForUser($this->nonHseEmployee);
+        $this->submitActivities($this->nonHseEmployee, 9);
         $this->assertDatabaseHas('history_sap', $this->expectedMonthlySummary('2026-12-01', 9, false));
         $this->assertDatabaseCount(self::CONVERSIONS, 0);
 
@@ -685,28 +772,53 @@ class Pbi24KonversiPoinSapTest extends TestCase
         $clientRequestId = (string) Str::uuid();
         $this->actingAs($this->nonHseEmployee)->post(route('hazards.store'), [
             'client_request_id' => $clientRequestId,
-            'title' => 'Tumpahan oli jalur produksi TC-16',
+            'title' => 'Tumpahan oli jalur forklift TC-16',
             'work_area_id' => null,
-            'location' => 'Line A',
-            'description' => 'Tumpahan oli licin di jalur pejalan kaki area produksi.',
+            'location' => 'Area Produksi Line A',
+            'description' => 'Tumpahan oli di dekat jalur pejalan kaki berisiko terpeleset.',
             'category_id' => $category->id,
-            'immediate_action' => 'Memasang garis pembatas sementara.',
+            'immediate_action' => 'Memasang rambu peringatan sementara.',
             'risk_level' => 'medium',
             'photos' => [UploadedFile::fake()->image('bukti-tc16.jpg')],
         ])->assertRedirect();
 
         $report = HazardReport::where('client_request_id', $clientRequestId)->sole();
+        $this->assertSame($category->id, $report->category_id);
         $this->assertSame(HazardReport::STATUS_PENDING, $report->status);
         $this->assertDatabaseHas('history_sap', $this->expectedMonthlySummary('2026-12-01', 9, false));
         $this->assertDatabaseCount(self::CONVERSIONS, 0);
 
         // AKSI 2 (PBI-14): Admin verifikasi laporan menjadi Open -> poin otomatis 9 -> 10 & reward terbit.
+        $prefix = DB::connection()->getTablePrefix();
+        $isolated = DB::connection()->getDatabaseName() === 'safetrack_dusk' && preg_match('/^st28_[a-f0-9]{12}_$/D', $prefix);
+        if ($isolated) {
+            $queue = $prefix.'sap';
+            config(['queue.default' => 'database', 'queue.connections.database.queue' => $queue]);
+        }
         $this->actingAs($hazardAdmin)->patch(route('hazards.status.update', $report), [
             'status' => HazardReport::STATUS_OPEN,
         ])->assertRedirect();
 
         $this->assertSame(HazardReport::STATUS_OPEN, $report->fresh()->status);
         $this->assertNotNull($report->fresh()->verified_at);
+        if ($isolated) {
+            $this->assertDatabaseHas('history_sap', $this->expectedMonthlySummary('2026-12-01', 9, false));
+            $this->assertDatabaseHas('jobs', ['queue' => $queue]);
+            $worker = new Process([
+                PHP_BINARY, 'artisan', 'queue:work', 'database', '--queue='.$queue, '--stop-when-empty',
+                '--sleep=0', '--tries=1', '--no-interaction',
+            ], base_path(), [
+                'APP_ENV' => 'testing', 'DB_DATABASE' => 'safetrack_dusk', 'DB_CONNECTION' => 'mysql',
+                'DB_HOST' => '127.0.0.1', 'DB_PORT' => '3306', 'DB_URL' => '', 'DB_SOCKET' => '',
+                'XAMPP_TEST_TABLE_PREFIX' => $prefix, 'QUEUE_CONNECTION' => 'database', 'CACHE_STORE' => 'array',
+                'QUEUE_FAILED_DRIVER' => 'null', 'MAIL_MAILER' => 'array',
+            ]);
+            $worker->mustRun();
+            $this->assertDatabaseMissing('jobs', ['queue' => $queue]);
+            $this->assertDatabaseHas('sap_log_perhitungan', [
+                'user_id' => $this->nonHseEmployee->id, 'trigger_type' => 'auto_hazard', 'status' => 'success',
+            ]);
+        }
         $this->assertDatabaseHas('history_sap', $this->expectedMonthlySummary('2026-12-01', 10, true));
         $this->assertDatabaseCount(self::CONVERSIONS, 1);
         $this->assertDatabaseHas(self::CONVERSIONS, [
@@ -716,23 +828,67 @@ class Pbi24KonversiPoinSapTest extends TestCase
         ]);
     }
 
-    public function test_tc17_sap_point_rule_weight_change_in_db_triggers_conversion(): void
+    public function test_tc17_raising_the_hse_target_from_ten_to_twenty_revokes_only_the_target(): void
     {
-        AturanKonversiPoin::factory()->nonHseReward(10, self::BIKE)->create();
-        HazardReport::withoutEvents(fn () => HazardReport::factory()->open()->count(3)->create([
-            'reporter_id' => $this->nonHseEmployee->id,
-        ]));
+        $admin = app(Pbi21Pbi22SafetyTalkSeeder::class)->verificationAdmin();
+        $period = ['year' => 2026, 'month' => 12];
+        $summary = $this->submitActivities($this->hseEmployee, hazards: 6, inspections: 2, talks: 1);
+        $this->assertSame(9, $summary->total_points);
+        $this->assertNull($summary->target_met);
+        $inspection = $this->submitSapInspection($this->hseEmployee, '2026-12-03');
+        $this->assertSame(10, $summary->refresh()->total_points);
+        $this->actingAs($admin)->patch(route('daily-inspections.review.update', $inspection), [
+            'department_id' => $this->nonHseDepartment->id,
+            'review_notes' => 'Hasil inspeksi harian sudah direview dan sesuai standar keselamatan.',
+        ])->assertRedirect(route('daily-inspections.show', $inspection));
+        $this->assertSame('closed', $inspection->refresh()->status);
+        $this->post(route('sap.recalculate'), $period)->assertSessionHas('success');
+        $this->assertNull($summary->refresh()->target_met);
+        $this->assertDatabaseCount(self::CONVERSIONS, 0);
 
-        // BEFORE: 3 laporan x bobot DB 1 = 3 pts (< 10) -> belum konversi.
-        $this->calculationService->calculateForUser($this->nonHseEmployee);
+        $targetId = $this->postJson(route('sap.aturan-konversi.target-hse.store'), ['ambang_poin' => 10])
+            ->assertCreated()->json('data.id');
+        $this->post(route('sap.recalculate'), $period)->assertSessionHas('success');
+        $this->assertTrue($summary->refresh()->target_met);
+        $this->assertDatabaseHas(self::CONVERSIONS, [
+            'rekap_sap_id' => $summary->id, 'aturan_konversi_id' => $targetId,
+            'poin_saat_konversi' => 10, 'ambang_saat_konversi' => 10,
+        ]);
+
+        $this->putJson(route('sap.aturan-konversi.target-hse.update', $targetId), ['ambang_poin' => 20])->assertOk();
+        $this->post(route('sap.recalculate'), $period)->assertSessionHas('success');
+        $this->assertFalse($summary->refresh()->target_met);
+        $this->assertSame(10, $summary->total_points);
+        $this->assertFalse($summary->reward_eligible);
+        $this->assertDatabaseCount(self::CONVERSIONS, 0);
+    }
+
+    public function test_tc17_db_sap_point_rule_weight_change_in_db_triggers_conversion(): void
+    {
+        $this->actingAs(User::where('username', 'admin')->sole())
+            ->postJson(route('sap.aturan-konversi.reward.store'), ['name' => self::BIKE, 'required_points' => 10])
+            ->assertCreated();
+        $summary = $this->submitActivities($this->nonHseEmployee, 3);
+        $reports = HazardReport::where('reporter_id', $summary->user_id)->orderBy('id')->pluck('id')->all();
+        $this->assertCount(3, $reports);
+        $entries = $this->nonHseEmployee->sapEntries()->where('period', '2026-12-01')
+            ->where('activity', SapCalculationService::ACTIVITY_HAZARD)->where('is_void', false)->orderBy('source_id');
+        $original = (clone $entries)->pluck('source_id', 'id')->all();
+        $this->assertSame($reports, array_values($original));
+        $this->assertSame([1, 1, 1], (clone $entries)->pluck('points')->all());
         $this->assertDatabaseHas('history_sap', $this->expectedMonthlySummary('2026-12-01', 3, false));
         $this->assertDatabaseCount(self::CONVERSIONS, 0);
 
         // UBAH BOBOT DI TABEL sap_point_rules: hazard_verified 1 -> 4 poin per laporan.
-        SapPointRule::where('activity', SapCalculationService::ACTIVITY_HAZARD)->update(['points' => 4]);
+        $ruleId = (clone $entries)->firstOrFail()->point_rule_id;
+        SapPointRule::findOrFail($ruleId)->update(['points' => 4]);
 
         // AFTER: 3 laporan x bobot DB 4 = 12 pts (>= 10) -> reward Sepeda otomatis terbit.
         $this->calculationService->calculateForUser($this->nonHseEmployee);
+        $this->assertSame($original, (clone $entries)->pluck('source_id', 'id')->all());
+        $this->assertSame([4, 4, 4], (clone $entries)->where('point_rule_id', $ruleId)->pluck('points')->all());
+        $this->assertSame($reports, HazardReport::where('reporter_id', $summary->user_id)->orderBy('id')->pluck('id')->all());
+        $this->assertDatabaseCount(self::CONVERSIONS, 1);
         $this->assertDatabaseHas('history_sap', $this->expectedMonthlySummary('2026-12-01', 12, true));
         $this->assertDatabaseHas(self::CONVERSIONS, [
             'poin_saat_konversi' => 12,
@@ -743,16 +899,25 @@ class Pbi24KonversiPoinSapTest extends TestCase
 
     private function createRekapSap(User $user, Department $department, int $totalPoints): SapMonthlySummary
     {
-        return SapMonthlySummary::create([
-            'user_id' => $user->id,
-            'period' => now()->startOfMonth()->format('Y-m-01'),
-            'department_id' => $department->id,
-            'is_hse_snapshot' => (bool) $department->is_hse,
-            ...Pbi24DuskSeeder::activityCounts($totalPoints, (bool) $department->is_hse),
-            'total_points' => $totalPoints,
-            'target_met' => null,
-            'reward_eligible' => false,
-            'calculated_at' => now(),
-        ]);
+        $this->assertSame($user->department_id, $department->id);
+        $counts = Pbi24DuskSeeder::activityCounts($totalPoints, (bool) $department->is_hse);
+
+        return $this->submitActivities($user, ...array_values($counts));
+    }
+
+    private function archiveReports(SapMonthlySummary $summary, int $count): void
+    {
+        $verifier = app(Pbi21Pbi22SafetyTalkSeeder::class)->verificationAdmin();
+        $reports = HazardReport::where('reporter_id', $summary->user_id)->latest('id')->limit($count)->get();
+        $this->assertCount($count, $reports);
+        $initial = $summary->total_points;
+        foreach ($reports as $index => $report) {
+            $this->actingAs($verifier)->delete(route('hazards.destroy', $report), [
+                'deletion_reason' => 'Laporan ganda dengan laporan sebelumnya',
+            ])->assertRedirect()->assertSessionHasNoErrors();
+            $this->assertSoftDeleted($report);
+            $this->assertSame($initial - $index - 1, $summary->refresh()->total_points);
+        }
+        $this->actingAsGuest();
     }
 }

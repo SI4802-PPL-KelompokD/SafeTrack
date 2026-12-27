@@ -14,6 +14,33 @@ use Throwable;
 class SapConversionService
 {
     /**
+     * @param  Collection<int, SapMonthlySummary>  $summaries
+     * @return array<int, string>
+     */
+    public function nonHseStatuses(Collection $summaries): array
+    {
+        if ($summaries->isEmpty()) {
+            return [];
+        }
+
+        $rules = AturanKonversiPoin::query()->get(['kategori', 'aktif', 'ambang_poin']);
+        $rewards = $rules->where('kategori', AturanKonversiPoin::KATEGORI_NON_HSE);
+        $threshold = $rewards->where('aktif', true)->min('ambang_poin');
+
+        return $summaries->mapWithKeys(static function (SapMonthlySummary $summary) use ($rules, $rewards, $threshold): array {
+            $status = match (true) {
+                $rules->isEmpty() => 'Belum ada aturan aktif',
+                $rewards->isEmpty() => 'Belum ada aturan Non-HSE',
+                $threshold === null => 'Reward Non-HSE nonaktif',
+                $summary->total_points < $threshold => 'Belum Mencapai Ambang · Kurang '.($threshold - $summary->total_points).' poin',
+                default => 'Konversi belum tercatat',
+            };
+
+            return [$summary->id => $status];
+        })->all();
+    }
+
+    /**
      * UC-26 memakai transaksi tersendiri agar kegagalan konversi tidak membatalkan poin UC-25.
      *
      * @return Collection<int, KonversiPoinSap>
@@ -36,6 +63,15 @@ class SapConversionService
                     ->orderBy('ambang_poin')->orderBy('id')->get();
 
                 if ($rules->isEmpty()) {
+                    Log::error('Konversi poin SAP gagal (UC-26). Tidak ada aturan aktif untuk kategori karyawan.', [
+                        'reason' => 'no_active_rule',
+                        'kategori' => $category,
+                        'rekap_sap_id' => $current->id,
+                        'user_id' => $current->user_id,
+                        'period' => $current->period->format('Y-m-01'),
+                        'total_points' => $current->total_points,
+                    ]);
+
                     return $current;
                 }
 
