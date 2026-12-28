@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Queries\SafetyTalkFilter;
 use App\Support\IdFormat;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -10,7 +11,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
 /**
- * PBI-21 / PBI-22 — Safety Talk sebagai kegiatan yang dicatat karyawan lalu diverifikasi HSE.
+ * PBI-20 / PBI-21 — Safety Talk sebagai kegiatan yang dicatat karyawan lalu diverifikasi HSE.
  *
  *   status = draft                    -> "Belum Diverifikasi"
  *   status = published / verified_at  -> "Terverifikasi"
@@ -120,22 +121,6 @@ class SafetyTalk extends Model
     /** @param array<string, mixed> $filters */
     public function scopeFilter(Builder $query, array $filters): Builder
     {
-        return $query
-            ->when($filters['q'] ?? null, function (Builder $q, string $term) {
-                $like = '%'.IdFormat::escapeLike($term).'%';
-
-                $q->where(function (Builder $w) use ($like, $term) {
-                    $w->where('topic', 'like', $like)
-                        ->orWhereHas('creator', fn (Builder $c) => $c->where('name', 'like', $like));
-
-                    if (preg_match('/^ST-(?:\d{4}-)?0*(\d+)$/i', trim($term), $m)) {
-                        $w->orWhere('id', (int) $m[1]);
-                    }
-                });
-            })
-            ->when(($filters['status'] ?? null) === 'verified', fn (Builder $q) => $q->verified())
-            ->when(($filters['status'] ?? null) === 'pending', fn (Builder $q) => $q->pending())
-            ->when($filters['from'] ?? null, fn (Builder $q, string $v) => $q->where('held_at', '>=', IdFormat::startOfDayUtc($v)))
-            ->when($filters['to'] ?? null, fn (Builder $q, string $v) => $q->where('held_at', '<=', IdFormat::endOfDayUtc($v)));
+        return (new SafetyTalkFilter)->apply($query, $filters);
     }
 }

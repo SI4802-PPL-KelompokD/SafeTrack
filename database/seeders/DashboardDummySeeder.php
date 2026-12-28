@@ -72,14 +72,16 @@ class DashboardDummySeeder extends Seeder
             $extraUsers = $this->ensureExtraDemoEmployees($hseDept->id, $opsDept->id, $nikCodes);
             $allEmployees = collect([$hseUser, $karyawanUser])->merge($extraUsers)->values();
 
-            // Bersihkan data dummy sebelumnya agar idempotent (aman dijalankan ulang)
-            $oldTalkIds = SafetyTalk::where('client_request_id', 'like', self::DUMMY_PREFIX.'%')->pluck('id');
+            // Bersihkan data dummy sebelumnya secara permanen (termasuk soft-deleted) agar idempotent
+            $oldTalkIds = SafetyTalk::withTrashed()
+                ->where('client_request_id', 'like', self::DUMMY_PREFIX.'%')
+                ->pluck('id');
             if ($oldTalkIds->isNotEmpty()) {
                 DB::table('safety_talk_attendees')->whereIn('safety_talk_id', $oldTalkIds)->delete();
                 DB::table('safety_talk_reads')->whereIn('safety_talk_id', $oldTalkIds)->delete();
-                SafetyTalk::whereIn('id', $oldTalkIds)->delete();
+                SafetyTalk::withTrashed()->whereIn('id', $oldTalkIds)->forceDelete();
             }
-            HazardReport::where('client_request_id', 'like', self::DUMMY_PREFIX.'%')->delete();
+            HazardReport::withTrashed()->where('client_request_id', 'like', self::DUMMY_PREFIX.'%')->forceDelete();
             DailyInspection::where('client_request_id', 'like', self::DUMMY_PREFIX.'%')->delete();
 
             // 1. Seed Laporan Bahaya tersebar di 7 hari terakhir (variasi status & risiko)

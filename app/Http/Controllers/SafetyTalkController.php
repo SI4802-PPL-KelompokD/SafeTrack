@@ -14,7 +14,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
 
 /**
- * PBI-21 — Pencatatan Safety Talk (karyawan) + daftar/detail untuk semua peran.
+ * PBI-20 — Pencatatan Safety Talk (karyawan) + daftar/detail untuk semua peran.
  */
 class SafetyTalkController extends Controller
 {

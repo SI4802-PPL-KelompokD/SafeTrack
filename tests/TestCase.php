@@ -11,11 +11,17 @@ abstract class TestCase extends BaseTestCase
         $app = parent::createApplication();
         // This guard runs before RefreshDatabase can execute migrate:fresh.
         $database = $app['config']->get('database.connections.mysql.database');
-        if (! $app->environment('testing') || $app['config']->get('database.default') !== 'mysql' || $database !== 'safetrack_test') {
-            throw new \RuntimeException('Tes hanya boleh memakai MySQL database safetrack_test; jalankan config:clear dan cek .env.testing.');
+        $expectedDatabase = $this->expectedTestDatabase();
+        if (! $app->environment('testing') || $app['config']->get('database.default') !== 'mysql' || $database !== $expectedDatabase) {
+            throw new \RuntimeException("Tes hanya boleh memakai MySQL {$expectedDatabase}. Periksa konfigurasi pengujian.");
         }
 
         return $app;
+    }
+
+    protected function expectedTestDatabase(): string
+    {
+        return 'safetrack_test';
     }
 
     protected function setUp(): void

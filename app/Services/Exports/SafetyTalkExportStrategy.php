@@ -6,10 +6,20 @@ use App\Data\ExportFilter;
 use App\Models\SafetyTalk;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
-class SafetyTalkExportStrategy implements ExportStrategyInterface
+class SafetyTalkExportStrategy extends AbstractExportStrategy
 {
+    /** @var Collection<int, string> */
+    private Collection $departmentNames;
+
+    /** @var Collection<int, string> */
+    private Collection $userNames;
+
+    /** @var Collection<int, int> */
+    private Collection $attendeeCounts;
+
     public function key(): string
     {
         return 'safety_talks';
@@ -33,66 +43,59 @@ class SafetyTalkExportStrategy implements ExportStrategyInterface
     {
         $query = SafetyTalk::query();
         $dateExpr = DB::raw('COALESCE(held_at, published_at, created_at)');
-
-        if ($start = $filter->startCarbon()) {
-            $query->where($dateExpr, '>=', $start);
-        }
-        if ($end = $filter->endCarbon()) {
-            $query->where($dateExpr, '<=', $end);
-        }
-        if ($filter->departmentId !== null) {
-            $query->where('department_id', $filter->departmentId);
-        }
-        if ($filter->status !== null) {
-            $query->where('status', $filter->status);
-        }
+        $this->applyDateRange($query, $dateExpr, $filter);
+        $this->applyDepartment($query, 'department_id', $filter);
+        $this->applyExactStatus($query, $filter);
 
         return $query;
     }
 
-    public function buildDataset(ExportFilter $filter, string $timestamp): array
+    protected function sheetName(): string
     {
-        $records = $this->query($filter)
-            ->orderByDesc(DB::raw('COALESCE(held_at, published_at, created_at)'))
-            ->orderByDesc('id')
-            ->get();
+        return 'Safety Talk';
+    }
 
-        $departmentNames = DB::table('departments')->pluck('name', 'id');
-        $userNames = DB::table('users')->pluck('name', 'id');
-        $attendeeCounts = DB::table('safety_talk_attendees')
+    protected function headers(): array
+    {
+        return [
+            'No', 'Tanggal Pelaksanaan', 'Topik Safety Talk',
+            'Departemen', 'Dibuat Oleh', 'Jumlah Peserta', 'Status',
+        ];
+    }
+
+    protected function fetchRecords(ExportFilter $filter): Collection
+    {
+        $this->departmentNames = DB::table('departments')->pluck('name', 'id');
+        $this->userNames = DB::table('users')->pluck('name', 'id');
+        $this->attendeeCounts = DB::table('safety_talk_attendees')
             ->selectRaw('safety_talk_id, COUNT(*) as total')
             ->groupBy('safety_talk_id')
             ->pluck('total', 'safety_talk_id');
 
-        $rows = [];
-        foreach ($records as $index => $talk) {
-            $heldDate = $talk->held_at ?? $talk->published_at ?? $talk->created_at;
-            $statusLabel = match ((string) $talk->status) {
-                'draft' => 'Draft',
-                'published' => 'Dipublikasikan',
-                'archived' => 'Diarsipkan',
-                default => ucfirst((string) $talk->status),
-            };
+        return $this->query($filter)
+            ->orderByDesc(DB::raw('COALESCE(held_at, published_at, created_at)'))
+            ->orderByDesc('id')
+            ->get();
+    }
 
-            $rows[] = [
-                $index + 1,
-                $heldDate ? Carbon::parse($heldDate)->format('Y-m-d H:i') : '-',
-                $talk->topic ?? '-',
-                $departmentNames[$talk->department_id] ?? '-',
-                $userNames[$talk->created_by] ?? '-',
-                (int) ($attendeeCounts[$talk->id] ?? 0),
-                $statusLabel,
-            ];
-        }
+    protected function formatRecord(int $number, mixed $record): array
+    {
+        $heldDate = $record->held_at ?? $record->published_at ?? $record->created_at;
+        $statusLabel = match ((string) $record->status) {
+            'draft' => 'Draft',
+            'published' => 'Dipublikasikan',
+            'archived' => 'Diarsipkan',
+            default => ucfirst((string) $record->status),
+        };
 
         return [
-            'sheet_name' => 'Safety Talk',
-            'filename' => "safetrack_safety_talks_{$timestamp}.xlsx",
-            'headers' => [
-                'No', 'Tanggal Pelaksanaan', 'Topik Safety Talk',
-                'Departemen', 'Dibuat Oleh', 'Jumlah Peserta', 'Status',
-            ],
-            'rows' => $rows,
+            $number,
+            $heldDate ? Carbon::parse($heldDate)->format('Y-m-d H:i') : '-',
+            $record->topic ?? '-',
+            $this->departmentNames[$record->department_id] ?? '-',
+            $this->userNames[$record->created_by] ?? '-',
+            (int) ($this->attendeeCounts[$record->id] ?? 0),
+            $statusLabel,
         ];
     }
 }

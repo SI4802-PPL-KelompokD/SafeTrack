@@ -22,8 +22,8 @@
 
 @section('content')
     @php
-        $nextStatuses = $report->nextStatuses();
         $showStatusForm = request()->boolean('ubah-status') || $errors->has('status');
+        $statusActionLabel = $report->status === \App\Models\HazardReport::STATUS_PENDING ? 'Verifikasi Laporan' : 'Ubah Status';
         $showPendingBadge = $hasPendingResolution && ! $isAdmin;
     @endphp
 
@@ -46,7 +46,7 @@
 
             @if ($nextStatuses !== [] && ! $showStatusForm)
                 @can('updateStatus', $report)
-                    <a class="btn primary" href="{{ route('hazards.show', [$report, 'ubah-status' => 1]) }}#ubah-status">Ubah Status</a>
+                    <a class="btn primary" href="{{ route('hazards.show', [$report, 'ubah-status' => 1]) }}#ubah-status">{{ $statusActionLabel }}</a>
                 @endcan
             @endif
 
@@ -69,7 +69,7 @@
         @if ($nextStatuses !== [] && $showStatusForm)
             @can('updateStatus', $report)
                 <section class="panel hazard-panel" id="ubah-status" aria-labelledby="ubah-status-title">
-                    <h2 id="ubah-status-title">Ubah Status</h2>
+                    <h2 id="ubah-status-title">{{ $statusActionLabel }}</h2>
                     <form action="{{ route('hazards.status.update', $report) }}" method="POST">
                         @csrf
                         @method('PATCH')

@@ -11,6 +11,8 @@ use Symfony\Component\HttpFoundation\Response;
 
 class EnsureUserIsActive
 {
+    private const ACCOUNT_UNAVAILABLE_MESSAGE = 'Akun Anda berstatus nonaktif atau telah dihapus. Silakan hubungi Administrator atau tim HSE.';
+
     /**
      * Memastikan akun pengguna yang mengakses endpoint autentikasi berstatus aktif dan tidak di-soft-delete.
      */
@@ -27,33 +29,31 @@ class EnsureUserIsActive
             && DB::connection(config('session.connection'))->table(config('session.table'))
                 ->where('id', $request->session()->getId())->where('is_active', false)->exists();
 
-        if ($user || $sessionUserId || $sessionEnded) {
-            if ($sessionEnded || ! $account || ! $account->is_active || $account->trashed()) {
-                $userId = $account?->getAuthIdentifier() ?? $sessionUserId;
-                if ($userId && (! $account || ! $account->is_active || $account->trashed())) {
-                    DB::connection(config('session.connection'))->table(config('session.table'))
-                        ->where('user_id', $userId)->where('is_active', true)
-                        ->update(['is_active' => false, 'logout_at' => now(), 'payload' => '']);
-                }
-                Auth::logout();
-
-                $request->session()->flush();
-                $request->session()->migrate(false);
-                $request->session()->regenerateToken();
-
-                if ($request->expectsJson()) {
-                    return response()->json([
-                        'message' => 'Akun Anda berstatus nonaktif atau telah dihapus. Silakan hubungi Administrator atau tim HSE.',
-                    ], 403);
-                }
-
-                return redirect()->route('login')
-                    ->withErrors([
-                        'login' => 'Akun Anda berstatus nonaktif atau telah dihapus. Silakan hubungi Administrator atau tim HSE.',
-                    ]);
-            }
+        if (! $user && ! $sessionUserId && ! $sessionEnded) {
+            return $next($request);
         }
 
-        return $next($request);
+        $accountUnavailable = ! $account || ! $account->is_active || $account->trashed();
+        if (! $sessionEnded && ! $accountUnavailable) {
+            return $next($request);
+        }
+
+        $userId = $account?->getAuthIdentifier() ?? $sessionUserId;
+        if ($userId && $accountUnavailable) {
+            DB::connection(config('session.connection'))->table(config('session.table'))
+                ->where('user_id', $userId)->where('is_active', true)
+                ->update(['is_active' => false, 'logout_at' => now(), 'payload' => '']);
+        }
+
+        Auth::logout();
+        $request->session()->flush();
+        $request->session()->migrate(false);
+        $request->session()->regenerateToken();
+
+        if ($request->expectsJson()) {
+            return response()->json(['message' => self::ACCOUNT_UNAVAILABLE_MESSAGE], 403);
+        }
+
+        return redirect()->route('login')->withErrors(['login' => self::ACCOUNT_UNAVAILABLE_MESSAGE]);
     }
 }

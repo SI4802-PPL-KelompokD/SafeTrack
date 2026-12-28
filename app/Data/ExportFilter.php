@@ -6,25 +6,31 @@ use Carbon\Carbon;
 
 final readonly class ExportFilter
 {
-    public function __construct(
-        public string $type,
-        public ?string $startDate = null,
-        public ?string $endDate = null,
-        public ?int $departmentId = null,
-        public ?string $status = null,
-    ) {}
+    public string $type;
+    public ?string $startDate;
+    public ?string $endDate;
+    public ?int $departmentId;
+    public ?string $status;
+
+    /**
+     * @param  array<string, mixed>  $criteria
+     */
+    public function __construct(string $type, array $criteria = [])
+    {
+        $this->type = $type;
+        $this->startDate = self::stringOrNull($criteria, 'start_date');
+        $this->endDate = self::stringOrNull($criteria, 'end_date');
+        $dept = self::stringOrNull($criteria, 'department_id');
+        $this->departmentId = $dept !== null ? (int) $dept : null;
+        $this->status = self::stringOrNull($criteria, 'status');
+    }
 
     /**
      * @param  array<string, mixed>  $data
      */
     public static function fromArray(string $type, array $data): self
     {
-        $start = isset($data['start_date']) && $data['start_date'] !== '' ? (string) $data['start_date'] : null;
-        $end = isset($data['end_date']) && $data['end_date'] !== '' ? (string) $data['end_date'] : null;
-        $dept = isset($data['department_id']) && $data['department_id'] !== '' ? (int) $data['department_id'] : null;
-        $status = isset($data['status']) && $data['status'] !== '' ? (string) $data['status'] : null;
-
-        return new self($type, $start, $end, $dept, $status);
+        return new self($type, $data);
     }
 
     public function startCarbon(): ?Carbon
@@ -82,5 +88,15 @@ final readonly class ExportFilter
             'department_id' => $this->departmentId,
             'status' => $this->status,
         ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     */
+    private static function stringOrNull(array $data, string $key): ?string
+    {
+        $value = $data[$key] ?? null;
+
+        return ($value !== null && $value !== '') ? (string) $value : null;
     }
 }

@@ -3,25 +3,22 @@
 namespace App\Http\Requests;
 
 use App\Models\HazardReport;
-use Illuminate\Foundation\Http\FormRequest;
-use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 
-class StoreHazardReportRequest extends FormRequest
+/**
+ * Pelapor, departemen, status, waktu lapor, verifier SENGAJA tidak ada di sini:
+ * semuanya ditentukan server dari akun login.
+ */
+class StoreHazardReportRequest extends IdempotentStoreRequest
 {
-    public function authorize(): bool
+    protected function modelClass(): string
     {
-        return Gate::allows('create', HazardReport::class);
+        return HazardReport::class;
     }
 
-    /**
-     * Pelapor, departemen, status, waktu lapor, verifier SENGAJA tidak ada di sini:
-     * semuanya ditentukan server dari akun login.
-     */
-    public function rules(): array
+    protected function fieldRules(): array
     {
         return [
-            'client_request_id' => ['required', 'uuid'],
             'title' => ['required', 'string', 'max:200'],
             'category_id' => ['required', 'integer', Rule::exists('kategori_temuan', 'id')->where('is_active', true)],
             'work_area_id' => [
@@ -38,7 +35,7 @@ class StoreHazardReportRequest extends FormRequest
         ];
     }
 
-    public function attributes(): array
+    protected function fieldLabels(): array
     {
         return [
             'title' => 'judul laporan',
@@ -50,19 +47,15 @@ class StoreHazardReportRequest extends FormRequest
             'risk_level' => 'tingkat risiko',
             'photos' => 'foto temuan',
             'photos.*' => 'foto temuan',
-            'client_request_id' => 'ID permintaan',
         ];
     }
 
-    public function messages(): array
+    protected function fieldMessages(): array
     {
         return [
-            'title.required' => 'Judul laporan wajib diisi.',
             'category_id.required' => 'Kategori wajib dipilih.',
             'category_id.exists' => 'Kategori tidak valid.',
             'work_area_id.exists' => 'Area kerja tidak valid.',
-            'location.required' => 'Lokasi wajib diisi.',
-            'description.required' => 'Deskripsi temuan wajib diisi.',
             'description.min' => 'Deskripsi temuan minimal 10 karakter.',
             'risk_level.required' => 'Tingkat risiko wajib dipilih.',
             'risk_level.in' => 'Tingkat risiko tidak valid.',

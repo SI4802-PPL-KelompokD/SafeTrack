@@ -2,37 +2,20 @@
 
 namespace App\Observers;
 
-use App\Jobs\CalculateSapForUserJob;
 use App\Models\DailyInspection;
+use Illuminate\Database\Eloquent\Model;
 
-/**
- * UC-25: Trigger perhitungan SAP otomatis saat Inspeksi Harian
- * dibuat atau di-review (include UC-16 Mengisi Inspeksi Harian).
- */
-class DailyInspectionObserver
+/** @extends SapActivityObserver<DailyInspection> */
+class DailyInspectionObserver extends SapActivityObserver
 {
-    public function created(DailyInspection $inspection): void
-    {
-        if ($this->isValidForSap($inspection)) {
-            CalculateSapForUserJob::dispatch(
-                $inspection->inspector_id,
-                'auto_inspection',
-            );
-        }
-    }
+    protected const SAP_FIELDS = ['inspector_id', 'inspection_date', 'reviewed_at', 'status'];
 
-    public function updated(DailyInspection $inspection): void
-    {
-        if ($inspection->wasChanged('status') && $this->isValidForSap($inspection)) {
-            CalculateSapForUserJob::dispatch(
-                $inspection->inspector_id,
-                'auto_inspection',
-            );
-        }
-    }
+    protected const TRIGGER = 'auto_inspection';
 
-    private function isValidForSap(DailyInspection $inspection): bool
+    protected function recipients(Model $source): array
     {
-        return in_array($inspection->status, ['submitted', 'reviewed', 'closed'], true);
+        return in_array($source->status, DailyInspection::SAP_STATUSES, true)
+            ? [$source->inspector_id => $source->inspection_date]
+            : [];
     }
 }

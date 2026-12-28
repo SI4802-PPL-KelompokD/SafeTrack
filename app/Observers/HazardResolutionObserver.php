@@ -2,34 +2,20 @@
 
 namespace App\Observers;
 
-use App\Jobs\CalculateSapForUserJob;
 use App\Models\HazardResolution;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Database\Eloquent\Model;
 
-/**
- * UC-25: Trigger perhitungan SAP otomatis saat penyelesaian laporan bahaya diterima.
- */
-class HazardResolutionObserver
+/** @extends SapActivityObserver<HazardResolution> */
+class HazardResolutionObserver extends SapActivityObserver
 {
-    public function created(HazardResolution $resolution): void
-    {
-        if ($resolution->status === HazardResolution::STATUS_ACCEPTED) {
-            $this->dispatchCalculation($resolution);
-        }
-    }
+    protected const SAP_FIELDS = ['submitted_by', 'submitted_at', 'reviewed_at', 'status'];
 
-    public function updated(HazardResolution $resolution): void
-    {
-        if ($resolution->wasChanged('status') && $resolution->status === HazardResolution::STATUS_ACCEPTED) {
-            $this->dispatchCalculation($resolution);
-        }
-    }
+    protected const TRIGGER = 'auto_resolution';
 
-    private function dispatchCalculation(HazardResolution $resolution): void
+    protected function recipients(Model $source): array
     {
-        $submitterId = $resolution->submitted_by;
-        $period = ($resolution->submitted_at ?? $resolution->created_at)->format('Y-m-01');
-
-        DB::afterCommit(fn () => CalculateSapForUserJob::dispatch($submitterId, 'auto_resolution', $period));
+        return $source->status === HazardResolution::STATUS_ACCEPTED
+            ? [$source->submitted_by => $source->submitted_at ?? $source->created_at]
+            : [];
     }
 }

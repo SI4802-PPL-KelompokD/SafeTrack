@@ -12,7 +12,7 @@ use Illuminate\Support\Carbon;
 use Tests\TestCase;
 
 /**
- * PBI-22 — Verifikasi dan kelola (arsip / pulihkan) Safety Talk, termasuk dampaknya ke SAP.
+ * PBI-21 — Verifikasi dan kelola (arsip / pulihkan) Safety Talk, termasuk dampaknya ke SAP.
  */
 class SafetyTalkManagementTest extends TestCase
 {
@@ -79,11 +79,11 @@ class SafetyTalkManagementTest extends TestCase
         $this->actingAs($this->alice);
 
         $this->post(route('safety-talks.verify', $pending), [])
-            ->assertRedirect(route('dashboard'))->assertSessionHas('error');
+            ->assertForbidden();
         $this->delete(route('safety-talks.archive', $pending), ['reason' => 'Coba arsipkan sendiri'])
-            ->assertRedirect(route('dashboard'))->assertSessionHas('error');
+            ->assertForbidden();
         $this->post(route('safety-talks.restore', $archived))
-            ->assertRedirect(route('dashboard'))->assertSessionHas('error');
+            ->assertForbidden();
 
         $this->assertTrue($pending->fresh()->isPending());
         $this->assertNotNull(SafetyTalk::onlyTrashed()->find($archived->id));

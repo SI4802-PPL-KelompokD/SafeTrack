@@ -5,7 +5,7 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * PBI-21 / PBI-22 — Safety Talk sebagai kegiatan yang dicatat karyawan lalu diverifikasi HSE.
+ * PBI-20 / PBI-21 — Safety Talk sebagai kegiatan yang dicatat karyawan lalu diverifikasi HSE.
  *
  * Tabel `safety_talk` (hasil rename ERD) sudah punya: created_by, department_id, topic, content,
  * held_at, status (draft/published/archived), published_at, verified_by, verified_at.

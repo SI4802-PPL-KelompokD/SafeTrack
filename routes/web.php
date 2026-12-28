@@ -126,7 +126,7 @@ Route::middleware(['auth', 'active', 'can:access-application'])->group(function 
     Route::get('/laporan-bahaya/{hazardReport}/bukti/{photo}', [HazardPhotoController::class, 'resolution'])
         ->withTrashed()->name('hazards.resolution-photos.show');
 
-    // ---- PBI-21: Pencatatan Safety Talk (route statis SEBELUM {safetyTalk}) ----
+    // ---- PBI-20: Pencatatan Safety Talk (route statis SEBELUM {safetyTalk}) ----
     Route::get('/safety-talk', [SafetyTalkController::class, 'index'])->name('safety-talks.index');
     Route::get('/safety-talk/create', [SafetyTalkController::class, 'create'])->name('safety-talks.create');
     Route::post('/safety-talk', [SafetyTalkController::class, 'store'])->name('safety-talks.store');
@@ -135,7 +135,7 @@ Route::middleware(['auth', 'active', 'can:access-application'])->group(function 
 
     // Admin & Super Admin Only Routes
     Route::middleware('admin')->group(function () {
-        // ---- PBI-22: Verifikasi dan Kelola Safety Talk ----
+        // ---- PBI-21: Verifikasi dan Kelola Safety Talk ----
         Route::post('/safety-talk/{safetyTalk}/verifikasi', [SafetyTalkManagementController::class, 'verify'])
             ->name('safety-talks.verify');
         Route::delete('/safety-talk/{safetyTalk}', [SafetyTalkManagementController::class, 'archive'])

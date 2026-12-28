@@ -103,7 +103,7 @@
                 <p style="font-size:12px;color:#64748b;">
                     Foto kondisi awal:
                     @forelse($photosByAnswer->get($answer->id, collect()) as $photo)
-                        <a class="text-link" href="{{ route('daily-inspections.photos.show', [$inspection, $photo->id]) }}" target="_blank">{{ $photo->original_name }}</a>
+                        <a class="text-link" href="{{ route('daily-inspections.photos.show', [$inspection, $photo->id]) }}" target="_blank" title="Klik untuk memperbesar" style="display:block;width:fit-content;max-width:100%;margin-top:6px;"><img src="{{ route('daily-inspections.photos.show', [$inspection, $photo->id]) }}" alt="Foto kondisi awal temuan" loading="lazy" style="display:block;max-width:min(240px,100%);max-height:180px;margin-bottom:4px;border:1px solid #e2e8f0;border-radius:8px;">{{ $photo->original_name }}</a>
                     @empty
                         -
                     @endforelse
@@ -115,7 +115,7 @@
                         <p style="font-size:12px;">
                             Bukti:
                             @foreach($resolutionPhotosByFinding->get($finding->id, collect()) as $photo)
-                                <a class="text-link" href="{{ route('daily-inspections.findings.photos.show', [$inspection, $finding, $photo->id]) }}" target="_blank">{{ $photo->original_name }}</a>
+                                <a class="text-link" href="{{ route('daily-inspections.findings.photos.show', [$inspection, $finding, $photo->id]) }}" target="_blank" title="Klik untuk memperbesar" style="display:block;width:fit-content;max-width:100%;margin-top:6px;"><img src="{{ route('daily-inspections.findings.photos.show', [$inspection, $finding, $photo->id]) }}" alt="Foto bukti perbaikan" loading="lazy" style="display:block;max-width:min(240px,100%);max-height:180px;margin-bottom:4px;border:1px solid #e2e8f0;border-radius:8px;">{{ $photo->original_name }}</a>
                             @endforeach
                             @if($finding->closed_at) · Diselesaikan {{ $finding->closed_at->translatedFormat('d M Y H:i') }} @endif
                         </p>

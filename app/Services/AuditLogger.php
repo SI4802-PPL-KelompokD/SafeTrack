@@ -23,7 +23,20 @@ class AuditLogger
     public function log(?User $actor, string $action, Model $entity, ?array $before = null, ?array $after = null): void
     {
         try {
-            $this->insert($actor, $action, $entity, $before, $after);
+            $connection = $entity instanceof HazardReport ? $entity->getConnection() : DB::connection();
+
+            $connection->table('audit_logs')->insert([
+                'actor_id' => $actor?->id,
+                'action' => Str::limit($action, 60, ''),
+                'entity_type' => Str::snake(class_basename($entity)),
+                'entity_id' => $entity->getKey(),
+                'before_values' => $before === null ? null : json_encode($before, JSON_UNESCAPED_UNICODE),
+                'after_values' => $after === null ? null : json_encode($after, JSON_UNESCAPED_UNICODE),
+                'ip_address' => request()?->ip(),
+                'user_agent' => request()?->userAgent(),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
         } catch (Throwable $exception) {
             if ($entity instanceof HazardReport) {
                 throw new HazardAuditWriteException('Pencatatan audit laporan bahaya gagal.', previous: $exception);
@@ -31,27 +44,5 @@ class AuditLogger
 
             throw $exception;
         }
-    }
-
-    /**
-     * @param  array<string, mixed>|null  $before
-     * @param  array<string, mixed>|null  $after
-     */
-    private function insert(?User $actor, string $action, Model $entity, ?array $before, ?array $after): void
-    {
-        $connection = $entity instanceof HazardReport ? $entity->getConnection() : DB::connection();
-
-        $connection->table('audit_logs')->insert([
-            'actor_id' => $actor?->id,
-            'action' => Str::limit($action, 60, ''),
-            'entity_type' => Str::snake(class_basename($entity)),
-            'entity_id' => $entity->getKey(),
-            'before_values' => $before === null ? null : json_encode($before, JSON_UNESCAPED_UNICODE),
-            'after_values' => $after === null ? null : json_encode($after, JSON_UNESCAPED_UNICODE),
-            'ip_address' => request()?->ip(),
-            'user_agent' => request()?->userAgent(),
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
     }
 }

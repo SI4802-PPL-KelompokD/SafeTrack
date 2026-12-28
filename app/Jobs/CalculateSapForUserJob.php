@@ -5,10 +5,12 @@ namespace App\Jobs;
 use App\Models\SapCalculationLog;
 use App\Models\User;
 use App\Services\SapCalculationService;
-use Carbon\Carbon;
+use App\Support\IdFormat;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
-use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\DB;
+use Throwable;
 
 class CalculateSapForUserJob implements ShouldQueue
 {
@@ -27,39 +29,45 @@ class CalculateSapForUserJob implements ShouldQueue
         public ?string $period = null,
     ) {}
 
+    public function enqueue(): void
+    {
+        try {
+            Bus::dispatch($this);
+        } catch (Throwable $exception) {
+            SapCalculationLog::recordFailure($this->logContext(), $exception);
+        }
+    }
+
     public function handle(SapCalculationService $sapService): void
     {
-        $user = User::find($this->userId);
-
-        if (! $user || ! $user->is_active || ! $user->department_id) {
-            return;
-        }
-
-        $periodCarbon = $this->period
-            ? Carbon::parse($this->period)->startOfMonth()
-            : Carbon::now()->startOfMonth();
+        $context = $this->logContext();
 
         try {
-            $sapService->calculateForUser($user, $periodCarbon);
+            DB::transaction(function () use ($sapService, $context): void {
+                $user = User::query()->lockForUpdate()->find($this->userId);
+                if (! $user || $user->role !== 'employee' || ! $user->is_active || ! $user->department_id) {
+                    return;
+                }
 
-            SapCalculationLog::create([
-                'trigger_type' => $this->triggerType,
-                'user_id' => $user->id,
-                'period' => $periodCarbon->format('Y-m-01'),
-                'status' => 'success',
-                'processed_count' => 1,
-            ]);
-        } catch (\Throwable $e) {
-            // Alur Alternatif A1: Catat kegagalan, aksi sumber tetap berhasil
-            Log::error("UC-25: Gagal menghitung SAP otomatis untuk user #{$user->id}: ".$e->getMessage());
+                $sapService->calculateForUser($user, $context['period']);
 
-            SapCalculationLog::create([
-                'trigger_type' => $this->triggerType,
-                'user_id' => $user->id,
-                'period' => $periodCarbon->format('Y-m-01'),
-                'status' => 'failed',
-                'error_message' => mb_substr($e->getMessage(), 0, 1000),
-            ]);
+                SapCalculationLog::create($context + [
+                    'status' => 'success',
+                    'processed_count' => 1,
+                ]);
+            });
+        } catch (Throwable $exception) {
+            SapCalculationLog::recordFailure($context, $exception);
         }
+    }
+
+    /** @return array{trigger_type: string, user_id: int, period: string} */
+    private function logContext(): array
+    {
+        return [
+            'trigger_type' => $this->triggerType,
+            'user_id' => $this->userId,
+            'period' => $this->period ?? now(IdFormat::TZ)->format('Y-m-01'),
+        ];
     }
 }

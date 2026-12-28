@@ -219,8 +219,13 @@
         cursor: pointer;
         transition: background 0.15s ease;
     }
-    .exp-btn-download:hover {
+    .exp-btn-download:hover:not(:disabled) {
         background: #1a3b63;
+    }
+    .exp-btn-download:disabled {
+        background: #94a3b8;
+        cursor: not-allowed;
+        opacity: 0.78;
     }
     .exp-btn-reset {
         display: inline-flex;
@@ -329,11 +334,25 @@
         </div>
     </div>
 
-    {{-- Alur Alternatif 4': Pemberitahuan Data Kosong --}}
-    @if (session('export_empty'))
+    @php
+        $hasFilterError = $errors->any() || ! empty($dateError);
+        $isEmptyResult = ! $hasFilterError && $matchingCount === 0;
+        $cannotExport = $hasFilterError || $matchingCount === 0;
+    @endphp
+
+    {{-- Validasi Input Filter (Format Filter Salah / Tanggal Terbalik) --}}
+    @if ($hasFilterError)
+        <div class="exp-alert danger" role="alert" data-export-validation-error>
+            <strong>Peringatan: Format Filter Tidak Valid</strong>
+            <span>{{ $dateError ?? $errors->first() }} Perbaiki filter terlebih dahulu sebelum mengunduh file Excel (.xlsx).</span>
+        </div>
+    @endif
+
+    {{-- Alur Alternatif 4': Pemberitahuan Data Kosong (0 Baris) --}}
+    @if (session('export_empty') || $isEmptyResult)
         <div class="exp-alert warning" role="alert" data-export-empty>
-            <strong>Tidak Ada Data Sesuai Filter</strong>
-            <span>{{ session('export_empty') }}</span>
+            <strong>Peringatan: Tidak Ada Data Sesuai Filter (0 Baris)</strong>
+            <span>{{ session('export_empty') ?? 'Tidak ada data yang sesuai dengan filter yang dipilih (0 baris). File Excel (.xlsx) tidak dapat diekspor.' }}</span>
         </div>
     @endif
 
@@ -342,14 +361,6 @@
         <div class="exp-alert danger" role="alert" data-export-error>
             <strong>Gagal Membuat File Excel</strong>
             <span>{{ session('export_error') }}</span>
-        </div>
-    @endif
-
-    {{-- Validasi Input Filter --}}
-    @if ($errors->any() || $dateError)
-        <div class="exp-alert danger" role="alert" data-export-validation-error>
-            <strong>Filter Tidak Valid</strong>
-            <span>{{ $dateError ?? $errors->first() }}</span>
         </div>
     @endif
 
@@ -429,7 +440,14 @@
                                 Reset filter
                             </a>
                         @endif
-                        <button type="submit" id="btnExportXlsx" class="exp-btn-download">
+                        <button type="submit"
+                                id="btnExportXlsx"
+                                class="exp-btn-download"
+                                @disabled($cannotExport)
+                                aria-disabled="{{ $cannotExport ? 'true' : 'false' }}"
+                                @if ($cannotExport)
+                                    title="Ekspor tidak dapat dilakukan karena format filter tidak valid atau data berjumlah 0 baris."
+                                @endif>
                             Unduh Excel &middot; <span data-matching-count>{{ $matchingCount }}</span> baris
                         </button>
                     </div>

@@ -8,6 +8,7 @@ use App\Models\HazardReport;
 use App\Models\HazardStatusHistory;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -17,6 +18,67 @@ use Tests\TestCase;
 class Pbi14HazardStatusTest extends TestCase
 {
     use DatabaseTransactions;
+
+    public function test_admin_can_verify_pending_hazard_from_report_detail(): void
+    {
+        $this->freezeSecond();
+        $admin = User::factory()->create(['role' => 'admin']);
+        $report = HazardReport::factory()->pending()->create();
+        $detailUrl = route('hazards.show', $report);
+
+        $this->actingAs($admin)->get($detailUrl)
+            ->assertOk()->assertSeeText('Menunggu Verifikasi')->assertSeeText('Verifikasi Laporan');
+        $this->get(route('hazards.show', [$report, 'ubah-status' => 1]))
+            ->assertOk()->assertSeeHtml('value="open"')->assertDontSeeHtml('value="in_progress"')->assertDontSeeHtml('value="closed"');
+        $this->assertNull($report->refresh()->assigned_admin_id);
+
+        $this->patch(route('hazards.status.update', $report), ['status' => 'open'])->assertRedirect($detailUrl);
+
+        $this->assertDatabaseHas('hazard_reports', [
+            'id' => $report->id,
+            'status' => 'open',
+            'verified_by' => $admin->id,
+            'verified_at' => now()->toDateTimeString(),
+            'assigned_admin_id' => $admin->id,
+        ]);
+        $this->assertDatabaseHas('hazard_history_status', [
+            'hazard_report_id' => $report->id,
+            'from_status' => 'pending_verification',
+            'to_status' => 'open',
+            'actor_id' => $admin->id,
+        ]);
+        $this->get($detailUrl)->assertOk()->assertSeeText('Ubah Status')->assertSeeText('Menunggu Verifikasi → Open');
+    }
+
+    public function test_employee_cannot_verify_own_pending_hazard(): void
+    {
+        $report = HazardReport::factory()->pending()->create();
+
+        $this->actingAs($report->reporter)->get(route('hazards.show', $report))
+            ->assertOk()->assertDontSeeText('Verifikasi Laporan');
+        $this->patchJson(route('hazards.status.update', $report), ['status' => 'open'])->assertForbidden();
+
+        $this->assertSame('pending_verification', $report->refresh()->status);
+        $this->assertNull($report->verified_at);
+        $this->assertNull($report->assigned_admin_id);
+        $this->assertDatabaseMissing('hazard_history_status', ['hazard_report_id' => $report->id]);
+    }
+
+    #[TestWith(['in_progress'])]
+    #[TestWith(['closed'])]
+    public function test_admin_cannot_skip_initial_verification_of_pending_hazard(string $status): void
+    {
+        $admin = User::factory()->create(['role' => 'admin']);
+        $report = HazardReport::factory()->pending()->create();
+
+        $this->actingAs($admin)->patchJson(route('hazards.status.update', $report), ['status' => $status])
+            ->assertUnprocessable()->assertJsonPath('errors.status.0', 'Perubahan status ini tidak diizinkan.');
+
+        $this->assertSame('pending_verification', $report->refresh()->status);
+        $this->assertNull($report->verified_at);
+        $this->assertNull($report->assigned_admin_id);
+        $this->assertDatabaseMissing('hazard_history_status', ['hazard_report_id' => $report->id]);
+    }
 
     public function test_ts14_01_tc14_01_admin_sees_current_status_and_available_action(): void
     {
@@ -126,10 +188,14 @@ class Pbi14HazardStatusTest extends TestCase
         $this->assertSame($report->id, $events[0]->reportId);
         $this->assertSame($report->reporter_id, $events[0]->reporterId);
         $this->assertSame($history->id, $events[0]->historyId);
-        $this->assertDatabaseHas('audit_logs', [
-            'entity_type' => 'hazard_report', 'entity_id' => $report->id,
-            'actor_id' => $admin->id, 'action' => 'update_status',
-        ]);
+        $audit = DB::table('audit_logs')->where('entity_type', 'hazard_report')
+            ->where('entity_id', $report->id)
+            ->where('action', '!=', 'claim')
+            ->sole();
+        $this->assertSame('ubah', $audit->action);
+        $this->assertSame($admin->id, $audit->actor_id);
+        $this->assertSame(['status' => 'open'], json_decode($audit->before_values, true, flags: JSON_THROW_ON_ERROR));
+        $this->assertSame(['status' => 'in_progress'], json_decode($audit->after_values, true, flags: JSON_THROW_ON_ERROR));
     }
 
     public function test_ts14_06_tc14_14_notification_delivery_through_pbi26(): void
@@ -174,7 +240,7 @@ class Pbi14HazardStatusTest extends TestCase
             'created_at' => now()->toDateTimeString(),
         ]);
         $this->assertDatabaseHas('audit_logs', [
-            'entity_type' => 'hazard_report', 'entity_id' => $report->id, 'action' => 'update_status', 'actor_id' => $admin->id,
+            'entity_type' => 'hazard_report', 'entity_id' => $report->id, 'action' => 'ubah', 'actor_id' => $admin->id,
         ]);
         Event::assertDispatched(HazardStatusUpdated::class, fn (HazardStatusUpdated $event): bool => $event->reportId === $report->id
             && $event->reporterId === $report->reporter_id);
@@ -190,7 +256,10 @@ class Pbi14HazardStatusTest extends TestCase
     public function test_ts14_03_tc14_05_other_admin_can_read_but_cannot_update_claimed_report(): void
     {
         $department = Department::create(['code' => 'HSE-PBI14', 'name' => 'HSE PBI-14', 'is_hse' => true]);
-        [$owner, $otherAdmin] = User::factory()->count(2)->for($department)->create(['role' => 'admin']);
+        [$owner, $otherAdmin] = User::factory()->count(2)->create([
+            'department_id' => $department->id,
+            'role' => 'admin',
+        ]);
         $report = HazardReport::factory()->open()->create(['assigned_admin_id' => $owner->id]);
         $unassignedReport = HazardReport::factory()->open()->create();
 

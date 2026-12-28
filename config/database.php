@@ -55,7 +55,8 @@ return [
             'unix_socket' => env('DB_SOCKET', ''),
             'charset' => env('DB_CHARSET', 'utf8mb4'),
             'collation' => env('DB_COLLATION', 'utf8mb4_unicode_ci'),
-            'prefix' => '',
+            'prefix' => env('APP_ENV') === 'testing' && env('DB_DATABASE') === 'safetrack_dusk'
+                ? env('XAMPP_TEST_TABLE_PREFIX', '') : '',
             'prefix_indexes' => true,
             'strict' => true,
             'engine' => null,

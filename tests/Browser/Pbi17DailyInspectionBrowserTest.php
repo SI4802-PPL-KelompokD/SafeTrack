@@ -111,13 +111,13 @@ class Pbi17DailyInspectionBrowserTest extends DuskTestCase
     private function fillInitialData(Browser $browser): void
     {
         $this->slow($browser)
-            ->select('work_area_id', (string) $this->area()->id);
+            ->select('#inspWorkArea', (string) $this->area()->id);
 
         $this->slow($browser)
-            ->select('shift_id', (string) \App\Models\Shift::where('code', 'PAGI')->firstOrFail()->id);
+            ->select('#inspShift', (string) \App\Models\Shift::where('code', 'PAGI')->firstOrFail()->id);
 
         $this->slow($browser)
-            ->select('pic_department_id', (string) $this->department()->id);
+            ->select('#inspDepartment', (string) $this->department()->id);
 
         $this->slow($browser)
             ->press('Lanjut ke checklist')
@@ -235,7 +235,7 @@ class Pbi17DailyInspectionBrowserTest extends DuskTestCase
     private function clearField(Browser $browser, string $field): void
     {
         $browser->script(
-            "const input = document.querySelector('[name=\"{$field}\"]');"
+            "const input = document.querySelector('#inspectionForm [name=\"{$field}\"]');"
             ."if (input) { input.value = ''; input.dispatchEvent(new Event('change', { bubbles: true })); }"
         );
 
@@ -245,7 +245,7 @@ class Pbi17DailyInspectionBrowserTest extends DuskTestCase
     private function selectUnregisteredOption(Browser $browser, string $field): void
     {
         $browser->script(
-            "const s = document.querySelector('select[name=\"{$field}\"]');"
+            "const s = document.querySelector('#inspectionForm select[name=\"{$field}\"]');"
             ."const o = document.createElement('option');"
             ."o.value = '99999'; o.text = 'ID 99999 (tidak terdaftar)';"
             ."s.appendChild(o); s.value = '99999';"
@@ -421,13 +421,149 @@ class Pbi17DailyInspectionBrowserTest extends DuskTestCase
     }
 
     /**
-     * TC-06: Notifikasi ke PIC menunggu implementasi PBI-26.
+     * TC-06: Notifikasi temuan dikirim ke PIC setelah admin mereview inspeksi.
      */
-    public function test_tc06_notifikasi_ke_pic(): void
+    public function test_tc06_notifikasi_temuan_terkirim_ke_pic_setelah_review(): void
     {
-        $this->markTestSkipped(
-            'Notifikasi ke PIC menunggu implementasi PBI-26.'
-        );
+        $hse = User::where('username', 'hse')->firstOrFail();
+        $admin = User::where('username', 'admin')->firstOrFail();
+
+        $this->assertSame($this->department()->id, $hse->department_id);
+
+        $notificationQuery = DB::table('notifications')
+            ->where('notifiable_type', $hse->getMorphClass())
+            ->where('notifiable_id', $hse->id)
+            ->whereJsonContains('data->title', 'Tindak lanjut temuan inspeksi')
+            ->whereJsonContains(
+                'data->message',
+                'Temuan inspeksi perlu ditindaklanjuti: Jalur evakuasi tertutup palet'
+            );
+
+        $this->browse(function (Browser $browser) use (
+            $admin,
+            $hse,
+            $notificationQuery
+        ): void {
+            // Karyawan membuat inspeksi dengan satu jawaban Tidak.
+            $this->openForm($browser);
+            $this->fillInitialData($browser);
+            $this->answerAllYes($browser);
+            $this->answerFirstNo($browser);
+
+            $browser->script(<<<'JS'
+                const description = document.querySelector('[name="answers[0][description]"]');
+
+                if (description) {
+                    description.value = 'Jalur evakuasi tertutup palet';
+                    description.dispatchEvent(new Event('input', { bubbles: true }));
+                    description.dispatchEvent(new Event('change', { bubbles: true }));
+                }
+            JS);
+
+            $this->slow($browser)->attach(
+                'input[name="answers[0][photo]"]',
+                $this->photoPath
+            );
+
+            $this->continueToConfirmation($browser);
+            $this->submitAndWaitSuccess($browser);
+
+            $inspection = DailyInspection::latest('id')->firstOrFail();
+
+            // Pastikan notifikasi belum dikirim sebelum review.
+            $this->assertFalse((clone $notificationQuery)->exists());
+
+            // Logout dari akun karyawan.
+            $browser->script(<<<'JS'
+                const token =
+                    document.querySelector('meta[name="csrf-token"]')?.content ||
+                    document.querySelector('input[name="_token"]')?.value ||
+                    '';
+
+                const form = document.createElement('form');
+                form.method = 'POST';
+                form.action = '/logout';
+
+                const input = document.createElement('input');
+                input.type = 'hidden';
+                input.name = '_token';
+                input.value = token;
+
+                form.appendChild(input);
+                document.body.appendChild(form);
+                form.submit();
+            JS);
+
+            $this->slow($browser)->waitForLocation('/login');
+
+            // Login sebagai admin.
+            $browser->visit('/login');
+            $this->slow($browser)->type('login', 'admin');
+            $this->slow($browser)->type('password', self::PASSWORD);
+            $this->slow($browser)
+                ->click('#btnSubmitLogin')
+                ->waitForLocation('/dashboard');
+
+            // Admin membuka detail inspeksi dan melakukan review.
+            $browser->visit(route('daily-inspections.show', $inspection))
+                ->waitFor('#open-review');
+
+            $this->slow($browser)->click('#open-review');
+            $this->slow($browser)->select(
+                '#review-department',
+                (string) $this->department()->id
+            );
+            $this->slow($browser)->type(
+                '#review-notes',
+                'Segera bersihkan jalur evakuasi'
+            );
+            $this->slow($browser)->click('#review-submit')
+                ->waitForText('Review inspeksi berhasil disimpan');
+
+            // Logout dari akun admin.
+            $browser->script(<<<'JS'
+                const token =
+                    document.querySelector('meta[name="csrf-token"]')?.content ||
+                    document.querySelector('input[name="_token"]')?.value ||
+                    '';
+
+                const form = document.createElement('form');
+                form.method = 'POST';
+                form.action = '/logout';
+
+                const input = document.createElement('input');
+                input.type = 'hidden';
+                input.name = '_token';
+                input.value = token;
+
+                form.appendChild(input);
+                document.body.appendChild(form);
+                form.submit();
+            JS);
+
+            $this->slow($browser)->waitForLocation('/login');
+
+            // Login sebagai karyawan departemen HSE.
+            $browser->visit('/login');
+            $this->slow($browser)->type('login', 'hse');
+            $this->slow($browser)->type('password', self::PASSWORD);
+            $this->slow($browser)
+                ->click('#btnSubmitLogin')
+                ->waitForLocation('/dashboard');
+
+            // Notifikasi temuan sudah diterima oleh HSE setelah review.
+            $browser->visit('/notifikasi')
+                ->waitForText('Tindak lanjut temuan inspeksi')
+                ->assertSee('Tindak lanjut temuan inspeksi')
+                ->assertSee(
+                    'Temuan inspeksi perlu ditindaklanjuti: Jalur evakuasi tertutup palet'
+                );
+
+            $this->evidence($this->slow($browser));
+        });
+
+        // Pastikan notifikasi benar-benar tersimpan di database.
+        $this->assertTrue($notificationQuery->exists());
     }
 
     /**
@@ -488,13 +624,13 @@ class Pbi17DailyInspectionBrowserTest extends DuskTestCase
 
             // Isi dropdown lain terlebih dahulu.
             $this->slow($browser)
-                ->select('work_area_id', (string) $this->area()->id);
+                ->select('#inspWorkArea', (string) $this->area()->id);
 
             $this->slow($browser)
-                ->select('shift_id', (string) \App\Models\Shift::where('code', 'PAGI')->firstOrFail()->id);
+                ->select('#inspShift', (string) \App\Models\Shift::where('code', 'PAGI')->firstOrFail()->id);
 
             $this->slow($browser)
-                ->select('pic_department_id', (string) $this->department()->id);
+                ->select('#inspDepartment', (string) $this->department()->id);
 
             $this->clearField($browser, $field);
             $this->disableBrowserValidation($browser);

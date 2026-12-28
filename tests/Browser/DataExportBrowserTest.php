@@ -231,7 +231,7 @@ class DataExportBrowserTest extends DuskTestCase
     }
 
     /**
-     * TC-07 (Alur Alternatif 4'): Filter tidak menghasilkan data -> pemberitahuan tampil & file tidak dibuat.
+     * TC-07 (Alur Alternatif 4'): Filter menghasilkan 0 data -> warning tampil, tombol ekspor nonaktif & file tidak dibuat.
      */
     public function test_case_07_empty_filter_result_shows_notice_without_file(): void
     {
@@ -243,10 +243,9 @@ class DataExportBrowserTest extends DuskTestCase
             $browser->visit('/admin/exports?data_type=hazard_reports&start_date=2099-01-01&end_date=2099-01-31')
                 ->waitFor('[data-matching-count]', 10)
                 ->assertSeeIn('[data-matching-count]', '0')
-                ->pause(self::SLOW_MO_SUBMIT_MS)
-                ->click('#btnExportXlsx')
                 ->waitFor('[data-export-empty]', 10)
-                ->assertSee('Tidak Ada Data Sesuai Filter');
+                ->assertSee('Peringatan: Tidak Ada Data Sesuai Filter (0 Baris)')
+                ->assertDisabled('#btnExportXlsx');
 
             $afterAuditCount = DB::table('audit_logs')->where('action', 'export_excel')->count();
             $this->assertSame($beforeAuditCount, $afterAuditCount, 'File tidak boleh dibuat saat data kosong.');
@@ -256,20 +255,22 @@ class DataExportBrowserTest extends DuskTestCase
     }
 
     /**
-     * TC-08: Rentang tanggal akhir sebelum tanggal mulai ditolak dengan pesan validasi.
+     * TC-08: Rentang tanggal akhir sebelum tanggal mulai -> warning tampil & tombol ekspor nonaktif.
      */
     public function test_case_08_invalid_date_range_rejected(): void
     {
-        $this->browse(function (Browser $browser) {
+        $beforeAuditCount = DB::table('audit_logs')->where('action', 'export_excel')->count();
+
+        $this->browse(function (Browser $browser) use ($beforeAuditCount) {
             $this->loginAs($browser, self::ADMIN_USER);
 
             $browser->visit('/admin/exports?data_type=hazard_reports&start_date=2026-12-20&end_date=2026-12-01')
                 ->waitFor('[data-export-validation-error]', 10)
                 ->assertSee('Tanggal akhir harus sama dengan atau setelah tanggal mulai.')
-                ->pause(self::SLOW_MO_SUBMIT_MS)
-                ->click('#btnExportXlsx')
-                ->waitFor('[data-export-validation-error]', 10)
-                ->assertSee('Tanggal akhir harus sama dengan atau setelah tanggal mulai.');
+                ->assertDisabled('#btnExportXlsx');
+
+            $afterAuditCount = DB::table('audit_logs')->where('action', 'export_excel')->count();
+            $this->assertSame($beforeAuditCount, $afterAuditCount, 'Ekspor tidak boleh dicatat saat filter tidak valid.');
 
             $this->finishTestCasePace($browser);
         });

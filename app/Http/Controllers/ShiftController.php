@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Department;
 use App\Models\Shift;
 use App\Models\WorkArea;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -79,11 +80,7 @@ class ShiftController extends Controller
 
         $validated['is_active'] = true;
 
-        $shift = Shift::create($validated);
-        $this->audit($request, 'shift.created', $shift, null, $shift->toArray());
-
-        return redirect()->route('shifts.index')
-            ->with('success', 'Shift kerja berhasil ditambahkan.');
+        return $this->persist($request, new Shift, $validated, 'shift.created', 'Shift kerja berhasil ditambahkan.');
     }
 
     public function update(Request $request, Shift $shift): RedirectResponse
@@ -95,7 +92,7 @@ class ShiftController extends Controller
         if ($code === '') {
             $code = $shift->code;
         }
-        $request->merge(['code' => $code]);
+        $request->merge(['code' => $code, '_shift_id' => $shift->id]);
 
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:50', Rule::unique('shift', 'name')->ignore($shift->id)],
@@ -119,22 +116,36 @@ class ShiftController extends Controller
                 ->withInput();
         }
 
-        $before = $shift->toArray();
-        $shift->update($validated);
-        $this->audit($request, 'shift.updated', $shift, $before, $shift->fresh()->toArray());
-
-        return redirect()->route('shifts.index')
-            ->with('success', 'Shift kerja berhasil diperbarui.');
+        return $this->persist($request, $shift, $validated, 'shift.updated', 'Shift kerja berhasil diperbarui.');
     }
 
     public function toggleStatus(Request $request, Shift $shift): RedirectResponse
     {
         $request->validate(['is_active' => ['required', 'boolean']]);
-        $before = $shift->toArray();
-        $shift->update(['is_active' => $request->boolean('is_active')]);
-        $this->audit($request, 'shift.status_changed', $shift, $before, $shift->fresh()->toArray());
 
-        return back()->with('success', 'Status shift kerja berhasil diperbarui.');
+        return $this->persist($request, $shift, ['is_active' => $request->boolean('is_active')],
+            'shift.status_changed', 'Status shift kerja berhasil diperbarui.');
+    }
+
+    /** @param array{name?:string,code?:string,starts_at?:string,ends_at?:string,is_active?:bool} $values */
+    private function persist(Request $request, Shift $shift, array $values, string $action, string $message): RedirectResponse
+    {
+        try {
+            DB::transaction(function () use ($request, $shift, $values, $action): void {
+                $record = $shift->exists ? Shift::lockForUpdate()->findOrFail($shift->id) : $shift;
+                $before = $record->exists ? $record->toArray() : null;
+                $record->fill($values)->save();
+                $this->audit($request, $action, $record, $before, $record->refresh()->toArray());
+            });
+        } catch (QueryException $exception) {
+            report($exception);
+
+            return back()->withErrors(['storage' => 'Gagal menyimpan data. Silakan coba lagi.'])->withInput();
+        }
+
+        $redirect = $action === 'shift.status_changed' ? back() : redirect()->route('shifts.index');
+
+        return $redirect->with('success', $message);
     }
 
     private function audit(Request $request, string $action, Shift $shift, ?array $before, array $after): void

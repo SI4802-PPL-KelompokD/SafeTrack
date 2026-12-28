@@ -216,22 +216,18 @@ class SapMonitoringTest extends TestCase
         $n4 = $this->makeUser('employee', $this->nonHseDept, 'Non HSE 4');
         $n5 = $this->makeUser('employee', $this->nonHseDept, 'Non HSE 5');
 
-        // Total kontribusi:
-        // N1 = 10, N2 = 7, N3 = 5, N4 = 1, N5 = 0.
-        $this->summary($n1, 5, 3, 2, false);
-        $this->summary($n2, 4, 2, 1, false);
-        $this->summary($n3, 3, 1, 1, false);
-        $this->summary($n4, 1, 0, 0, false);
+        $this->summary($n1, 5, 3, 2, false)->update(['total_points' => 10]);
+        $this->summary($n2, 4, 2, 1, false)->update(['total_points' => 7]);
+        $this->summary($n3, 3, 1, 1, false)->update(['total_points' => 5]);
+        $this->summary($n4, 0, 0, 0, false)->update(['resolution_count' => 1, 'total_points' => 12]);
         $this->summary($n5, 0, 0, 0, false);
 
         $response = $this->actingAs($admin)
             ->get('/sap?month=11&year=2026');
 
         $response->assertOk()
-            ->assertSee('Non HSE 1')
-            ->assertSee('Non HSE 2')
-            ->assertSee('Non HSE 3')
-            ->assertDontSee('Non HSE 4')
+            ->assertSeeInOrder(['Non HSE 4', 'Non HSE 1', 'Non HSE 2'])
+            ->assertDontSee('Non HSE 3')
             ->assertDontSee('Non HSE 5');
     }
 

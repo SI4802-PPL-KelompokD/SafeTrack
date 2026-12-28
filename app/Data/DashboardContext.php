@@ -8,35 +8,35 @@ use Carbon\Carbon;
 
 final readonly class DashboardContext
 {
-    public function __construct(
-        public User $user,
-        public string $roleType,
-        public bool $isAdmin,
-        public bool $isHseEmployee,
-        public Carbon $now,
-        public Carbon $startOfMonth,
-        public Carbon $endOfMonth,
-        public string $periodDate,
-        public string $periodLabel,
-    ) {}
+    public User $user;
+    public string $roleType;
+    public bool $isAdmin;
+    public bool $isHseEmployee;
+    public Carbon $now;
+    public Carbon $startOfMonth;
+    public Carbon $endOfMonth;
+    public string $periodDate;
+    public string $periodLabel;
 
-    public static function create(User $user, string $roleType, ?Carbon $now = null): self
+    public function __construct(User $user, string $roleType, ?Carbon $now = null)
     {
         $current = ($now ?? Carbon::now())->copy();
         $startOfMonth = $current->copy()->startOfMonth();
-        $endOfMonth = $current->copy()->endOfMonth();
 
-        return new self(
-            user: $user,
-            roleType: $roleType,
-            isAdmin: $roleType === DashboardService::ROLE_ADMIN,
-            isHseEmployee: $roleType === DashboardService::ROLE_HSE_EMPLOYEE,
-            now: $current,
-            startOfMonth: $startOfMonth,
-            endOfMonth: $endOfMonth,
-            periodDate: $startOfMonth->format('Y-m-01'),
-            periodLabel: self::formatIndonesian($current, 'F Y'),
-        );
+        $this->user = $user;
+        $this->roleType = $roleType;
+        $this->isAdmin = $roleType === DashboardService::ROLE_ADMIN;
+        $this->isHseEmployee = $roleType === DashboardService::ROLE_HSE_EMPLOYEE;
+        $this->now = $current;
+        $this->startOfMonth = $startOfMonth;
+        $this->endOfMonth = $current->copy()->endOfMonth();
+        $this->periodDate = $startOfMonth->format('Y-m-01');
+        $this->periodLabel = self::formatIndonesian($current, 'F Y');
+    }
+
+    public static function create(User $user, string $roleType, ?Carbon $now = null): self
+    {
+        return new self($user, $roleType, $now);
     }
 
     public static function formatIndonesian(Carbon $date, string $format): string

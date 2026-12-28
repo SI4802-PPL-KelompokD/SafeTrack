@@ -5,8 +5,9 @@ namespace App\Services\Exports;
 use App\Data\ExportFilter;
 use App\Models\SapMonthlySummary;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
 
-class SapSummaryExportStrategy implements ExportStrategyInterface
+class SapSummaryExportStrategy extends AbstractExportStrategy
 {
     public function key(): string
     {
@@ -32,16 +33,13 @@ class SapSummaryExportStrategy implements ExportStrategyInterface
         $query = SapMonthlySummary::query();
 
         if ($start = $filter->startCarbon()) {
-            $monthStart = $start->copy()->startOfMonth();
-            $query->whereDate('period', '>=', $monthStart->toDateString());
+            $query->whereDate('period', '>=', $start->copy()->startOfMonth()->toDateString());
         }
         if ($end = $filter->endCarbon()) {
-            $monthEnd = $end->copy()->startOfMonth();
-            $query->whereDate('period', '<=', $monthEnd->toDateString());
+            $query->whereDate('period', '<=', $end->copy()->startOfMonth()->toDateString());
         }
-        if ($filter->departmentId !== null) {
-            $query->where('department_id', $filter->departmentId);
-        }
+
+        $this->applyDepartment($query, 'department_id', $filter);
 
         if ($filter->status === 'target_met') {
             $query->where('target_met', true);
@@ -54,57 +52,53 @@ class SapSummaryExportStrategy implements ExportStrategyInterface
         return $query;
     }
 
-    public function buildDataset(ExportFilter $filter, string $timestamp): array
+    protected function sheetName(): string
     {
-        $records = $this->query($filter)
+        return 'Data SAP';
+    }
+
+    protected function headers(): array
+    {
+        return [
+            'No', 'Periode', 'Nama Karyawan', 'Departemen', 'Kategori Unit',
+            'Laporan Bahaya', 'Inspeksi Harian', 'Safety Talk', 'Resolusi Temuan',
+            'Total Poin SAP', 'Status Target HSE', 'Status Reward',
+        ];
+    }
+
+    protected function fetchRecords(ExportFilter $filter): Collection
+    {
+        return $this->query($filter)
             ->with(['user:id,name', 'department:id,name', 'eligibleReward:id,name'])
             ->orderByDesc('period')
             ->orderByDesc('total_points')
             ->get();
-
-        $rows = [];
-        foreach ($records as $index => $summary) {
-            $rows[] = $this->formatRow($index + 1, $summary);
-        }
-
-        return [
-            'sheet_name' => 'Data SAP',
-            'filename' => "safetrack_sap_summaries_{$timestamp}.xlsx",
-            'headers' => [
-                'No', 'Periode', 'Nama Karyawan', 'Departemen', 'Kategori Unit',
-                'Laporan Bahaya', 'Inspeksi Harian', 'Safety Talk', 'Resolusi Temuan',
-                'Total Poin SAP', 'Status Target HSE', 'Status Reward',
-            ],
-            'rows' => $rows,
-        ];
     }
 
-    /**
-     * @return array<int, mixed>
-     */
-    private function formatRow(int $number, SapMonthlySummary $summary): array
+    protected function formatRecord(int $number, mixed $record): array
     {
-        $targetStatus = match ($summary->target_met) {
+        /** @var SapMonthlySummary $record */
+        $targetStatus = match ($record->target_met) {
             true => 'Tercapai',
             false => 'Belum Tercapai',
             default => '-',
         };
 
-        $rewardStatus = $summary->reward_eligible
-            ? ($summary->eligibleReward?->name ?? 'Layak Reward')
+        $rewardStatus = $record->reward_eligible
+            ? ($record->eligibleReward?->name ?? 'Layak Reward')
             : 'Belum Layak';
 
         return [
             $number,
-            optional($summary->period)->format('Y-m') ?? '-',
-            $summary->user?->name ?? '-',
-            $summary->department?->name ?? '-',
-            $summary->is_hse_snapshot ? 'HSE' : 'Non-HSE',
-            (int) $summary->hazard_count,
-            (int) $summary->inspection_count,
-            (int) $summary->safety_talk_count,
-            (int) $summary->resolution_count,
-            (int) $summary->total_points,
+            optional($record->period)->format('Y-m') ?? '-',
+            $record->user?->name ?? '-',
+            $record->department?->name ?? '-',
+            $record->is_hse_snapshot ? 'HSE' : 'Non-HSE',
+            (int) $record->hazard_count,
+            (int) $record->inspection_count,
+            (int) $record->safety_talk_count,
+            (int) $record->resolution_count,
+            (int) $record->total_points,
             $targetStatus,
             $rewardStatus,
         ];
