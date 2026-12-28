@@ -13,8 +13,8 @@ return new class extends Migration
         });
 
         Schema::table('work_areas', function (Blueprint $table) {
-            $table->dropUnique('work_areas_department_id_name_unique');
-            $table->dropUnique('work_areas_code_unique');
+            $table->dropUnique(['department_id', 'name']);
+            $table->dropUnique(['code']);
             $table->dropColumn(['department_id', 'code']);
             $table->unique('name');
         });

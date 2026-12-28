@@ -425,23 +425,21 @@ class Pbi13HazardResolutionBrowserTest extends DuskTestCase
                 ->assertScript('Array.from(document.querySelectorAll(".hazard-badges .badge")).filter(badge => !badge.textContent.trim().startsWith("Risiko ")).length', 1);
 
             $rowLink = '@report-detail-'.$report->id;
-            $statusBadge = '.hazard-list tbody td:nth-last-child(3) .badge';
+            $statusBadge = '.data-table tbody td:nth-last-child(3) .badge';
             $browser->visitRoute('hazards.index')
                 ->waitFor($rowLink)
                 ->assertSeeIn($statusBadge, 'Menunggu Verifikasi');
 
-            $browser->click('.hazard-filter-toggle')
-                ->select('status', HazardReport::STATUS_PENDING)
-                ->click('.hazard-filter-actions button')
+            $browser->select('status', HazardReport::STATUS_PENDING)
+                ->click('form.toolbar button[type="submit"]')
                 ->waitFor($rowLink)
                 ->assertQueryStringHas('status', HazardReport::STATUS_PENDING)
                 ->assertSeeIn($statusBadge, 'Menunggu Verifikasi')
-                ->assertScript('document.querySelectorAll(".hazard-list tbody td:nth-last-child(3) .badge").length', 1);
+                ->assertScript('document.querySelectorAll(".data-table tbody td:nth-last-child(3) .badge").length', 1);
             $this->evidence($browser, 'filter-menunggu-verifikasi');
 
-            $browser->click('.hazard-filter-toggle')
-                ->select('status', HazardReport::STATUS_OPEN)
-                ->click('.hazard-filter-actions button')
+            $browser->select('status', HazardReport::STATUS_OPEN)
+                ->click('form.toolbar button[type="submit"]')
                 ->waitForText('Belum ada laporan')
                 ->assertQueryStringHas('status', HazardReport::STATUS_OPEN)
                 ->assertMissing($rowLink);

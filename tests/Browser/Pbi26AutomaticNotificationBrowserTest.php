@@ -214,13 +214,12 @@ class Pbi26AutomaticNotificationBrowserTest extends DuskTestCase
             ->type('title', $payload['title'])->type('location', $payload['location'])
             ->type('description', $payload['description'])->type('immediate_action', $payload['immediate_action'])
             ->select('category_id', (string) $payload['category_id'])
-            ->select('reporter_department_id', (string) $payload['reporter_department_id'])
-            ->select('repair_department_id', (string) $payload['repair_department_id'])
+            ->select('risk_level', $payload['risk_level'])
             ->attach('input[name="photos[]"]', $file);
         $browser->driver->executeScript('document.querySelector(\'input[name="client_request_id"]\').value = arguments[0];', [$payload['client_request_id']]);
-        $this->observe($browser)->press('Kirim Laporan');
+        $this->observe($browser)->press('#hazardSubmit');
         if ($successful) {
-            $browser->waitForText('Laporan bahaya berhasil dibuat.');
+            $browser->waitForText('Laporan terkirim dan menunggu verifikasi HSE.');
         }
     }
 

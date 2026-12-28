@@ -321,6 +321,34 @@ class Pbi13HazardResolutionTest extends TestCase
         $this->assertSame(HazardReport::STATUS_OPEN, $pendingReport->refresh()->status);
     }
 
+    #[TestWith(['hazards.index', 'employee', true, 'amber', 'Menunggu Verifikasi'])]
+    #[TestWith(['hazards.mine', 'employee', true, 'amber', 'Menunggu Verifikasi'])]
+    #[TestWith(['hazards.index', 'employee', false, 'teal', 'Open'])]
+    #[TestWith(['hazards.mine', 'employee', false, 'teal', 'Open'])]
+    #[TestWith(['hazards.index', 'admin', true, 'teal', 'Open'])]
+    #[TestWith(['hazards.mine', 'admin', true, 'teal', 'Open'])]
+    public function test_report_lists_display_pending_resolution_status_for_employees(
+        string $routeName,
+        string $role,
+        bool $hasPendingResolution,
+        string $badgeColor,
+        string $statusLabel,
+    ): void {
+        Storage::fake('local');
+        $viewer = User::factory()->create(['role' => $role]);
+        $report = HazardReport::factory()->open()->create(['reporter_id' => $viewer->id]);
+        if ($hasPendingResolution) {
+            $resolver = User::factory()->create(['role' => 'employee']);
+            $this->submit($resolver, $report, 'bukti.jpg');
+        }
+
+        $this->actingAs($viewer)->get(route($routeName))
+            ->assertOk()
+            ->assertSee('<span class="badge badge-'.$badgeColor.'">'.$statusLabel.'</span>', false);
+
+        $this->assertSame(HazardReport::STATUS_OPEN, $report->refresh()->status);
+    }
+
     private function assertSubmissionForbidden(User $employee, HazardReport $report, ?string $message = null): void
     {
         Storage::fake('local');

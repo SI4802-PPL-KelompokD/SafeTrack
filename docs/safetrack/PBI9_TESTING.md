@@ -27,7 +27,7 @@ php artisan config:clear
 Dari root project:
 
 ```powershell
-php scripts/test-pbi9.php
+php scripts/test-pbi.php
 ```
 
 Runner akan:
@@ -49,22 +49,22 @@ Database pengujian direset selama eksekusi. Guard pada `Tests\TestCase`, `Tests\
 
 ```powershell
 # Semua kasus tanpa jendela browser terlihat
-php scripts/test-pbi9.php --headless
+php scripts/test-pbi.php --headless
 
 # Hanya browser/Dusk melalui Selenium
-php scripts/test-pbi9.php --browser-only
+php scripts/test-pbi.php --browser-only
 
 # Hanya feature dan integrasi
-php scripts/test-pbi9.php --feature-only
+php scripts/test-pbi.php --feature-only
 
 # Ulangi kasus sesi lama K1
-php scripts/test-pbi9.php --browser-only --filter=tc10_22
+php scripts/test-pbi.php --browser-only --filter=tc10_22
 
 # Ulangi kasus validasi departemen
-php scripts/test-pbi9.php --feature-only --filter=tc10_07
+php scripts/test-pbi.php --feature-only --filter=tc10_07
 
 # Chrome, jika Chrome tersedia dan ingin digunakan
-php scripts/test-pbi9.php --browser=chrome
+php scripts/test-pbi.php --browser=chrome
 ```
 
 Mode Edge dengan jendela terlihat adalah mode yang diverifikasi. Hasil untuk filter atau suite tertentu hanya mewakili subset yang dijalankan. Keluar dengan kode `0` berarti perintah pengujian berhasil; kode selain `0` perlu diperiksa pada laporan/log.
