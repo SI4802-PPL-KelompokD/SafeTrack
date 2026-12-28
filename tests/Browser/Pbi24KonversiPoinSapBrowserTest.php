@@ -434,6 +434,19 @@ class Pbi24KonversiPoinSapBrowserTest extends DuskTestCase
                 $summary = $this->summary($this->employee);
                 $this->assertSame(11 - $index, $summary->total_points);
                 $this->assertSame($index < 2, $summary->reward_eligible);
+                if ($index < 3) {
+                    $points = $summary->total_points;
+                    $browser->visitRoute('sap.index', ['month' => 12, 'year' => 2026])
+                        ->waitFor(self::TOP)->tap($this->fitSapTablesForScreenshot(...))
+                        ->tap($this->exactSapValue(self::TOP_POINTS, $points.' pts'));
+                    if ($points >= 10) {
+                        $browser->assertSeeIn(self::TOP, self::BIKE)->assertCount(self::RESULTS.' tbody tr', 1);
+                    } else {
+                        $browser->assertDontSeeIn(self::TOP, self::BIKE)->assertPresent(self::EMPTY);
+                    }
+                    $this->center($browser, self::TOP)->pause($this->demoMilliseconds(5))->screenshot('TC-06-'.$points.'pts');
+                    $checkpoints['Setelah arsip, '.$points.' poin'] = $this->captureSapAuditState($auditTables, $this->period);
+                }
             }
 
             // 3. AFTER: Total turun 8 pts -> Sepeda tercabut.
@@ -716,7 +729,7 @@ class Pbi24KonversiPoinSapBrowserTest extends DuskTestCase
             $this->calculate($browser)->assertSeeIn(self::TOP, $this->employee->name)
                 ->assertSeeIn(self::TOP, self::BIKE)->assertSeeIn(self::TOP, self::VOUCHER)
                 ->assertSeeIn(self::RESULTS, self::BIKE)->assertSeeIn(self::RESULTS, self::VOUCHER)
-                ->scrollIntoView(self::RESULTS)->pause($this->demoMilliseconds(5));
+                ->scrollIntoView(self::RESULTS)->pause($this->demoMilliseconds(5))->screenshot('TC-13a-admin');
             $this->personalDashboard($browser, $this->employee)->pause($this->demoMilliseconds(5))->assertSee('Hak Reward K3')
                 ->tap($this->exactSapValue(self::PERSONAL_REWARDS.' span:first-child', 'Sepeda (10 pts)'))
                 ->tap($this->exactSapValue(self::PERSONAL_REWARDS.' span:last-child', self::VOUCHER.' (25 pts)'))
@@ -751,7 +764,7 @@ class Pbi24KonversiPoinSapBrowserTest extends DuskTestCase
             $this->calculate($browser)->assertSeeIn('#hseAchievementTable', $this->hse->name)
                 ->assertSeeIn('#hseAchievementTable', self::TARGET)
                 ->assertSeeIn(self::RESULTS, $this->hse->name)->assertSeeIn(self::RESULTS, self::TARGET)
-                ->scrollIntoView(self::RESULTS)->pause($this->demoMilliseconds(5));
+                ->scrollIntoView(self::RESULTS)->pause($this->demoMilliseconds(5))->screenshot('TC-13b-admin');
             $this->personalDashboard($browser, $this->hse)->pause($this->demoMilliseconds(5))
                 ->assertSeeIn(self::PERSONAL_TARGET, 'Target K3 (HSE)')
                 ->assertSeeIn(self::PERSONAL_TARGET, self::TARGET)
