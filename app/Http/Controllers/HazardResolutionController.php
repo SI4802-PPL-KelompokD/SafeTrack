@@ -56,6 +56,7 @@ class HazardResolutionController extends Controller
             $submitHazardResolution->handle(
                 $hazardReport,
                 $request->user(),
+                (int) $request->validated('department_id'),
                 $request->file('photo'),
                 $clientRequestId,
             );
@@ -65,7 +66,7 @@ class HazardResolutionController extends Controller
             report($exception);
 
             return redirect()->route('hazards.show', [$hazardReport, 'pengajuan' => 1])
-                ->withInput($request->only('client_request_id'))
+                ->withInput($request->only('client_request_id', 'department_id'))
                 ->with('error', 'Pengajuan gagal disimpan. Pilih kembali foto bukti dan coba lagi.');
         }
 

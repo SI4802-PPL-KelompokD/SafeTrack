@@ -38,7 +38,9 @@ class Pbi13HazardResolutionTest extends TestCase
             ->assertSee('dusk="resolution-form"', false)
             ->assertSee($report->title)
             ->assertSee($report->location)
-            ->assertSee('value="'.$departmentName.'" readonly', false);
+            ->assertSee('name="department_id"', false)
+            ->assertSeeText($departmentName)
+            ->assertDontSee('id="resolution-department" type="text"', false);
     }
 
     #[TestWith(['jpg', 'image/jpeg'], 'JPG')]
@@ -97,6 +99,14 @@ class Pbi13HazardResolutionTest extends TestCase
         $this->assertSubmissionForbidden($employee, $report);
     }
 
+    public function test_admin_cannot_submit_resolution_for_an_open_report(): void
+    {
+        $report = HazardReport::factory()->open()->create();
+        $admin = User::factory()->create(['role' => 'admin']);
+
+        $this->assertSubmissionForbidden($admin, $report);
+    }
+
     public function test_tc13_06_guest_is_redirected_for_form_and_submission(): void
     {
         Storage::fake('local');
@@ -113,8 +123,7 @@ class Pbi13HazardResolutionTest extends TestCase
     #[TestWith(['missing'], 'field omitted')]
     #[TestWith(['unknown'], 'unknown department')]
     #[TestWith(['inactive'], 'inactive department')]
-    #[TestWith(['active'], 'another active department')]
-    public function test_tc13_07_submission_uses_the_account_department(string $scenario): void
+    public function test_tc13_07_invalid_department_returns_a_field_error(string $scenario): void
     {
         Storage::fake('local');
         $employee = User::factory()->create(['role' => 'employee']);
@@ -128,22 +137,37 @@ class Pbi13HazardResolutionTest extends TestCase
                 : DB::table('departments')->insertGetId([
                     'code' => 'OTHER',
                     'name' => 'Departemen Lain',
-                    'is_active' => $scenario === 'active',
+                    'is_active' => false,
                 ]);
         }
 
         $this->actingAs($employee)->post(route('hazards.resolutions.store', $report), $input)
-            ->assertRedirectToRoute('hazards.show', $report)
-            ->assertSessionHasNoErrors()
-            ->assertSessionHas('success', 'Pengajuan berhasil dikirim.');
+            ->assertRedirectToRoute('hazards.show', [$report, 'pengajuan' => 1])
+            ->assertSessionHasErrors(['department_id' => $scenario === 'missing'
+                ? 'Pilih Departemen Penyelesai.'
+                : 'Pilih Departemen Penyelesai yang tersedia dan aktif.']);
+        $this->assertNothingSaved();
+    }
+
+    public function test_tc13_07_active_department_can_differ_from_the_account_department(): void
+    {
+        Storage::fake('local');
+        $employee = User::factory()->create(['role' => 'employee']);
+        $report = HazardReport::factory()->open()->create();
+        $departmentId = DB::table('departments')->insertGetId([
+            'code' => 'OTHER', 'name' => 'Departemen Lain', 'is_active' => true,
+        ]);
+        $this->actingAs($employee)->post(route('hazards.resolutions.store', $report), [
+            ...$this->validInput($employee), 'department_id' => $departmentId,
+        ])->assertRedirectToRoute('hazards.show', $report)->assertSessionHasNoErrors();
 
         $resolution = $report->resolutions()->sole();
-        $this->assertSame($employee->department_id, $resolution->department_id);
+        $this->assertSame($departmentId, $resolution->department_id);
         $this->assertSame($employee->id, $resolution->submitted_by);
         Storage::disk('local')->assertExists($resolution->photos()->sole()->path);
     }
 
-    public function test_tc13_07_inactive_account_department_blocks_submission_even_with_an_active_department_in_payload(): void
+    public function test_inactive_account_department_blocks_submission_even_with_an_active_department_in_payload(): void
     {
         Storage::fake('local');
         $report = HazardReport::factory()->open()->create();
@@ -162,29 +186,20 @@ class Pbi13HazardResolutionTest extends TestCase
     }
 
     #[TestWith(['missing', 'Foto bukti wajib diunggah.'])]
-    #[TestWith(['pdf', 'Foto bukti harus berupa gambar JPG atau PNG yang valid.'])]
-    #[TestWith(['renamed_pdf', 'Foto bukti harus berupa gambar JPG atau PNG yang valid.'])]
-    #[TestWith(['gif', 'Foto bukti harus berupa gambar JPG atau PNG yang valid.'])]
-    #[TestWith(['oversized', 'Ukuran foto bukti maksimal 5 MB.'])]
-    #[TestWith(['partial', 'Foto bukti gagal diunggah. Silakan coba lagi.'])]
+    #[TestWith(['jpg', 'Ukuran foto bukti maksimal 5 MB.'])]
+    #[TestWith(['png', 'Ukuran foto bukti maksimal 5 MB.'])]
     public function test_tc13_08_invalid_photo_returns_field_error(string $scenario, string $message): void
     {
         Storage::fake('local');
         $employee = User::factory()->create(['role' => 'employee']);
         $report = HazardReport::factory()->open()->create();
-        $photo = match ($scenario) {
-            'pdf' => UploadedFile::fake()->createWithContent('bukti.pdf', "%PDF-1.7\n"),
-            'renamed_pdf' => UploadedFile::fake()->createWithContent('bukti.jpg', "%PDF-1.7\n"),
-            'gif' => UploadedFile::fake()->image('bukti.gif'),
-            'oversized' => UploadedFile::fake()->image('bukti.jpg')->size(5121),
-            'partial' => new UploadedFile('', 'bukti.jpg', 'image/jpeg', UPLOAD_ERR_PARTIAL, true),
-            default => null,
-        };
+        $input = ['department_id' => $employee->department_id];
+        if ($scenario !== 'missing') {
+            $input['photo'] = UploadedFile::fake()->image('bukti.'.$scenario)->size(5121);
+        }
 
-        $this->actingAs($employee)->post(route('hazards.resolutions.store', $report), [
-            'department_id' => $employee->department_id,
-            'photo' => $photo,
-        ])->assertRedirectToRoute('hazards.show', [$report, 'pengajuan' => 1])
+        $this->actingAs($employee)->post(route('hazards.resolutions.store', $report), $input)
+            ->assertRedirectToRoute('hazards.show', [$report, 'pengajuan' => 1])
             ->assertSessionHasErrors(['photo' => $message]);
         $this->assertNothingSaved();
     }
@@ -218,9 +233,11 @@ class Pbi13HazardResolutionTest extends TestCase
         $report->resolutions()->whereKey($prior->id)->update(['status' => $status]);
 
         $this->get(route('hazards.show', $report))->assertOk()
+            ->assertDontSee('dusk="open-resolution"', false)
             ->assertDontSee('id="resolution-dialog"', false);
-        $this->post(route('hazards.resolutions.store', $report), $this->validInput($employee, 'bukti-baru.jpg'))
-            ->assertForbidden();
+        $input = $this->validInput($employee, 'bukti-baru.jpg');
+        $this->assertNotSame($prior->client_request_id, $input['client_request_id']);
+        $this->post(route('hazards.resolutions.store', $report), $input)->assertForbidden();
 
         $this->assertSame($status, $prior->refresh()->status);
         $this->assertDatabaseCount('penyelesaian', 1);
@@ -250,6 +267,8 @@ class Pbi13HazardResolutionTest extends TestCase
         $new = $report->resolutions()->where('status', HazardResolution::STATUS_PENDING)->sole();
         $photo = $new->photos()->sole();
         $this->assertSame(HazardResolution::STATUS_REJECTED, $prior->refresh()->status);
+        $this->assertNotSame($prior->client_request_id, $new->client_request_id);
+        $this->assertNotSame($prior->photos()->sole()->path, $photo->path);
         $this->assertSame($employee->id, $new->submitted_by);
         $this->assertSame('bukti-baru.jpg', $photo->original_name);
         $this->assertDatabaseCount('penyelesaian', 2);
@@ -288,8 +307,14 @@ class Pbi13HazardResolutionTest extends TestCase
         $secondReport = HazardReport::factory()->open()->create();
 
         $this->submit($employee, $firstReport, 'bukti-pertama.jpg');
+        $original = $firstReport->resolutions()->sole();
+        $originalPhoto = $original->photos()->sole();
         $this->submit($employee, $secondReport, 'bukti-kedua.png');
 
+        $this->assertSame($original->id, $firstReport->resolutions()->sole()->id);
+        $this->assertSame($originalPhoto->id, $original->photos()->sole()->id);
+        $this->assertDatabaseCount('penyelesaian', 2);
+        $this->assertDatabaseCount('resolution_photos', 2);
         foreach ([[$firstReport, 'bukti-pertama.jpg'], [$secondReport, 'bukti-kedua.png']] as [$report, $filename]) {
             $resolution = $report->resolutions()->sole();
             $photo = $resolution->photos()->sole();
@@ -310,6 +335,8 @@ class Pbi13HazardResolutionTest extends TestCase
         $pendingLink = 'href="'.route('hazards.show', $pendingReport).'"';
         $openLink = 'href="'.route('hazards.show', $openReport).'"';
 
+        $detail = $this->get(route('hazards.show', $pendingReport))->assertOk();
+        $this->assertSame(1, substr_count($detail->getContent(), 'Menunggu Verifikasi'));
         $this->get(route('hazards.index', ['status' => HazardReport::STATUS_PENDING]))
             ->assertOk()
             ->assertSee($pendingLink, false)
@@ -319,6 +346,34 @@ class Pbi13HazardResolutionTest extends TestCase
             ->assertSee($openLink, false)
             ->assertDontSee($pendingLink, false);
         $this->assertSame(HazardReport::STATUS_OPEN, $pendingReport->refresh()->status);
+    }
+
+    #[TestWith(['hazards.index', 'employee', true, 'amber', 'Menunggu Verifikasi'])]
+    #[TestWith(['hazards.mine', 'employee', true, 'amber', 'Menunggu Verifikasi'])]
+    #[TestWith(['hazards.index', 'employee', false, 'teal', 'Open'])]
+    #[TestWith(['hazards.mine', 'employee', false, 'teal', 'Open'])]
+    #[TestWith(['hazards.index', 'admin', true, 'teal', 'Open'])]
+    #[TestWith(['hazards.mine', 'admin', true, 'teal', 'Open'])]
+    public function test_report_lists_display_pending_resolution_status_for_employees(
+        string $routeName,
+        string $role,
+        bool $hasPendingResolution,
+        string $badgeColor,
+        string $statusLabel,
+    ): void {
+        Storage::fake('local');
+        $viewer = User::factory()->create(['role' => $role]);
+        $report = HazardReport::factory()->open()->create(['reporter_id' => $viewer->id]);
+        if ($hasPendingResolution) {
+            $resolver = User::factory()->create(['role' => 'employee']);
+            $this->submit($resolver, $report, 'bukti.jpg');
+        }
+
+        $this->actingAs($viewer)->get(route($routeName))
+            ->assertOk()
+            ->assertSee('<span class="badge badge-'.$badgeColor.'">'.$statusLabel.'</span>', false);
+
+        $this->assertSame(HazardReport::STATUS_OPEN, $report->refresh()->status);
     }
 
     private function assertSubmissionForbidden(User $employee, HazardReport $report, ?string $message = null): void

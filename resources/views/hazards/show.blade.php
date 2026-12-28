@@ -111,7 +111,9 @@
                                 $isApproved = $resolution->status === \App\Models\HazardResolution::STATUS_ACCEPTED;
                             @endphp
                             <article class="hazard-resolution" id="pengajuan-{{ $resolution->id }}" dusk="resolution-{{ $resolution->id }}">
-                                <span class="badge {{ $resolution->statusBadge() }}">{{ $isApproved ? 'Disetujui' : $resolution->statusLabel() }}</span>
+                                @if (! $isPending || ! $showPendingBadge || $report->resolutions->count() > 1)
+                                    <span class="badge {{ $resolution->statusBadge() }}">{{ $isApproved ? 'Disetujui' : $resolution->statusLabel() }}</span>
+                                @endif
                                 <dl class="hazard-facts">
                                     <div><dt>Penyelesai</dt><dd>{{ $resolution->submitter?->name ?? '—' }}</dd></div>
                                     <div><dt>Departemen penyelesai</dt><dd>{{ $resolution->department?->name ?? '—' }}</dd></div>

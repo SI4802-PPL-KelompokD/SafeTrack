@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\EmployeeRegistry;
 use App\Models\User;
+use App\Services\NikCodeService;
 use Database\Seeders\DemoSeeder;
 use Database\Seeders\RegistrationTestNikSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -22,24 +23,26 @@ class RegistrationTestNikSeederTest extends TestCase
 
         $this->seed(RegistrationTestNikSeeder::class);
 
-        $registries = EmployeeRegistry::where('nik', 'like', 'EMP-TEST-%')->get();
+        $registries = EmployeeRegistry::whereIn('full_name', ['Andi Pratama', 'Budi Santoso', 'Citra Lestari', 'Dinda Putri', 'Eko Saputra'])->get();
         $this->assertCount(5, $registries);
+        $this->assertTrue($registries->every(fn (EmployeeRegistry $registry): bool => preg_match(NikCodeService::EMPLOYEE_PATTERN, $registry->nik) === 1));
         $this->assertTrue($registries->every(fn (EmployeeRegistry $registry): bool => $registry->is_active));
         $this->assertDatabaseCount('users', $usersBefore);
         $this->assertSame(0, User::withTrashed()->whereIn('employee_registry_id', $registries->modelKeys())->count());
     }
 
-    #[TestWith(['EMP-TEST-001', 'Andi Pratama', 'OPS', 'permanent'])]
-    #[TestWith(['EMP-TEST-002', 'Budi Santoso', 'OPS', 'contract'])]
-    #[TestWith(['EMP-TEST-003', 'Citra Lestari', 'HSE', 'permanent'])]
-    #[TestWith(['EMP-TEST-004', 'Dinda Putri', 'OPS', 'permanent'])]
-    #[TestWith(['EMP-TEST-005', 'Eko Saputra', 'HSE', 'contract'])]
-    public function test_seeded_nik_can_register_an_employee_who_appears_in_management(string $nik, string $name, string $departmentCode, string $statusCode): void
+    #[TestWith(['Andi Pratama', 'OPS', 'permanent'])]
+    #[TestWith(['Budi Santoso', 'OPS', 'contract'])]
+    #[TestWith(['Citra Lestari', 'HSE', 'permanent'])]
+    #[TestWith(['Dinda Putri', 'OPS', 'permanent'])]
+    #[TestWith(['Eko Saputra', 'HSE', 'contract'])]
+    public function test_seeded_nik_can_register_an_employee_who_appears_in_management(string $name, string $departmentCode, string $statusCode): void
     {
         $this->withoutVite();
         $this->seed(DemoSeeder::class);
         $this->seed(RegistrationTestNikSeeder::class);
-        $registry = EmployeeRegistry::where('nik', $nik)->firstOrFail();
+        $registry = EmployeeRegistry::where('full_name', $name)->firstOrFail();
+        $nik = $registry->nik;
 
         $response = $this->post(route('register.store'), [
             'nik' => $nik,
@@ -61,21 +64,25 @@ class RegistrationTestNikSeederTest extends TestCase
         $admin = User::where('username', 'admin')->firstOrFail();
         $this->actingAs($admin)->get(route('admin.pengguna.index'))
             ->assertOk()->assertSee('user-row-'.$employee->id, false)->assertSee($nik);
+        $this->get(route('admin.user-roles.index'))
+            ->assertOk()->assertSeeText($employee->username)
+            ->assertSeeHtml('action="'.route('admin.user-roles.update', $employee).'"');
     }
 
     public function test_rerunning_seeder_preserves_existing_registry_changes(): void
     {
         $this->seed(DemoSeeder::class);
         $this->seed(RegistrationTestNikSeeder::class);
-        $registry = EmployeeRegistry::where('nik', 'EMP-TEST-001')->firstOrFail();
-        $registry->forceFill(['full_name' => 'Nama uji diperbarui', 'is_active' => false])->save();
+        $registry = EmployeeRegistry::where('full_name', 'Andi Pratama')->firstOrFail();
+        $registry->forceFill(['is_active' => false])->save();
+        $registryCount = EmployeeRegistry::count();
         $usersBefore = User::count();
 
         $this->seed(RegistrationTestNikSeeder::class);
 
-        $this->assertSame(5, EmployeeRegistry::where('nik', 'like', 'EMP-TEST-%')->count());
+        $this->assertDatabaseCount($registry->getTable(), $registryCount);
         $this->assertDatabaseCount('users', $usersBefore);
-        $this->assertSame('Nama uji diperbarui', $registry->fresh()->full_name);
+        $this->assertSame('Andi Pratama', $registry->fresh()->full_name);
         $this->assertFalse($registry->fresh()->is_active);
     }
 
@@ -85,6 +92,6 @@ class RegistrationTestNikSeederTest extends TestCase
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('NIK uji registrasi hanya boleh ditambahkan pada lingkungan local/testing.');
 
-        app(RegistrationTestNikSeeder::class)->run();
+        app(RegistrationTestNikSeeder::class)->run(app(NikCodeService::class));
     }
 }

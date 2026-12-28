@@ -71,6 +71,7 @@ class Pbi26AutomaticNotificationTest extends TestCase
         $report = $this->notificationReport();
 
         $this->actingAs($this->resolver)->post(route('hazards.resolutions.store', $report), [
+            'department_id' => $this->resolver->department_id,
             'photo' => UploadedFile::fake()->image('bukti.jpg'),
         ])->assertRedirectToRoute('hazards.show', $report)->assertSessionHas('success');
 

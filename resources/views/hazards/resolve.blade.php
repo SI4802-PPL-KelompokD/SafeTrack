@@ -29,10 +29,15 @@
         @endif
 
         <div>
-            <label for="resolution-department">Departemen Penyelesai</label>
-            <input id="resolution-department" type="text" value="{{ $resolutionDepartment->name }}" readonly
-                   aria-describedby="resolution-department-hint">
-            <p id="resolution-department-hint" class="hazard-muted">Diambil dari departemen akun Anda.</p>
+            <label for="resolution-department">Departemen Penyelesai <span aria-hidden="true">*</span></label>
+            <select id="resolution-department" name="department_id" required aria-describedby="department-error"
+                    @error('department_id') aria-invalid="true" @enderror>
+                <option value="">Pilih departemen</option>
+                @foreach ($resolutionDepartments as $department)
+                    <option value="{{ $department->id }}" @selected(old('department_id') == $department->id)>{{ $department->name }}</option>
+                @endforeach
+            </select>
+            <p id="department-error" class="field-error" role="alert" @unless ($errors->has('department_id')) hidden @endunless>{{ $errors->first('department_id') }}</p>
         </div>
 
         <fieldset aria-describedby="photo-hint photo-error">
@@ -77,6 +82,8 @@
 
         const opener = document.getElementById('open-resolution');
         const form = dialog.querySelector('form');
+        const department = document.getElementById('resolution-department');
+        const departmentError = document.getElementById('department-error');
         const photoError = document.getElementById('photo-error');
         const gallery = document.getElementById('resolution-gallery');
         const camera = document.getElementById('resolution-camera');
@@ -234,7 +241,20 @@
             takePhoto.focus();
         });
 
+        department.addEventListener('change', () => {
+            showError(departmentError, '');
+            department.removeAttribute('aria-invalid');
+        });
+
         form.addEventListener('submit', (event) => {
+            if (!department.value) {
+                event.preventDefault();
+                department.setAttribute('aria-invalid', 'true');
+                showError(departmentError, 'Pilih Departemen Penyelesai.');
+                department.focus();
+                return;
+            }
+
             if (!selectedInput?.files.length) {
                 if (photoError.hidden) showError(photoError, 'Foto bukti wajib diunggah.');
                 event.preventDefault();
@@ -257,7 +277,11 @@
         dialog.addEventListener('close', () => {
             stopCamera();
             clearPreview();
+            const selectedDepartment = department.value;
             form.reset();
+            department.value = selectedDepartment;
+            showError(departmentError, '');
+            department.removeAttribute('aria-invalid');
             camera.removeAttribute('name');
             gallery.name = 'photo';
             selectedInput = null;

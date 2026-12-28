@@ -220,6 +220,7 @@ class Pbi15HazardResolutionVerificationTest extends TestCase
         $report = HazardReport::factory()->inProgress()->create();
 
         $this->actingAs($employee)->post(route('hazards.resolutions.store', $report), [
+            'department_id' => $employee->department_id,
             'photo' => UploadedFile::fake()->image('perbaikan.png'),
         ])->assertSessionHas('success');
         $resolution = $report->resolutions()->sole();

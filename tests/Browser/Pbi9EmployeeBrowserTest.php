@@ -350,6 +350,7 @@ class Pbi9EmployeeBrowserTest extends DuskTestCase
                 $browser->script('window.pbi9Drop = new DataTransfer(); window.pbi9Drop.items.add(new File([Uint8Array.from(atob("'.$encoded.'"), c => c.charCodeAt(0))], "employees.csv", {type: "text/csv"})); document.querySelector("#modalUploadEmployees .modal-card").dispatchEvent(new DragEvent("dragenter", {bubbles:true, cancelable:true, dataTransfer:window.pbi9Drop}));');
                 $browser->assertPresent('#employeeUploadDropzone.is-dragging');
                 $this->evidence($browser, 'drag-feedback');
+                $this->demoPause($browser);
                 $browser->script('document.querySelector("#modalUploadEmployees .modal-card").dispatchEvent(new DragEvent("drop", {bubbles:true, cancelable:true, dataTransfer:window.pbi9Drop}));');
                 $browser->waitFor('#modalImportEmployees.open')->waitUntil('!document.querySelector("#btnTestEmployeeImport").disabled')->assertDisabled('#btnConfirmEmployeeImport')->click('#btnTestEmployeeImport');
             } else {

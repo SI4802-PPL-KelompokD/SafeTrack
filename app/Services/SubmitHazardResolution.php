@@ -18,7 +18,7 @@ use Throwable;
 
 class SubmitHazardResolution
 {
-    public function handle(HazardReport $hazardReport, User $user, UploadedFile $photo, string $clientRequestId): void
+    public function handle(HazardReport $hazardReport, User $user, int $departmentId, UploadedFile $photo, string $clientRequestId): void
     {
         $directory = 'hazard-resolutions';
         $filename = $photo->hashName();
@@ -26,7 +26,7 @@ class SubmitHazardResolution
         $writeAttempted = false;
 
         try {
-            DB::transaction(function () use ($hazardReport, $user, $photo, $clientRequestId, $directory, $filename, $path, &$writeAttempted): void {
+            DB::transaction(function () use ($hazardReport, $user, $departmentId, $photo, $clientRequestId, $directory, $filename, $path, &$writeAttempted): void {
                 $report = HazardReport::query()->lockForUpdate()->findOrFail($hazardReport->id);
                 Gate::forUser($user)->authorize('submitResolution', [$report, $clientRequestId]);
 
@@ -34,7 +34,7 @@ class SubmitHazardResolution
                     return;
                 }
 
-                $department = $this->activeDepartment($report, $user);
+                $department = $this->activeDepartment($report, $departmentId);
 
                 $writeAttempted = true;
                 if (Storage::disk('local')->putFileAs($directory, $photo, $filename) === false) {
@@ -63,11 +63,11 @@ class SubmitHazardResolution
         }
     }
 
-    private function activeDepartment(HazardReport $report, User $user): Department
+    private function activeDepartment(HazardReport $report, int $departmentId): Department
     {
-        $department = Department::query()->where('is_active', true)->sharedLock()->find($user->department_id);
+        $department = Department::query()->active()->sharedLock()->find($departmentId);
         if (! $department) {
-            throw ValidationException::withMessages(['department_id' => 'Departemen pada akun Anda tidak tersedia atau tidak aktif.'])
+            throw ValidationException::withMessages(['department_id' => 'Pilih Departemen Penyelesai yang tersedia dan aktif.'])
                 ->redirectTo(route('hazards.show', [$report, 'pengajuan' => 1]));
         }
 

@@ -12,9 +12,10 @@ $pbi = $options['pbi'] ?? '9';
 $featureTests = [
     '9' => 'tests/Feature/Pbi9EmployeeManagementTest.php',
     '13' => 'tests/Feature/Pbi13HazardResolutionTest.php',
+    '26' => 'tests/Feature/Pbi26AutomaticNotificationTest.php',
 ];
-if (! isset($featureTests[$pbi])) {
-    fwrite(STDERR, "Pilihan --pbi yang didukung: 9 atau 13.\n");
+if ($pbi !== 'all' && ! isset($featureTests[$pbi])) {
+    fwrite(STDERR, "Pilihan --pbi yang didukung: 9, 13, 26 atau all.\n");
     exit(1);
 }
 $runId = (new DateTimeImmutable('now', new DateTimeZone('Asia/Jakarta')))->format('Ymd-His');
@@ -123,6 +124,8 @@ try {
         file_put_contents('.env.dusk', implode(PHP_EOL, $lines).PHP_EOL);
     }
     $dusk = Dotenv::parse(file_get_contents('.env.dusk'));
+    $demo = filter_var(getenv('DUSK_DEMO') !== false ? getenv('DUSK_DEMO') : ($dusk['DUSK_DEMO'] ?? false), FILTER_VALIDATE_BOOL);
+    $demoDelay = max(0, (int) (getenv('DUSK_DEMO_DELAY_MS') !== false ? getenv('DUSK_DEMO_DELAY_MS') : ($dusk['DUSK_DEMO_DELAY_MS'] ?? 800)));
     if (($dusk['DB_DATABASE'] ?? '') !== 'safetrack_dusk' || ($dusk['APP_ENV'] ?? '') !== 'testing'
         || ($dusk['APP_URL'] ?? '') !== 'http://127.0.0.1:8019' || ! empty($dusk['DB_URL'])) {
         throw new RuntimeException('.env.dusk harus memakai APP_ENV=testing, safetrack_dusk, APP_URL=http://127.0.0.1:8019 dan DB_URL kosong.');
@@ -136,7 +139,8 @@ try {
         'started_at' => (new DateTimeImmutable('now', new DateTimeZone('Asia/Jakarta')))->format(DATE_ATOM), 'timezone' => 'Asia/Jakarta', 'php' => PHP_VERSION,
         'commit' => commandOutput(['git', 'rev-parse', 'HEAD'], $root),
         'working_tree' => commandOutput(['git', 'status', '--short'], $root),
-        'browser' => $options['browser'] ?? 'chrome', 'headless' => isset($options['headless']),
+        'browser' => $demo ? 'chrome' : ($options['browser'] ?? 'chrome'), 'headless' => ! $demo && isset($options['headless']),
+        'demo' => $demo, 'demo_delay_ms' => $demo ? $demoDelay : 0,
         'filter' => $options['filter'] ?? null,
     ];
     file_put_contents($artifacts.'/metadata.json', json_encode($metadata, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
@@ -152,11 +156,13 @@ try {
         'DUSK_ARTIFACTS' => $relativeArtifacts, 'DUSK_BROWSER' => $metadata['browser'],
         'DUSK_DRIVER_URL' => 'http://127.0.0.1:4445',
         'DUSK_HEADLESS' => $metadata['headless'] ? 'true' : 'false',
+        'DUSK_DEMO' => $demo ? '1' : '0', 'DUSK_DEMO_DELAY_MS' => (string) $demoDelay,
     ];
     $filter = isset($options['filter']) ? ['--filter', $options['filter']] : [];
 
     if (! isset($options['browser-only'])) {
-        $command = array_merge([PHP_BINARY, 'vendor/bin/phpunit', '-c', 'phpunit.xml', $featureTests[$pbi], '--log-junit', $artifacts.'/feature.xml'], $filter);
+        $selectedFeatures = $pbi === 'all' ? array_values($featureTests) : [$featureTests[$pbi]];
+        $command = array_merge([PHP_BINARY, 'vendor/bin/phpunit', '-c', 'phpunit.xml'], $selectedFeatures, ['--log-junit', $artifacts.'/feature.xml'], $filter);
         $commands[] = implode(' ', $command);
         $exitCode = max($exitCode, runTests($command, $root, $artifacts.'/feature.log', $childEnvironment));
     }
@@ -182,7 +188,8 @@ try {
         $server = startService([PHP_BINARY, 'artisan', 'serve', '--env=dusk', '--host=127.0.0.1', '--port=8019', '--no-reload', '--no-interaction'], $root, $artifacts.'/application.log');
         $services[] = $server;
         waitForService('http://127.0.0.1:8019/up', $server, 30);
-        $command = array_merge([PHP_BINARY, 'vendor/bin/phpunit', '-c', 'phpunit.dusk.xml', '--testsuite', 'PBI'.$pbi.' Browser', '--log-junit', $artifacts.'/browser.xml'], $filter);
+        $browserSuite = $pbi === 'all' ? 'PBI9 Browser,PBI13 Browser,PBI26 Browser' : 'PBI'.$pbi.' Browser';
+        $command = array_merge([PHP_BINARY, 'vendor/bin/phpunit', '-c', 'phpunit.dusk.xml', '--testsuite', $browserSuite, '--log-junit', $artifacts.'/browser.xml'], $filter);
         $commands[] = implode(' ', $command);
         $exitCode = max($exitCode, runTests($command, $root, $artifacts.'/browser.log', $childEnvironment, $services));
     }

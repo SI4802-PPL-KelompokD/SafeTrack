@@ -6,7 +6,9 @@ use Closure;
 use Facebook\WebDriver\Remote\DesiredCapabilities;
 use Facebook\WebDriver\Remote\RemoteWebDriver;
 use Illuminate\Contracts\Console\Kernel;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Application;
+use Illuminate\Support\Collection;
 use Laravel\Dusk\Browser;
 use Laravel\Dusk\TestCase as BaseTestCase;
 use PHPUnit\Framework\Attributes\BeforeClass;
@@ -145,10 +147,11 @@ abstract class DuskTestCase extends BaseTestCase
             array_merge(getenv() ?: [], $_ENV, $runtimeEnv),
             static fn (mixed $value): bool => is_string($value)
         );
+        $nullDevice = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
         $descriptors = [
             0 => ['pipe', 'r'],
-            1 => ['file', '/dev/null', 'w'],
-            2 => ['file', '/dev/null', 'w'],
+            1 => ['file', $nullDevice, 'w'],
+            2 => ['file', $nullDevice, 'w'],
         ];
 
         $command = [PHP_BINARY, '-S', "127.0.0.1:{$port}", $serverScript];
@@ -222,7 +225,24 @@ abstract class DuskTestCase extends BaseTestCase
             || $app['config']->get('database.connections.mysql.database') !== 'safetrack_dusk'
             || filled($app['config']->get('database.connections.mysql.url'))
         )) {
-            throw new RuntimeException('Dusk hanya boleh memakai MySQL safetrack_dusk dengan APP_ENV=testing. Jalankan php scripts/test-pbi9.php.');
+            throw new RuntimeException('Dusk hanya boleh memakai MySQL safetrack_dusk dengan APP_ENV=testing. Jalankan php scripts/test-pbi.php.');
+        }
+
+        if ($hasDuskEnv) {
+            $app->bind(Blueprint::class,
+                static fn (Application $application, array $parameters): Blueprint => new class($parameters['connection'], $parameters['table'], $parameters['callback'] ?? null) extends Blueprint
+                {
+                    /** @param list<string> $columns */
+                    protected function createIndexName(mixed $type, array $columns): string
+                    {
+                        $indexName = parent::createIndexName($type, $columns);
+
+                        return strlen($indexName) <= 64
+                            ? $indexName
+                            : substr($indexName, 0, 47).'_'.substr(hash('sha256', $indexName), 0, 16);
+                    }
+                }
+            );
         }
 
         return $app;
@@ -245,17 +265,17 @@ abstract class DuskTestCase extends BaseTestCase
     }
 
     /** Sisakan waktu membaca hasil setelah interaksi terakhir selama demo. */
-    public function browse(Closure $callback): void
+    public function browse(Closure $callback, ?int $finalPauseMs = null): void
     {
         $this->demoStartedAt = hrtime(true);
         parent::browse($callback);
         $target = $this->demoMilliseconds(100);
-        if ($target === 0) {
+        if ($target === 0 && $finalPauseMs === null) {
             return;
         }
 
         $remaining = $target - intdiv(hrtime(true) - $this->demoStartedAt, 1_000_000);
-        static::$browsers->first()->pause(max($remaining, $this->demoMilliseconds(5)));
+        static::$browsers->first()->pause($finalPauseMs ?? max($remaining, $this->demoMilliseconds(5)));
 
         $duration = intdiv(hrtime(true) - $this->demoStartedAt, 1_000_000);
         $directory = base_path(config('dusk.artifacts'));
@@ -273,6 +293,27 @@ abstract class DuskTestCase extends BaseTestCase
             static::closeAll();
         }
         parent::tearDown();
+    }
+
+    protected function newBrowser(mixed $driver): Browser
+    {
+        return config('dusk.demo') ? new DemoBrowser($driver) : parent::newBrowser($driver);
+    }
+
+    protected function closeAllButPrimary(mixed $browsers): Collection
+    {
+        foreach ($browsers as $browser) {
+            $this->demoPause($browser);
+        }
+
+        return parent::closeAllButPrimary($browsers);
+    }
+
+    protected function demoPause(Browser $browser): void
+    {
+        if (config('dusk.demo')) {
+            $browser->pause((int) config('dusk.demo_delay_ms', 800));
+        }
     }
 
     protected function driver(): RemoteWebDriver
@@ -293,11 +334,11 @@ abstract class DuskTestCase extends BaseTestCase
             ? (bool) config('dusk.headless', true)
             : filter_var($_ENV['DUSK_HEADLESS'] ?? env('DUSK_HEADLESS', false), FILTER_VALIDATE_BOOL);
 
-        if ($runHeadless) {
+        if ($runHeadless && ! config('dusk.demo')) {
             $arguments[] = '--headless=new';
         }
 
-        $edge = $usingCustomDuskEnv && config('dusk.browser') === 'edge';
+        $edge = ! config('dusk.demo') && $usingCustomDuskEnv && config('dusk.browser') === 'edge';
         $capabilities = $edge ? DesiredCapabilities::microsoftEdge() : DesiredCapabilities::chrome();
         $browserOptions = ['args' => $arguments];
         if ($this->additionalBrowserPreferences !== []) {

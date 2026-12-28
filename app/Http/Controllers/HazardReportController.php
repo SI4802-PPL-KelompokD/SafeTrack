@@ -126,7 +126,9 @@ class HazardReportController extends Controller
             'isOwner' => $hazardReport->reporter_id === $request->user()->id,
             'canSubmitResolution' => $canSubmitResolution,
             'openResolution' => $canSubmitResolution && $request->boolean('pengajuan'),
-            'resolutionDepartment' => $canSubmitResolution ? $request->user()->department : null,
+            'resolutionDepartments' => $canSubmitResolution
+                ? Department::query()->active()->orderBy('name')->get(['id', 'name'])
+                : collect(),
             'resolutionDenialMessage' => $resolutionAccess->message(),
             'hasPendingResolution' => $hazardReport->resolutions->contains('status', HazardResolution::STATUS_PENDING),
             'nextStatuses' => $updateHazardStatus->allowedStatuses($hazardReport),

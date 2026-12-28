@@ -26,11 +26,11 @@ class HazardReportPolicy
             return Response::denyAsNotFound();
         }
 
-        if ($user->trashed() || ! $user->is_active || $user->role !== 'admin') {
-            return Response::deny('Akses ditolak. Fitur ini hanya dapat diakses oleh akun dengan role Admin.');
+        if ($user->trashed() || ! $user->is_active || ! $user->isAdmin()) {
+            return Response::deny('Akses ditolak. Hanya Admin dan Super Admin yang dapat mengubah status laporan.');
         }
 
-        if ($report->assigned_admin_id !== null && $report->assigned_admin_id !== $user->id) {
+        if ($user->role === 'admin' && $report->assigned_admin_id !== null && $report->assigned_admin_id !== $user->id) {
             return Response::deny('Laporan sudah ditangani admin lain.');
         }
 
@@ -39,6 +39,10 @@ class HazardReportPolicy
 
     public function verifyResolution(User $user, HazardReport $report): Response
     {
+        if ($user->role === 'super_admin') {
+            return Response::deny('Hanya Admin yang dapat memverifikasi pengajuan penyelesaian.');
+        }
+
         return $this->updateStatus($user, $report);
     }
 

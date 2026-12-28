@@ -529,10 +529,18 @@ class Pbi06AccessControlBrowserTest extends DuskTestCase
             $this->login($adminBrowser, 'H1');
             $adminBrowser->visitRoute('admin.pengguna.index')->waitFor('#userTableBody');
             $this->login($superAdminBrowser, 'H2');
-            $superAdminBrowser->visitRoute('admin.user-roles.index');
+            $superAdminBrowser->visitRoute('admin.user-roles.index')
+                ->assertSeeIn('tbody', $superAdmin->username)
+                ->assertSeeIn('tbody', 'Admin (Super Admin)')
+                ->type('search', $admin->username)
+                ->click('form[role="search"] button[type="submit"]')
+                ->waitUntilMissing('form[action="'.route('admin.user-roles.update', $this->fixtureUser('K1')).'"]')
+                ->assertSeeIn('tbody', $admin->username);
             $superAdminBrowser->select('form[action="'.route('admin.user-roles.update', $admin).'"] select[name="role"]', 'employee')
                 ->click('form[action="'.route('admin.user-roles.update', $admin).'"] button[type="submit"]')
-                ->waitForText('Role pengguna berhasil disimpan.');
+                ->waitForText('Role pengguna berhasil disimpan.')
+                ->assertInputValue('search', $admin->username)
+                ->assertSelected('role', 'employee');
 
             $adminBrowser->visitRoute('admin.pengguna.index')->assertSeeIn('#access-denied-card', 'Akses ditolak');
             $adminBrowser->visitRoute('dashboard')->assertAuthenticatedAs($admin)
@@ -645,7 +653,6 @@ class Pbi06AccessControlBrowserTest extends DuskTestCase
 
     #[TestWith(['K1'])]
     #[TestWith(['KHSE'])]
-    #[TestWith(['H2'])]
     #[Group('TS06-11')]
     #[Group('TC06-19')]
     public function test_tc06_19_non_admin_cannot_update_hazard_status_or_verify_resolution(string $alias): void
@@ -675,6 +682,38 @@ class Pbi06AccessControlBrowserTest extends DuskTestCase
         $this->assertDatabaseHas('penyelesaian', ['id' => $resolution->id, 'status' => HazardResolution::STATUS_PENDING, 'reviewed_by' => null]);
         $this->assertDatabaseMissing('hazard_history_status', ['hazard_report_id' => $report->id]);
         $this->assertDatabaseMissing('audit_logs', ['entity_type' => 'hazard_report', 'entity_id' => $report->id]);
+    }
+
+    #[Group('TS06-11')]
+    #[Group('TC06-19')]
+    public function test_tc06_19_super_admin_can_change_status_but_cannot_verify_resolution(): void
+    {
+        $this->fixture();
+        $report = HazardReport::factory()->open()->create([
+            'reporter_id' => $this->fixtureUser('K1')->id,
+            'assigned_admin_id' => $this->fixtureUser('H1')->id,
+        ]);
+        $resolution = $this->pendingResolutionFor($report);
+
+        $this->browse(function (Browser $browser) use ($report, $resolution): void {
+            $this->login($browser, 'H2');
+            $browser->visitRoute('hazards.show', $report)
+                ->assertSeeLink('Ubah Status')
+                ->assertNotPresent('@verify-resolution-'.$resolution->id);
+            $this->assertSame(403, $this->request($browser, 'PATCH', route('hazards.resolutions.verify', [$report, $resolution], false), [
+                'decision' => HazardResolution::STATUS_ACCEPTED, 'review_notes' => 'Bukti penyelesaian telah diperiksa.',
+            ])['status']);
+            $browser->clickLink('Ubah Status')->waitFor('#ubah-status select')
+                ->select('status', HazardReport::STATUS_IN_PROGRESS)
+                ->click('#ubah-status button[type="submit"]')
+                ->waitForText('Status laporan berhasil diperbarui.');
+            $this->evidence($browser);
+        });
+
+        $this->assertDatabaseHas('hazard_reports', [
+            'id' => $report->id, 'status' => HazardReport::STATUS_IN_PROGRESS, 'assigned_admin_id' => $this->fixtureUser('H1')->id,
+        ]);
+        $this->assertDatabaseHas('penyelesaian', ['id' => $resolution->id, 'status' => HazardResolution::STATUS_PENDING]);
     }
 
     #[TestWith(['H1', 'K1'])]

@@ -124,7 +124,8 @@
                                 <td><span class="badge badge-{{ $report->riskBadge() }}">{{ $report->riskLabel() }}</span></td>
                                 <td>{{ $report->repairPic?->name ?? '—' }}</td>
                                 <td>
-                                    <span class="badge badge-{{ $report->statusBadge() }}">{{ $report->statusLabel() }}</span>
+                                    @php($showPendingBadge = $report->has_pending_resolution && ! $isAdmin)
+                                    <span class="badge badge-{{ $report->statusBadge($showPendingBadge) }}">{{ $report->statusLabel($showPendingBadge) }}</span>
                                     @if ($report->status === \App\Models\HazardReport::STATUS_REJECTED && $report->verification_notes)
                                         <div class="muted" style="margin-top:4px;">Alasan: {{ \Illuminate\Support\Str::limit($report->verification_notes, 80) }}</div>
                                     @endif

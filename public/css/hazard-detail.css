@@ -399,6 +399,7 @@ body:has(.hazard-dialog:modal) {
     margin: 5px 0;
     font-size: 13px;
 }
+.hazard-form select,
 .hazard-form input[readonly],
 .hazard-form input[type="file"] {
     width: 100%;
