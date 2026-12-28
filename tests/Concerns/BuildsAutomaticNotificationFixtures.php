@@ -32,7 +32,7 @@ trait BuildsAutomaticNotificationFixtures
         $this->administrator = User::factory()->create(['role' => 'admin', 'name' => 'Admin PBI26']);
         $this->secondAdministrator = User::where('role', 'super_admin')->sole();
         $this->secondAdministrator->update(['is_active' => true, 'name' => 'Admin Kedua PBI26']);
-        $this->unrelated = User::factory()->create(['role' => 'employee']);
+        $this->unrelated = User::factory()->create(['role' => 'employee', 'name' => 'Karyawan Lain PBI26']);
         DB::table('notifications')->delete();
     }
 
@@ -41,6 +41,9 @@ trait BuildsAutomaticNotificationFixtures
         return HazardReport::withoutEvents(fn () => HazardReport::factory()->open()->create([
             'reporter_id' => $this->reporter->id,
             'title' => 'Laporan PBI26 '.Str::uuid(),
+            'location' => 'Area Produksi A',
+            'description' => 'Ditemukan kondisi tidak aman pada peralatan kerja di area produksi.',
+            'immediate_action' => 'Memasang garis pembatas sementara di sekitar area.',
         ]));
     }
 

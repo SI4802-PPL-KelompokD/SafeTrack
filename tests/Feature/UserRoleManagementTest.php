@@ -24,6 +24,8 @@ class UserRoleManagementTest extends TestCase
             ->assertOk()->assertSeeText('Kelola Role Pengguna');
         $this->get(route('admin.user-roles.index'))
             ->assertOk()
+            ->assertSeeText($superAdmin->username)
+            ->assertSeeText('Admin (Super Admin)')
             ->assertSeeText($employee->username)
             ->assertSeeText($admin->username)
             ->assertDontSeeHtml('action="'.route('admin.user-roles.update', $superAdmin).'"');
@@ -36,6 +38,28 @@ class UserRoleManagementTest extends TestCase
         $this->assertDatabaseHas('audit_logs', [
             'actor_id' => $superAdmin->id, 'action' => 'update_role', 'entity_type' => 'user', 'entity_id' => $employee->id,
         ]);
+    }
+
+    public function test_search_finds_accounts_and_keeps_the_filter_after_a_role_change(): void
+    {
+        $superAdmin = User::factory()->create(['role' => 'super_admin']);
+        $employee = User::factory()->create(['name' => 'Rina Lestari', 'username' => 'rina.ops', 'email' => 'worker@example.test']);
+        $other = User::factory()->create(['username' => 'other.ops']);
+        $this->actingAs($superAdmin);
+
+        foreach (['Lestari', 'rina.ops', 'worker@example.test', $employee->nik] as $search) {
+            $this->get(route('admin.user-roles.index', ['search' => $search]))
+                ->assertOk()
+                ->assertSeeText($employee->username)
+                ->assertDontSeeText($other->username)
+                ->assertSeeHtml('action="'.route('admin.user-roles.update', $employee).'"');
+        }
+
+        $this->patch(route('admin.user-roles.update', $employee), ['role' => 'admin', 'search' => 'rina.ops'])
+            ->assertRedirect(route('admin.user-roles.index', ['search' => 'rina.ops']));
+        $this->assertSame('admin', $employee->refresh()->role);
+        $this->get(route('admin.user-roles.index', ['search' => 'tidak-ada-akun']))
+            ->assertOk()->assertSeeText('Tidak ada akun yang cocok dengan pencarian.');
     }
 
     #[TestWith(['employee'])]

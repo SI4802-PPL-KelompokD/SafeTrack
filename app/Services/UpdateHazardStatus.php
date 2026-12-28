@@ -35,8 +35,11 @@ class UpdateHazardStatus
             Gate::forUser($actor)->authorize('updateStatus', $report);
             $this->validateTransition($report, $status);
 
-            $this->claimService->claim($report->id, $actor);
-            $report->refresh();
+            if ($actor->role === 'admin') {
+                $this->claimService->claim($report->id, $actor);
+                $report->refresh();
+            }
+
             $history = $this->persistStatusAndHistory($report, $actor->id, $status);
 
             event(new HazardStatusUpdated($report->id, $history->id, $report->reporter_id, $history->from_status, $status));

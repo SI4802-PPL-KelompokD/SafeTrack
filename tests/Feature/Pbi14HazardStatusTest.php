@@ -123,22 +123,54 @@ class Pbi14HazardStatusTest extends TestCase
         $this->assertDatabaseMissing('hazard_history_status', ['hazard_report_id' => $report->id]);
     }
 
-    public function test_super_admin_cannot_update_status_or_generate_a_hazard_log(): void
+    public function test_super_admin_updates_claimed_report_without_replacing_the_assigned_admin(): void
     {
-        $superAdmin = User::factory()->create(['role' => 'super_admin']);
-        $report = HazardReport::factory()->open()->create();
+        $superAdmin = User::where('role', 'super_admin')->first() ?? User::factory()->create(['role' => 'super_admin']);
+        $owner = User::factory()->create(['role' => 'admin']);
+        $report = HazardReport::factory()->open()->create(['assigned_admin_id' => $owner->id]);
 
-        $this->actingAs($superAdmin)->get(route('hazards.show', [$report, 'ubah-status' => 1]))
-            ->assertOk()->assertDontSeeText('Ubah Status');
-        $this->patchJson(route('hazards.status.update', $report), [
+        $this->actingAs($superAdmin)->get(route('hazards.show', $report))
+            ->assertOk()->assertSeeText('Ubah Status');
+        $this->get(route('hazards.show', [$report, 'ubah-status' => 1]))
+            ->assertOk()->assertSeeHtml('value="in_progress"');
+        $this->patch(route('hazards.status.update', $report), [
             'status' => 'in_progress',
-        ])->assertForbidden();
+        ])->assertRedirect(route('hazards.show', $report));
 
         $this->assertDatabaseHas('hazard_reports', [
-            'id' => $report->id, 'status' => 'open', 'assigned_admin_id' => null,
+            'id' => $report->id, 'status' => 'in_progress', 'assigned_admin_id' => $owner->id,
         ]);
-        $this->assertDatabaseMissing('hazard_history_status', ['hazard_report_id' => $report->id]);
-        $this->assertDatabaseMissing('audit_logs', ['entity_type' => 'hazard_report', 'entity_id' => $report->id]);
+        $this->assertDatabaseHas('hazard_history_status', [
+            'hazard_report_id' => $report->id, 'from_status' => 'open', 'to_status' => 'in_progress',
+            'actor_id' => $superAdmin->id,
+        ]);
+        $this->assertDatabaseHas('audit_logs', [
+            'entity_type' => 'hazard_report', 'entity_id' => $report->id, 'action' => 'ubah', 'actor_id' => $superAdmin->id,
+        ]);
+        $this->assertDatabaseMissing('audit_logs', [
+            'entity_type' => 'hazard_report', 'entity_id' => $report->id, 'action' => 'claim',
+        ]);
+    }
+
+    public function test_super_admin_can_open_pending_report_without_blocking_admin_follow_up(): void
+    {
+        $superAdmin = User::where('role', 'super_admin')->first() ?? User::factory()->create(['role' => 'super_admin']);
+        $report = HazardReport::factory()->pending()->create();
+
+        $this->actingAs($superAdmin)->patch(route('hazards.status.update', $report), [
+            'status' => 'open',
+        ])->assertRedirect(route('hazards.show', $report));
+        $this->assertDatabaseHas('hazard_reports', [
+            'id' => $report->id, 'status' => 'open', 'verified_by' => $superAdmin->id, 'assigned_admin_id' => null,
+        ]);
+
+        $admin = User::factory()->create(['role' => 'admin']);
+        $this->actingAs($admin)->patch(route('hazards.status.update', $report), [
+            'status' => 'in_progress',
+        ])->assertRedirect(route('hazards.show', $report));
+        $this->assertDatabaseHas('hazard_reports', [
+            'id' => $report->id, 'status' => 'in_progress', 'assigned_admin_id' => $admin->id,
+        ]);
     }
 
     public function test_ts14_04_tc14_10_guest_cannot_view_form_or_update_status(): void

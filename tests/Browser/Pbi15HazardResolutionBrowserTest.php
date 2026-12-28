@@ -72,7 +72,8 @@ class Pbi15HazardResolutionBrowserTest extends DuskTestCase
                 ->waitFor('@open-resolution')->click('@open-resolution')
                 ->waitFor('@resolution-form');
             $this->pauseForObservation($browser);
-            $browser->attach('#resolution-gallery', Storage::disk('local')->path($uploadPath))
+            $browser->select('department_id', (string) $employee->department_id)
+                ->attach('#resolution-gallery', Storage::disk('local')->path($uploadPath))
                 ->waitFor('#resolution-photo-preview:not([hidden])');
             $this->pauseForObservation($browser);
             $browser->click('@submit-resolution')->waitForText('Pengajuan berhasil dikirim.');

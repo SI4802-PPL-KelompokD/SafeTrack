@@ -84,6 +84,7 @@ trait SubmitsSapActivities
         $this->assertNotSame($report->reporter_id, $employee->id);
         $id = (string) Str::uuid();
         $this->actingAs($employee)->post(route('hazards.resolutions.store', $report), [
+            'department_id' => $employee->department_id,
             'client_request_id' => $id, 'photo' => UploadedFile::fake()->image($filename, 240, 160),
         ])->assertRedirect()->assertSessionHasNoErrors()->assertSessionHas('success', 'Pengajuan berhasil dikirim.');
         $submission = $report->resolutions()->where('client_request_id', $id)->sole();

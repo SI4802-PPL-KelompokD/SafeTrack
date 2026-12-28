@@ -288,7 +288,8 @@ class Pbi23SapCalculationBrowserTest extends DuskTestCase
     {
         $this->ensureLoggedInAs($browser, $employee)->visitRoute('hazards.show', $report)
             ->waitFor('@open-resolution')->scrollIntoView('@open-resolution')->click('@open-resolution')
-            ->waitFor('@resolution-form')->attach('#resolution-gallery', $this->temporaryHazardPhoto($resubmitted ? 'PENGAJUAN ULANG' : 'PENGAJUAN PERTAMA'))
+            ->waitFor('@resolution-form')->select('department_id', (string) $employee->department_id)
+            ->attach('#resolution-gallery', $this->temporaryHazardPhoto($resubmitted ? 'PENGAJUAN ULANG' : 'PENGAJUAN PERTAMA'))
             ->waitFor('#resolution-photo-preview:not([hidden])')->pause($this->demoMilliseconds(4))
             ->click('@submit-resolution')->waitForText('Pengajuan berhasil dikirim.');
         $submission = $report->resolutions()->where('status', HazardResolution::STATUS_PENDING)->sole();

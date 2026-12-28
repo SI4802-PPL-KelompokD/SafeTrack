@@ -265,17 +265,17 @@ abstract class DuskTestCase extends BaseTestCase
     }
 
     /** Sisakan waktu membaca hasil setelah interaksi terakhir selama demo. */
-    public function browse(Closure $callback): void
+    public function browse(Closure $callback, ?int $finalPauseMs = null): void
     {
         $this->demoStartedAt = hrtime(true);
         parent::browse($callback);
         $target = $this->demoMilliseconds(100);
-        if ($target === 0) {
+        if ($target === 0 && $finalPauseMs === null) {
             return;
         }
 
         $remaining = $target - intdiv(hrtime(true) - $this->demoStartedAt, 1_000_000);
-        static::$browsers->first()->pause(max($remaining, $this->demoMilliseconds(5)));
+        static::$browsers->first()->pause($finalPauseMs ?? max($remaining, $this->demoMilliseconds(5)));
 
         $duration = intdiv(hrtime(true) - $this->demoStartedAt, 1_000_000);
         $directory = base_path(config('dusk.artifacts'));

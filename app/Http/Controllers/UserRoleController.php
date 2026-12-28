@@ -15,10 +15,21 @@ class UserRoleController extends Controller
 {
     private const ROLES = ['employee' => 'Karyawan', 'admin' => 'Admin'];
 
-    public function index(): View
+    public function index(Request $request): View
     {
+        $filters = $request->validate(['search' => ['nullable', 'string', 'max:255']]);
+        $search = trim($filters['search'] ?? '');
+
         return view('admin.pengguna.roles', [
-            'users' => User::query()->whereIn('role', array_keys(self::ROLES))->orderBy('name')->orderBy('id')->paginate(20),
+            'users' => User::query()
+                ->whereIn('role', [...array_keys(self::ROLES), 'super_admin'])
+                ->search($search)
+                ->orderByDesc('super_admin_slot')
+                ->orderBy('name')
+                ->orderBy('id')
+                ->paginate(20)
+                ->withQueryString(),
+            'search' => $search,
             'roles' => self::ROLES,
         ]);
     }
@@ -27,6 +38,8 @@ class UserRoleController extends Controller
     {
         $validated = $request->validate([
             'role' => ['required', 'string', Rule::in(array_keys(self::ROLES))],
+            'search' => ['nullable', 'string', 'max:255'],
+            'page' => ['nullable', 'integer', 'min:1'],
         ]);
 
         DB::transaction(function () use ($user, $request, $validated, $auditLogger, $nikCodes): void {
@@ -46,6 +59,9 @@ class UserRoleController extends Controller
             }
         });
 
-        return redirect()->route('admin.user-roles.index')->with('success', 'Role pengguna berhasil disimpan.');
+        return redirect()->route('admin.user-roles.index', array_filter([
+            'search' => $validated['search'] ?? null,
+            'page' => $validated['page'] ?? null,
+        ], static fn (mixed $value): bool => $value !== null))->with('success', 'Role pengguna berhasil disimpan.');
     }
 }

@@ -91,9 +91,11 @@ class Pbi26AutomaticNotificationBrowserTest extends DuskTestCase
         $file = $this->photo();
 
         $this->browse(function (Browser $browser) use ($report, $file): void {
-            $browser->loginAs($this->resolver)->visitRoute('hazards.show', $report)
-                ->waitFor('@open-resolution')->click('@open-resolution')->waitFor('@resolution-form');
-            $this->observe($browser)->attach('#resolution-gallery', $file)
+            $this->observe($browser)->loginAs($this->resolver)->visitRoute('hazards.show', $report)
+                ->waitFor('@open-resolution');
+            $this->observe($browser)->click('@open-resolution')->waitFor('@resolution-form');
+            $this->observe($browser)->select('department_id', (string) $this->resolver->department_id)
+                ->attach('#resolution-gallery', $file)
                 ->waitFor('#resolution-photo-preview:not([hidden])');
             $this->observe($browser)->click('@submit-resolution')->waitForText('Pengajuan berhasil dikirim.');
             $resolution = $report->resolutions()->sole();
@@ -116,10 +118,11 @@ class Pbi26AutomaticNotificationBrowserTest extends DuskTestCase
         $resolution = $this->notificationResolution($report);
 
         $this->browse(function (Browser $browser) use ($report, $resolution, $decision, $message): void {
-            $browser->loginAs($this->administrator)
+            $this->observe($browser)->loginAs($this->administrator)
                 ->visitRoute('hazards.show', [$report, 'verifikasi' => $resolution->id])
-                ->waitFor('@verification-form-'.$resolution->id)
-                ->select('decision', $decision)->type('review_notes', 'Hasil pemeriksaan bukti penyelesaian.');
+                ->waitFor('@verification-form-'.$resolution->id);
+            $this->observe($browser)->select('decision', $decision);
+            $this->observe($browser)->type('review_notes', 'Hasil pemeriksaan bukti penyelesaian.');
             $this->observe($browser)->click('[dusk="verification-form-'.$resolution->id.'"] button[type="submit"]')
                 ->waitForText('Hasil verifikasi penyelesaian berhasil disimpan.');
             $this->assertSame($decision, $resolution->refresh()->status);
@@ -143,10 +146,11 @@ class Pbi26AutomaticNotificationBrowserTest extends DuskTestCase
             ['yes', $needsFollowUp ? 'no' : 'yes', 'yes']);
 
         $this->browse(function (Browser $browser) use ($inspection, $departmentId, $needsFollowUp): void {
-            $browser->loginAs($this->administrator)->visitRoute('daily-inspections.show', $inspection)
-                ->waitFor('#open-review')->click('#open-review')->waitFor('#review-form')
-                ->select('department_id', (string) $departmentId)
-                ->type('review_notes', 'Periksa dan tindak lanjuti temuan.');
+            $this->observe($browser)->loginAs($this->administrator)->visitRoute('daily-inspections.show', $inspection)
+                ->waitFor('#open-review');
+            $this->observe($browser)->click('#open-review')->waitFor('#review-form');
+            $this->observe($browser)->select('department_id', (string) $departmentId);
+            $this->observe($browser)->type('review_notes', 'Periksa dan tindak lanjuti temuan.');
             $this->observe($browser)->click('#review-submit')->waitForText('Review inspeksi berhasil disimpan.');
             $finding = $this->findingsOf($inspection)->first();
             if ($needsFollowUp) {
@@ -210,41 +214,43 @@ class Pbi26AutomaticNotificationBrowserTest extends DuskTestCase
     private function createReport(Browser $browser, array $payload, bool $successful = true): void
     {
         $file = $this->photo();
-        $browser->loginAs($this->reporter)->visitRoute('hazards.create')->waitFor('input[name="title"]')
-            ->type('title', $payload['title'])->type('location', $payload['location'])
-            ->type('description', $payload['description'])->type('immediate_action', $payload['immediate_action'])
-            ->select('category_id', (string) $payload['category_id'])
-            ->select('risk_level', $payload['risk_level'])
-            ->attach('input[name="photos[]"]', $file);
+        $this->observe($browser)->loginAs($this->reporter)->visitRoute('hazards.create')->waitFor('input[name="title"]');
+        $this->observe($browser)->type('title', $payload['title']);
+        $this->observe($browser)->type('location', $payload['location']);
+        $this->observe($browser)->type('description', $payload['description']);
+        $this->observe($browser)->type('immediate_action', $payload['immediate_action']);
+        $this->observe($browser)->select('category_id', (string) $payload['category_id']);
+        $this->observe($browser)->select('risk_level', $payload['risk_level']);
+        $this->observe($browser)->attach('input[name="photos[]"]', $file);
         $browser->driver->executeScript('document.querySelector(\'input[name="client_request_id"]\').value = arguments[0];', [$payload['client_request_id']]);
         $this->observe($browser)->press('#hazardSubmit');
         if ($successful) {
-            $browser->waitForText('Laporan terkirim dan menunggu verifikasi HSE.');
+            $this->observe($browser)->waitForText('Laporan terkirim dan menunggu verifikasi HSE.');
         }
     }
 
     private function changeStatus(Browser $browser, HazardReport $report, bool $changed): void
     {
-        $browser->loginAs($this->administrator)->visitRoute('hazards.show', [$report, 'ubah-status' => 1])
+        $this->observe($browser)->loginAs($this->administrator)->visitRoute('hazards.show', [$report, 'ubah-status' => 1])
             ->waitFor('#ubah-status select[name="status"]');
         if ($changed) {
-            $browser->select('status', HazardReport::STATUS_IN_PROGRESS);
+            $this->observe($browser)->select('status', HazardReport::STATUS_IN_PROGRESS);
         } else {
             $browser->script('document.querySelector(\'select[name="status"]\').add(new Option("Open", "open"));');
-            $browser->select('status', HazardReport::STATUS_OPEN);
+            $this->observe($browser)->select('status', HazardReport::STATUS_OPEN);
         }
         $this->observe($browser)->click('#ubah-status button[type="submit"]');
         if ($changed) {
-            $browser->waitForText('Status laporan berhasil diperbarui.');
+            $this->observe($browser)->waitForText('Status laporan berhasil diperbarui.');
         } else {
-            $browser->waitFor('#status-error')->assertSeeIn('#status-error', 'Perubahan status ini tidak diizinkan.');
+            $this->observe($browser)->waitFor('#status-error')->assertSeeIn('#status-error', 'Perubahan status ini tidak diizinkan.');
         }
     }
 
     private function assertNotificationVisible(Browser $browser, User $recipient, string $type, string $message): void
     {
         $notification = $recipient->notifications()->where('type', $type)->sole();
-        $browser->logout()->loginAs($recipient)->visitRoute('notifications.index')
+        $this->observe($browser)->logout()->loginAs($recipient)->visitRoute('notifications.index')
             ->waitFor('@notification-'.$notification->id)
             ->assertSeeIn('@notification-'.$notification->id, $message)
             ->assertSeeIn('@notification-'.$notification->id, 'Baru');
@@ -254,13 +260,14 @@ class Pbi26AutomaticNotificationBrowserTest extends DuskTestCase
 
     private function assertEmptyInbox(Browser $browser, User $recipient): void
     {
-        $browser->logout()->loginAs($recipient)->visitRoute('notifications.index')
+        $this->observe($browser)->logout()->loginAs($recipient)->visitRoute('notifications.index')
             ->waitForText('Belum ada notifikasi.');
+        $this->observe($browser);
     }
 
     private function observe(Browser $browser): Browser
     {
-        return $browser->pause(max(0, (int) env('DUSK_SLOWMO', 0)));
+        return $browser->pause(max(0, (int) env('DUSK_SLOWMO', 700)));
     }
 
     private function photo(): string
