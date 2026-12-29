@@ -9,10 +9,13 @@ use Database\Seeders\DemoSeeder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 
 trait BuildsAutomaticNotificationFixtures
 {
+    protected const NOTIFICATION_TEST_PASSWORD = 'TestingOnly!2026';
+
     protected User $reporter;
 
     protected User $resolver;
@@ -27,12 +30,15 @@ trait BuildsAutomaticNotificationFixtures
     {
         Model::withoutEvents(fn () => $this->seed(DemoSeeder::class));
         User::query()->whereIn('role', ['admin', 'super_admin'])->update(['is_active' => false]);
-        $this->reporter = User::factory()->create(['role' => 'employee', 'name' => 'Pelapor PBI26']);
-        $this->resolver = User::factory()->create(['role' => 'employee', 'name' => 'Penyelesai PBI26']);
-        $this->administrator = User::factory()->create(['role' => 'admin', 'name' => 'Admin PBI26']);
+        $this->reporter = User::factory()->create(['role' => 'employee', 'name' => 'Budi Santoso', 'username' => 'budi.santoso', 'password' => self::NOTIFICATION_TEST_PASSWORD]);
+        $this->resolver = User::factory()->create(['role' => 'employee', 'name' => 'Rina Wijaya', 'username' => 'rina.wijaya', 'password' => self::NOTIFICATION_TEST_PASSWORD]);
+        $this->administrator = User::factory()->create(['role' => 'admin', 'name' => 'Dewi Lestari', 'username' => 'dewi.lestari', 'password' => self::NOTIFICATION_TEST_PASSWORD]);
         $this->secondAdministrator = User::where('role', 'super_admin')->sole();
-        $this->secondAdministrator->update(['is_active' => true, 'name' => 'Admin Kedua PBI26']);
-        $this->unrelated = User::factory()->create(['role' => 'employee', 'name' => 'Karyawan Lain PBI26']);
+        $this->secondAdministrator->update(['is_active' => true, 'name' => 'Arif Pratama', 'username' => 'arif.pratama', 'password' => Hash::make(self::NOTIFICATION_TEST_PASSWORD)]);
+        $this->unrelated = User::factory()->create(['role' => 'employee', 'name' => 'Tono Saputra', 'username' => 'tono.saputra', 'password' => self::NOTIFICATION_TEST_PASSWORD]);
+        foreach ([$this->reporter, $this->resolver, $this->administrator, $this->secondAdministrator, $this->unrelated] as $user) {
+            $user->employeeRegistry->forceFill(['full_name' => $user->name])->save();
+        }
         DB::table('notifications')->delete();
     }
 
@@ -40,10 +46,10 @@ trait BuildsAutomaticNotificationFixtures
     {
         return HazardReport::withoutEvents(fn () => HazardReport::factory()->open()->create([
             'reporter_id' => $this->reporter->id,
-            'title' => 'Laporan PBI26 '.Str::uuid(),
-            'location' => 'Area Produksi A',
-            'description' => 'Ditemukan kondisi tidak aman pada peralatan kerja di area produksi.',
-            'immediate_action' => 'Memasang garis pembatas sementara di sekitar area.',
+            'title' => 'Pelindung mesin pemotong terlepas',
+            'location' => 'Bengkel Fabrikasi, meja pemotongan baja',
+            'description' => 'Pelindung pisau mesin pemotong terlepas sehingga operator berisiko terkena serpihan baja.',
+            'immediate_action' => 'Menghentikan penggunaan mesin dan memasang tanda larangan operasi.',
         ]));
     }
 
@@ -66,10 +72,10 @@ trait BuildsAutomaticNotificationFixtures
 
         return [
             'client_request_id' => (string) Str::uuid(),
-            'title' => 'Bahaya PBI26 '.Str::uuid(),
-            'location' => 'Area Produksi A',
-            'description' => 'Kabel rusak memerlukan perbaikan.',
-            'immediate_action' => 'Memasang pembatas.',
+            'title' => 'Kabel listrik terkelupas di jalur produksi',
+            'location' => 'Gedung Produksi A, dekat panel konveyor',
+            'description' => 'Lapisan kabel listrik terkelupas di jalur operator dan berisiko menyebabkan sengatan listrik.',
+            'immediate_action' => 'Mengisolasi sumber listrik dan memasang pembatas di sekitar kabel.',
             'risk_level' => 'medium',
             'category_id' => $categoryId,
             'reporter_department_id' => $this->reporter->department_id,
@@ -80,12 +86,14 @@ trait BuildsAutomaticNotificationFixtures
 
     protected function failNotificationInsert(): void
     {
-        DB::unprepared("CREATE TRIGGER pbi26_fail_notification BEFORE INSERT ON notifications FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'PBI26 controlled notification failure'");
+        $table = DB::connection()->getQueryGrammar()->wrapTable('notifications');
+        DB::unprepared("CREATE TRIGGER pbi26_fail_notification BEFORE INSERT ON {$table} FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'PBI26 controlled notification failure'");
     }
 
     protected function failSourceAudit(): void
     {
-        DB::unprepared("CREATE TRIGGER pbi26_fail_source BEFORE INSERT ON audit_logs FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'PBI26 controlled source rollback'");
+        $table = DB::connection()->getQueryGrammar()->wrapTable('audit_logs');
+        DB::unprepared("CREATE TRIGGER pbi26_fail_source BEFORE INSERT ON {$table} FOR EACH ROW BEGIN IF NEW.entity_type = 'hazard_report' AND NEW.action = 'hazard.create' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'PBI26 controlled source rollback'; END IF; END");
     }
 
     protected function removeNotificationFailureTriggers(): void
