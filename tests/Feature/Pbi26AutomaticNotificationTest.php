@@ -118,7 +118,56 @@ class Pbi26AutomaticNotificationTest extends TestCase
         $this->assertDatabaseCount('notifications', $needsFollowUp ? 1 : 0);
     }
 
-    public function test_tc26_06_source_rollback_discards_notifications(): void
+    public function test_tc26_06_revoked_administrator_stops_receiving_new_report_notifications(): void
+    {
+        $this->resolver->update(['role' => 'admin']);
+        $previousPayload = $this->notificationReportPayload();
+        $this->actingAs($this->reporter)->post(route('hazards.store'), $previousPayload)->assertSessionHas('success');
+        $previousNotification = $this->administrator->notifications()->sole();
+
+        $this->actingAs($this->secondAdministrator)->patch(route('admin.user-roles.update', $this->administrator), [
+            'role' => 'employee',
+        ])->assertSessionHas('success');
+        $this->assertSame('employee', $this->administrator->refresh()->role);
+
+        $payload = $this->notificationReportPayload();
+        $payload['title'] = 'Kabel listrik terkelupas di dekat panel konveyor cadangan';
+        $this->actingAs($this->reporter)->post(route('hazards.store'), $payload)->assertSessionHas('success');
+        $report = HazardReport::where('client_request_id', $payload['client_request_id'])->sole();
+
+        $this->assertGeneratedNotifications('hazard_created', $report->id,
+            [$this->resolver->id, $this->secondAdministrator->id], $payload['title']);
+        $this->assertSame([$previousNotification->id], $this->administrator->notifications()->pluck('id')->all());
+        $this->assertDatabaseCount('notifications', 5);
+    }
+
+    public function test_tc26_07_two_status_changes_preserve_separate_notifications(): void
+    {
+        $report = $this->notificationReport();
+        HazardReport::withoutEvents(fn () => $report->update(['status' => HazardReport::STATUS_PENDING, 'verified_at' => null]));
+
+        $this->actingAs($this->administrator)->patch(route('hazards.status.update', $report), [
+            'status' => HazardReport::STATUS_OPEN,
+        ])->assertSessionHas('success');
+        $firstNotification = $this->reporter->notifications()->sole();
+        $this->assertSame(HazardReport::STATUS_OPEN, $firstNotification->data['status']);
+
+        $this->actingAs($this->administrator)->patch(route('hazards.status.update', $report), [
+            'status' => HazardReport::STATUS_IN_PROGRESS,
+        ])->assertSessionHas('success');
+
+        $this->assertGeneratedNotifications('hazard_status_changed', $report->id,
+            [$this->reporter->id, $this->reporter->id], $report->title);
+        $notifications = $this->reporter->notifications()->get();
+        $this->assertCount(2, $notifications);
+        $this->assertEqualsCanonicalizing([HazardReport::STATUS_OPEN, HazardReport::STATUS_IN_PROGRESS],
+            $notifications->map(fn ($notification): string => $notification->data['status'])->all());
+        $this->assertSame($firstNotification->data, $notifications->firstWhere('id', $firstNotification->id)->data);
+        $this->assertSame(HazardReport::STATUS_IN_PROGRESS, $report->refresh()->status);
+        $this->assertDatabaseCount('notifications', 2);
+    }
+
+    public function test_source_rollback_discards_notifications(): void
     {
         $payload = $this->notificationReportPayload();
         $this->failSourceAudit();
@@ -130,7 +179,7 @@ class Pbi26AutomaticNotificationTest extends TestCase
         $this->assertSame([], Storage::disk('local')->allFiles());
     }
 
-    public function test_tc26_07_missing_recipients_are_logged_without_rolling_back_report(): void
+    public function test_missing_recipients_are_logged_without_rolling_back_report(): void
     {
         $this->administrator->update(['is_active' => false]);
         $this->secondAdministrator->update(['is_active' => false]);
@@ -146,7 +195,7 @@ class Pbi26AutomaticNotificationTest extends TestCase
         ))->once();
     }
 
-    public function test_tc26_08_notification_write_failure_preserves_saved_status_and_is_logged(): void
+    public function test_notification_write_failure_preserves_saved_status_and_is_logged(): void
     {
         $report = $this->notificationReport();
         $this->failNotificationInsert();
@@ -167,7 +216,8 @@ class Pbi26AutomaticNotificationTest extends TestCase
     {
         $payload = $this->notificationReportPayload();
         $recipientId = (int) $this->administrator->id;
-        DB::unprepared("CREATE TRIGGER pbi26_fail_notification BEFORE INSERT ON notifications FOR EACH ROW BEGIN IF NEW.notifiable_id = {$recipientId} THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'PBI26 controlled recipient failure'; END IF; END");
+        $table = DB::connection()->getQueryGrammar()->wrapTable('notifications');
+        DB::unprepared("CREATE TRIGGER pbi26_fail_notification BEFORE INSERT ON {$table} FOR EACH ROW BEGIN IF NEW.notifiable_id = {$recipientId} THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'PBI26 controlled recipient failure'; END IF; END");
         Log::spy();
 
         $this->actingAs($this->reporter)->post(route('hazards.store'), $payload)->assertSessionHas('success');
