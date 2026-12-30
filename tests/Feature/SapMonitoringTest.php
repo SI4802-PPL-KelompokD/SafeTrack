@@ -2,7 +2,9 @@
 
 namespace Tests\Feature;
 
+use App\Models\AturanKonversiPoin;
 use App\Models\Department;
+use App\Models\KonversiPoinSap;
 use App\Models\SapMonthlySummary;
 use App\Models\SapTarget;
 use App\Models\User;
@@ -311,7 +313,55 @@ class SapMonitoringTest extends TestCase
         $this->actingAs($this->makeUser('employee', $this->nonHseDept))
             ->get(route('sap.mine'))
             ->assertOk()
-            ->assertSee('0 poin');
+            ->assertSee('0 poin')
+            ->assertSee('Belum Capai Ambang');
+    }
+
+    public function test_karyawan_non_hse_melihat_rincian_aktivitas_hak_reward_dan_progres_di_pencapaian_sap(): void
+    {
+        $employee = $this->makeUser('employee', $this->nonHseDept);
+        $other = $this->makeUser('employee', $this->nonHseDept);
+
+        $bikeRule = AturanKonversiPoin::factory()->nonHseReward(10, 'Sepeda')->create();
+        $voucherRule = AturanKonversiPoin::factory()->nonHseReward(25, 'Voucher Belanja')->create();
+
+        $summary = $this->summary($employee, 10, 2, 1, false);
+        $summary->update(['resolution_count' => 0, 'total_points' => 13, 'reward_eligible' => true]);
+        KonversiPoinSap::create([
+            'rekap_sap_id' => $summary->id,
+            'aturan_konversi_id' => $bikeRule->id,
+            'poin_saat_konversi' => 13,
+            'ambang_saat_konversi' => 10,
+            'keterangan' => 'Sepeda',
+            'dikonversi_at' => now(),
+        ]);
+
+        $otherSummary = $this->summary($other, 20, 5, 0, false);
+        $otherSummary->update(['total_points' => 88, 'reward_eligible' => true]);
+        KonversiPoinSap::create([
+            'rekap_sap_id' => $otherSummary->id,
+            'aturan_konversi_id' => $voucherRule->id,
+            'poin_saat_konversi' => 88,
+            'ambang_saat_konversi' => 25,
+            'keterangan' => 'Motor Mini',
+            'dikonversi_at' => now(),
+        ]);
+
+        $this->actingAs($employee)
+            ->get(route('sap.mine', ['month' => 11, 'year' => 2026]))
+            ->assertOk()
+            ->assertViewIs('sap.mine')
+            ->assertSee('13 poin')
+            ->assertSee('Hak Reward K3')
+            ->assertSee('Sepeda (10 pts)')
+            ->assertSee('Menuju: Voucher Belanja')
+            ->assertSee('13 / 25 poin')
+            ->assertSee('Laporan Bahaya')
+            ->assertSee('Inspeksi Harian')
+            ->assertSee('Safety Talk')
+            ->assertSee('Resolusi Temuan')
+            ->assertDontSee('Motor Mini')
+            ->assertDontSee('88 poin');
     }
 
     public function test_karyawan_tanpa_data_pencapaian_tetap_dapat_membuka_halaman(): void

@@ -148,7 +148,7 @@ class DashboardSapService
     /**
      * @return array{name: string, required_points: int, remaining_points: int, percent: int}|null
      */
-    private function findNextReward(int $totalPoints): ?array
+    public function findNextReward(int $totalPoints): ?array
     {
         $nextRule = AturanKonversiPoin::query()
             ->where('kategori', AturanKonversiPoin::KATEGORI_NON_HSE)

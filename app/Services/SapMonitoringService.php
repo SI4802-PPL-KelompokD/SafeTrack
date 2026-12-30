@@ -7,6 +7,7 @@ use App\Models\KonversiPoinSap;
 use App\Models\SapMonthlySummary;
 use App\Models\SapTarget;
 use App\Models\User;
+use App\Services\Dashboard\DashboardSapService;
 use Carbon\Carbon;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
@@ -15,6 +16,10 @@ use Illuminate\Support\Collection;
 class SapMonitoringService
 {
     private const CONVERSION_RELATION = 'conversions.aturanKonversi';
+
+    public function __construct(
+        private readonly DashboardSapService $dashboardSapService,
+    ) {}
 
     /**
      * Memuat seluruh dataset monitoring SAP bulanan untuk halaman Admin (/sap).
@@ -45,18 +50,28 @@ class SapMonitoringService
     public function getEmployeePersonalData(User $user, string $periodDate, bool $isHse): array
     {
         $summary = SapMonthlySummary::query()
-            ->when($isHse, fn (Builder $query) => $query->with(self::CONVERSION_RELATION))
+            ->with(['eligibleReward', self::CONVERSION_RELATION])
             ->where('user_id', $user->id)
             ->where('period', $periodDate)
             ->first();
 
-        $employeeSap = ['total_points' => (int) ($summary?->total_points ?? 0)];
-        $conversions = collect();
+        $totalPoints = (int) ($summary?->total_points ?? 0);
+        $employeeSap = ['total_points' => $totalPoints];
+        $conversions = $summary?->conversionsForCategory($isHse) ?? collect();
 
         if ($isHse) {
             $targets = $user->sapTargets()->where('period', $periodDate)->get()->keyBy('activity');
             $employeeSap += $this->buildHseProgress($summary, $targets) + ['target_met' => $summary?->target_met];
-            $conversions = $summary?->conversionsForCategory(true) ?? collect();
+        } else {
+            $employeeSap += [
+                'hazard_count' => (int) ($summary?->hazard_count ?? 0),
+                'inspection_count' => (int) ($summary?->inspection_count ?? 0),
+                'safety_talk_count' => (int) ($summary?->safety_talk_count ?? 0),
+                'resolution_count' => (int) ($summary?->resolution_count ?? 0),
+                'reward_eligible' => (bool) ($summary?->reward_eligible || $conversions->isNotEmpty()),
+                'eligible_reward' => $summary?->eligibleReward,
+                'next_reward' => $this->dashboardSapService->findNextReward($totalPoints),
+            ];
         }
 
         return [
