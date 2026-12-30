@@ -84,6 +84,7 @@ class Pbi24KonversiPoinSapBrowserTest extends DuskTestCase
         $this->period = now(IdFormat::TZ)->startOfMonth()->toDateString();
         $this->assertSame(Pbi23SapSeeder::MONTH, $this->period);
         $this->currentUsername = null;
+        $this->assertEmptySapLedger();
     }
 
     protected function tearDown(): void
@@ -167,21 +168,6 @@ class Pbi24KonversiPoinSapBrowserTest extends DuskTestCase
         return Reward::query()->where('name', $name)->where('required_points', $threshold)->latest('id')->firstOrFail();
     }
 
-    private function addHseTargetViaPbi22Form(Browser $browser, int $threshold = 10): AturanKonversiPoin
-    {
-        $this->openConversionRulesPage($browser)
-            ->click('@target-hse-add')->waitFor('@rule-editor')
-            ->type('@rule-threshold', (string) $threshold)
-            ->pause($this->demoMilliseconds(3))
-            ->click('@rule-save')
-            ->waitForTextIn('@aturan-konversi-success', 'Target HSE berhasil ditambahkan.')
-            ->waitForTextIn('@target-hse-table', $threshold.' poin')
-            ->pause($this->demoMilliseconds(3));
-
-        return AturanKonversiPoin::kategori(AturanKonversiPoin::KATEGORI_HSE)
-            ->where('ambang_poin', $threshold)->latest('id')->firstOrFail();
-    }
-
     private function submitAndVerifyHazardViaPbi11And14(Browser $browser, User $reporter, string $title): HazardReport
     {
         $this->ensureLoggedInAs($browser, $reporter);
@@ -202,11 +188,10 @@ class Pbi24KonversiPoinSapBrowserTest extends DuskTestCase
 
     public function test_tc01_non_hse_exact_threshold(): void
     {
-        $this->submitActivities($this->employee, hazards: 6, inspections: 2, talks: 0, resolutions: 1);
-        $auditTables = ['rewards', ...self::AUDIT_TABLES];
-        $beforeAudit = [];
-
-        $this->browse(function (Browser $browser) use (&$beforeAudit, $auditTables): void {
+        $this->browse(function (Browser $browser): void {
+            $this->earnPointsViaChrome($browser, $this->employee, hazards: 6, inspections: 2, talks: 0, resolutions: 1);
+            $auditTables = ['rewards', ...self::AUDIT_TABLES];
+            $beforeAudit = [];
             // 1. Admin login via /login & input aturan Sepeda (10 pts) via form #ST-26 (PBI-22).
             $this->addRewardViaPbi22Form($browser, self::BIKE, 10);
 
@@ -222,7 +207,7 @@ class Pbi24KonversiPoinSapBrowserTest extends DuskTestCase
             $this->assertFalse($this->summary($this->employee)->reward_eligible);
             $this->assertDatabaseCount('konversi_poin_sap', 0);
             $browser->visitRoute('hazards.show', $report)->waitForText('Menunggu Verifikasi')
-                ->screenshot('TC-01-pending');
+                ->tap($this->sapEvidence('TC-01-pending'));
             $this->ensureLoggedInAs($browser, $this->admin);
             $this->verifyHazardViaPbi14Form($browser, $report);
 
@@ -232,24 +217,23 @@ class Pbi24KonversiPoinSapBrowserTest extends DuskTestCase
                 ->assertSeeIn(self::RESULTS, $this->employee->name)
                 ->tap($this->exactSapValue(self::CONVERTED_POINTS, '10 pts'))
                 ->tap($this->exactSapValue(self::CONVERSION_THRESHOLD, '10 pts'))
-                ->assertSeeIn(self::RESULTS, self::BIKE)->scrollIntoView(self::RESULTS)->pause($this->demoMilliseconds(5))->screenshot('TC-01');
-        });
+                ->assertSeeIn(self::RESULTS, self::BIKE)->scrollIntoView(self::RESULTS)->pause($this->demoMilliseconds(5))->tap($this->sapEvidence('TC-01'));
 
-        $summary = $this->summary($this->employee);
-        $this->assertTrue($summary->reward_eligible);
-        $this->assertSame(10, $summary->total_points);
-        $this->assertSame([7, 2, 0, 1], [$summary->hazard_count, $summary->inspection_count, $summary->safety_talk_count, $summary->resolution_count]);
-        $this->assertSame(10, $summary->conversions()->sole()->poin_saat_konversi);
-        $this->printSapAuditComparison('ST-28 TC-01 (Login Visual + Form #ST-26 + PBI-11/14: 9 pts -> 10 pts Sepeda)', $beforeAudit, $this->captureSapAuditState($auditTables, $this->period));
+            $summary = $this->summary($this->employee);
+            $this->assertTrue($summary->reward_eligible);
+            $this->assertSame(10, $summary->total_points);
+            $this->assertSame([7, 2, 0, 1], [$summary->hazard_count, $summary->inspection_count, $summary->safety_talk_count, $summary->resolution_count]);
+            $this->assertSame(10, $summary->conversions()->sole()->poin_saat_konversi);
+            $this->printSapAuditComparison('ST-28 TC-01 (Login Visual + Form #ST-26 + PBI-11/14: 9 pts -> 10 pts Sepeda)', $beforeAudit, $this->captureSapAuditState($auditTables, $this->period));
+        });
     }
 
     public function test_tc02_non_hse_above_threshold(): void
     {
-        $this->submitActivities($this->employee, hazards: 10, inspections: 2, talks: 0, resolutions: 1);
-        $auditTables = ['rewards', 'daily_inspection', ...self::AUDIT_TABLES];
-        $beforeAudit = [];
-
-        $this->browse(function (Browser $browser) use (&$beforeAudit, $auditTables): void {
+        $this->browse(function (Browser $browser): void {
+            $this->earnPointsViaChrome($browser, $this->employee, hazards: 10, inspections: 2, talks: 0, resolutions: 1);
+            $auditTables = ['rewards', 'daily_inspection', ...self::AUDIT_TABLES];
+            $beforeAudit = [];
             // 1. Admin login via /login & input aturan Sepeda (10 pts) via form #ST-26 (PBI-22).
             $this->addRewardViaPbi22Form($browser, self::BIKE, 10);
 
@@ -272,24 +256,23 @@ class Pbi24KonversiPoinSapBrowserTest extends DuskTestCase
                 ->assertSeeIn(self::RESULTS, $this->employee->name)
                 ->tap($this->exactSapValue(self::CONVERTED_POINTS, '14 pts'))
                 ->tap($this->exactSapValue(self::CONVERSION_THRESHOLD, '10 pts'))
-                ->assertSeeIn(self::RESULTS, self::BIKE)->scrollIntoView(self::RESULTS)->pause($this->demoMilliseconds(5))->screenshot('TC-02');
-        });
+                ->assertSeeIn(self::RESULTS, self::BIKE)->scrollIntoView(self::RESULTS)->pause($this->demoMilliseconds(5))->tap($this->sapEvidence('TC-02'));
 
-        $summary = $this->summary($this->employee);
-        $this->assertTrue($summary->reward_eligible);
-        $this->assertSame(14, $summary->total_points);
-        $this->assertSame([10, 3, 0, 1], [$summary->hazard_count, $summary->inspection_count, $summary->safety_talk_count, $summary->resolution_count]);
-        $this->assertSame(14, $summary->conversions()->sole()->poin_saat_konversi);
-        $this->printSapAuditComparison('ST-28 TC-02 (Login Visual + PBI-17 Karyawan -> PBI-25 Review Admin: 14 pts -> Sepeda 1x)', $beforeAudit, $this->captureSapAuditState($auditTables, $this->period));
+            $summary = $this->summary($this->employee);
+            $this->assertTrue($summary->reward_eligible);
+            $this->assertSame(14, $summary->total_points);
+            $this->assertSame([10, 3, 0, 1], [$summary->hazard_count, $summary->inspection_count, $summary->safety_talk_count, $summary->resolution_count]);
+            $this->assertSame(14, $summary->conversions()->sole()->poin_saat_konversi);
+            $this->printSapAuditComparison('ST-28 TC-02 (Login Visual + PBI-17 Karyawan -> PBI-25 Review Admin: 14 pts -> Sepeda 1x)', $beforeAudit, $this->captureSapAuditState($auditTables, $this->period));
+        });
     }
 
     public function test_tc03_exact_hse_target(): void
     {
-        $this->prepareHseActivityTargets($this->hse, $this->period);
-        $this->submitActivities($this->hse, hazards: 6, inspections: 3, talks: 0, resolutions: 0);
-        $beforeAudit = [];
-
-        $this->browse(function (Browser $browser) use (&$beforeAudit): void {
+        $this->browse(function (Browser $browser): void {
+            $this->prepareHseActivityTargets($this->hse, $this->period);
+            $this->earnPointsViaChrome($browser, $this->hse, hazards: 6, inspections: 3, talks: 0, resolutions: 0);
+            $beforeAudit = [];
             // 1. Admin login via /login & input Target HSE (10 pts) via form #ST-26 (PBI-22).
             $this->addHseTargetViaPbi22Form($browser, 10);
 
@@ -302,19 +285,19 @@ class Pbi24KonversiPoinSapBrowserTest extends DuskTestCase
             $this->center($browser, '#hseAchievementTable')->assertMissing('#sapTargetsEmpty')
                 ->tap($this->exactSapValue('#hseAchievementTable .badge-points', '9 pts'))
                 ->tap($this->exactSapValue('#hseAchievementTable tbody td:nth-child(6) strong', '83,33%'))->assertSeeIn('#hseAchievementTable', 'Target Belum Terpenuhi')
-                ->screenshot('TC-03-01-admin');
+                ->tap($this->sapEvidence('TC-03-01-admin'));
             $this->personalDashboard($browser, $this->hse)->waitFor('[data-hse-targets]');
             $this->center($browser, '[data-hse-targets]')->tap($this->exactSapValue('[data-hse-targets] > div:nth-child(1) strong', '6 / 4 (100%)'))
                 ->tap($this->exactSapValue('[data-hse-targets] > div:nth-child(2) strong', '3 / 3 (100%)'))->tap($this->exactSapValue('[data-hse-targets] > div:nth-child(3) strong', '0 / 1 (0%)'))
-                ->pause($this->demoMilliseconds(5))->screenshot('TC-03-02-ringkasan');
+                ->pause($this->demoMilliseconds(5))->tap($this->sapEvidence('TC-03-02-ringkasan'));
             $browser->visitRoute('sap.mine')->waitFor('section.stats')->assertMissing('#employeeSapEmpty')
                 ->tap($this->exactSapValue('section.stats > div:last-child strong', '83,33%'))->tap($this->exactSapValue('section.stats > div:nth-child(3) strong', '0 / 1'))
-                ->pause($this->demoMilliseconds(5))->screenshot('TC-03-03-pencapaian');
+                ->pause($this->demoMilliseconds(5))->tap($this->sapEvidence('TC-03-03-pencapaian'));
             $this->submitAndVerifyTalk($browser, $this->hse, self::TALK_TOPIC, function (SafetyTalk $talk) use ($browser): void {
                 $this->assertNull($talk->verified_at);
                 $this->assertSame(9, $this->summary($this->hse)->total_points);
                 $this->assertDatabaseCount('konversi_poin_sap', 0);
-                $browser->screenshot('TC-03-04-menunggu');
+                $browser->tap($this->sapEvidence('TC-03-04-menunggu'));
             });
 
             // 4. AFTER: Target bulanan terpenuhi tanpa reward.
@@ -322,29 +305,28 @@ class Pbi24KonversiPoinSapBrowserTest extends DuskTestCase
             $browser->visitRoute('sap.index')->waitFor(self::RESULTS)->tap($this->fitSapTablesForScreenshot(...))->tap($this->exactSapValue('#hseAchievementTable tbody [data-col="safety_talk"] strong', '1 / 1'))
                 ->assertSeeIn(self::RESULTS, self::TARGET)
                 ->assertSeeIn(self::RESULTS, $this->hse->name)
-                ->tap($this->exactSapValue(self::CONVERTED_POINTS, '10 pts'))->scrollIntoView(self::RESULTS)->pause($this->demoMilliseconds(5))->screenshot('TC-03');
+                ->tap($this->exactSapValue(self::CONVERTED_POINTS, '10 pts'))->scrollIntoView(self::RESULTS)->pause($this->demoMilliseconds(5))->tap($this->sapEvidence('TC-03'));
             $this->personalDashboard($browser, $this->hse)->waitFor('[data-hse-targets]');
             $this->center($browser, '[data-hse-targets]')->tap($this->exactSapValue('[data-hse-targets] > div:nth-child(3) strong', '1 / 1 (100%)'))
-                ->assertSeeIn(self::PERSONAL_TARGET, self::TARGET)->screenshot('TC-03-05-terpenuhi');
+                ->assertSeeIn(self::PERSONAL_TARGET, self::TARGET)->tap($this->sapEvidence('TC-03-05-terpenuhi'));
             $browser->visitRoute('sap.mine')->waitFor('section.stats')->tap($this->exactSapValue('section.stats > div:nth-child(3) strong', '1 / 1'))
                 ->tap($this->exactSapValue('section.stats > div:last-child strong', '100,00%'))->assertSeeIn('section.stats', self::TARGET)
-                ->screenshot('TC-03-06-pencapaian');
-        });
+                ->tap($this->sapEvidence('TC-03-06-pencapaian'));
 
-        $summary = $this->summary($this->hse);
-        $this->assertTrue($summary->target_met);
-        $this->assertFalse($summary->reward_eligible);
-        $this->assertSame([6, 3, 1, 0], [$summary->hazard_count, $summary->inspection_count, $summary->safety_talk_count, $summary->resolution_count]);
-        $this->printSapAuditComparison('ST-28 TC-03 (Login Visual + Form #ST-26 + PBI-20/21 Safety Talk: 9 pts -> 10 pts Terpenuhi)', $beforeAudit, $this->captureSapAuditState(self::AUDIT_TABLES, $this->period));
+            $summary = $this->summary($this->hse);
+            $this->assertTrue($summary->target_met);
+            $this->assertFalse($summary->reward_eligible);
+            $this->assertSame([6, 3, 1, 0], [$summary->hazard_count, $summary->inspection_count, $summary->safety_talk_count, $summary->resolution_count]);
+            $this->printSapAuditComparison('ST-28 TC-03 (Login Visual + Form #ST-26 + PBI-20/21 Safety Talk: 9 pts -> 10 pts Terpenuhi)', $beforeAudit, $this->captureSapAuditState(self::AUDIT_TABLES, $this->period));
+        });
     }
 
     public function test_tc04_both_rewards_are_recorded_without_spending_points(): void
     {
-        $this->submitActivities($this->employee, hazards: 19, inspections: 5, talks: 2, resolutions: 3);
-        $auditTables = ['rewards', ...self::AUDIT_TABLES];
-        $beforeAudit = [];
-
-        $this->browse(function (Browser $browser) use (&$beforeAudit, $auditTables): void {
+        $this->browse(function (Browser $browser): void {
+            $this->earnPointsViaChrome($browser, $this->employee, hazards: 19, inspections: 5, talks: 2, resolutions: 3);
+            $auditTables = ['rewards', ...self::AUDIT_TABLES];
+            $beforeAudit = [];
             // 1. Admin login via /login & input 2 aturan reward (Sepeda 10 & Voucher Belanja 25) via form #ST-26.
             $this->addRewardViaPbi22Form($browser, self::BIKE, 10);
             $this->addRewardViaPbi22Form($browser, self::VOUCHER, 25);
@@ -357,25 +339,24 @@ class Pbi24KonversiPoinSapBrowserTest extends DuskTestCase
             $this->calculate($browser)->tap($this->exactSapValue(self::TOTAL, '30'))->pause($this->demoMilliseconds(5))
                 ->assertCount(self::RESULTS.' tbody tr', 2)
                 ->assertSeeIn(self::RESULTS, self::BIKE)->assertSeeIn(self::RESULTS, self::VOUCHER)
-                ->scrollIntoView(self::RESULTS)->pause($this->demoMilliseconds(5))->screenshot('TC-04');
-        });
+                ->scrollIntoView(self::RESULTS)->pause($this->demoMilliseconds(5))->tap($this->sapEvidence('TC-04'));
 
-        $summary = $this->summary($this->employee);
-        $this->assertSame(30, $summary->total_points);
-        $this->assertSame([20, 5, 2, 3], [$summary->hazard_count, $summary->inspection_count, $summary->safety_talk_count, $summary->resolution_count]);
-        $this->assertSame([10, 25], $summary->conversions->pluck('ambang_saat_konversi')->all());
-        $this->printSapAuditComparison('ST-28 TC-04 (Login Visual + Form #ST-26 2 Reward + PBI-11/14: 30 pts utuh -> Sepeda & Voucher)', $beforeAudit, $this->captureSapAuditState($auditTables, $this->period));
+            $summary = $this->summary($this->employee);
+            $this->assertSame(30, $summary->total_points);
+            $this->assertSame([20, 5, 2, 3], [$summary->hazard_count, $summary->inspection_count, $summary->safety_talk_count, $summary->resolution_count]);
+            $this->assertSame([10, 25], $summary->conversions->pluck('ambang_saat_konversi')->all());
+            $this->printSapAuditComparison('ST-28 TC-04 (Login Visual + Form #ST-26 2 Reward + PBI-11/14: 30 pts utuh -> Sepeda & Voucher)', $beforeAudit, $this->captureSapAuditState($auditTables, $this->period));
+        });
     }
 
     public function test_tc05_two_refreshes_do_not_duplicate_a_conversion(): void
     {
-        $this->submitActivities($this->employee, hazards: 6, inspections: 2, talks: 0, resolutions: 1);
-        $this->assertSame(9, $this->summary($this->employee)->total_points);
-        $this->assertDatabaseCount('konversi_poin_sap', 0);
-        $beforeAudit = $this->captureSapAuditState(self::AUDIT_TABLES, $this->period);
-        $checkpoints = [];
-
-        $this->browse(function (Browser $browser) use (&$checkpoints): void {
+        $this->browse(function (Browser $browser): void {
+            $this->earnPointsViaChrome($browser, $this->employee, hazards: 6, inspections: 2, talks: 0, resolutions: 1);
+            $this->assertSame(9, $this->summary($this->employee)->total_points);
+            $this->assertDatabaseCount('konversi_poin_sap', 0);
+            $beforeAudit = $this->captureSapAuditState(self::AUDIT_TABLES, $this->period);
+            $checkpoints = [];
             // 1. Admin login via /login & input Sepeda (10) via form #ST-26 + Karyawan kirim laporan ke-7 via PBI-11/14.
             $this->addRewardViaPbi22Form($browser, self::BIKE, 10);
             $this->submitAndVerifyHazardViaPbi11And14($browser, $this->employee, 'Laporan bahaya penentu TC-05');
@@ -387,23 +368,22 @@ class Pbi24KonversiPoinSapBrowserTest extends DuskTestCase
 
             // 3. Refresh #2 -> AFTER: baris konversi identik (idempoten).
             $this->recalculate($browser)->assertCount(self::RESULTS.' tbody tr', 1)
-                ->assertSeeIn(self::RESULTS, self::BIKE)->scrollIntoView(self::RESULTS)->screenshot('TC-05');
+                ->assertSeeIn(self::RESULTS, self::BIKE)->scrollIntoView(self::RESULTS)->tap($this->sapEvidence('TC-05'));
             $this->assertSame($before, KonversiPoinSap::sole()->getAttributes());
-        });
 
-        $this->printSapAuditComparison('ST-28 TC-05 (Login Visual + Form #ST-26 + PBI-11/14 lalu Hitung Ulang 2x: tetap 1 baris identik)', $beforeAudit, $this->captureSapAuditState(self::AUDIT_TABLES, $this->period), $checkpoints);
+            $this->printSapAuditComparison('ST-28 TC-05 (Login Visual + Form #ST-26 + PBI-11/14 lalu Hitung Ulang 2x: tetap 1 baris identik)', $beforeAudit, $this->captureSapAuditState(self::AUDIT_TABLES, $this->period), $checkpoints);
+        });
     }
 
     public function test_tc06_corrected_total_revokes_the_only_reward(): void
     {
-        $this->submitActivities($this->employee, hazards: 11);
-        $auditTables = ['aturan_konversi_poin', 'hazard_reports', 'history_sap', 'konversi_poin_sap', 'sap_log_perhitungan'];
-        $this->assertSame(11, $this->summary($this->employee)->total_points);
-        $this->assertDatabaseCount('konversi_poin_sap', 0);
-        $beforeAudit = $this->captureSapAuditState($auditTables, $this->period);
-        $checkpoints = [];
-
-        $this->browse(function (Browser $browser) use (&$checkpoints, $auditTables): void {
+        $this->browse(function (Browser $browser): void {
+            $this->earnPointsViaChrome($browser, $this->employee, hazards: 11);
+            $auditTables = ['aturan_konversi_poin', 'hazard_reports', 'history_sap', 'konversi_poin_sap', 'sap_log_perhitungan'];
+            $this->assertSame(11, $this->summary($this->employee)->total_points);
+            $this->assertDatabaseCount('konversi_poin_sap', 0);
+            $beforeAudit = $this->captureSapAuditState($auditTables, $this->period);
+            $checkpoints = [];
             // 1. Admin login & input Sepeda (10) via #ST-26 + Karyawan kirim laporan ke-12 via PBI-11/14 -> 12 pts & Sepeda terbit.
             $this->addRewardViaPbi22Form($browser, self::BIKE, 10);
             $twelfthReport = $this->submitAndVerifyHazardViaPbi11And14($browser, $this->employee, 'Laporan bahaya ke-12 untuk diarsipkan TC-06');
@@ -411,7 +391,7 @@ class Pbi24KonversiPoinSapBrowserTest extends DuskTestCase
             $this->calculate($browser)->assertSeeIn(self::RESULTS, self::BIKE)->tap($this->exactSapValue(self::TOTAL, '12'));
             $checkpoints['Sebelum empat laporan diarsipkan'] = $this->captureSapAuditState($auditTables, $this->period);
 
-            $this->center($browser, self::RESULTS)->screenshot('TC-06-sebelum-arsip');
+            $this->center($browser, self::RESULTS)->tap($this->sapEvidence('TC-06-sebelum-arsip'));
             $reports = HazardReport::where('reporter_id', $this->employee->id)
                 ->where('id', '!=', $twelfthReport->id)
                 ->orderBy('id')->limit(3)->get()->push($twelfthReport);
@@ -444,7 +424,7 @@ class Pbi24KonversiPoinSapBrowserTest extends DuskTestCase
                     } else {
                         $browser->assertDontSeeIn(self::TOP, self::BIKE)->assertPresent(self::EMPTY);
                     }
-                    $this->center($browser, self::TOP)->pause($this->demoMilliseconds(5))->screenshot('TC-06-'.$points.'pts');
+                    $this->center($browser, self::TOP)->pause($this->demoMilliseconds(5))->tap($this->sapEvidence('TC-06-'.$points.'pts'));
                     $checkpoints['Setelah arsip, '.$points.' poin'] = $this->captureSapAuditState($auditTables, $this->period);
                 }
             }
@@ -453,12 +433,12 @@ class Pbi24KonversiPoinSapBrowserTest extends DuskTestCase
             $this->calculate($browser)->tap($this->exactSapValue(self::TOTAL, '8'))
                 ->assertSeeIn(self::TOP, self::BELOW)->assertPresent(self::EMPTY)
                 ->assertSeeIn(self::EMPTY, 'Belum ada hasil konversi poin SAP pada periode ini')
-                ->screenshot('TC-06');
-        });
+                ->tap($this->sapEvidence('TC-06'));
 
-        $this->assertFalse($this->summary($this->employee)->reward_eligible);
-        $this->assertDatabaseCount('konversi_poin_sap', 0);
-        $this->printSapAuditComparison('ST-28 TC-06 (Login Visual + PBI-11/14 lalu Hapus via Modal PBI-16: 12 pts -> 8 pts cabut Sepeda)', $beforeAudit, $this->captureSapAuditState($auditTables, $this->period), $checkpoints);
+            $this->assertFalse($this->summary($this->employee)->reward_eligible);
+            $this->assertDatabaseCount('konversi_poin_sap', 0);
+            $this->printSapAuditComparison('ST-28 TC-06 (Login Visual + PBI-11/14 lalu Hapus via Modal PBI-16: 12 pts -> 8 pts cabut Sepeda)', $beforeAudit, $this->captureSapAuditState($auditTables, $this->period), $checkpoints);
+        });
     }
 
     private function serverLogPath(): string
@@ -506,10 +486,9 @@ class Pbi24KonversiPoinSapBrowserTest extends DuskTestCase
 
     public function test_tc07_below_threshold(): void
     {
-        $this->submitActivities($this->employee, hazards: 8);
-        $beforeAudit = [];
-
-        $this->browse(function (Browser $browser) use (&$beforeAudit): void {
+        $this->browse(function (Browser $browser): void {
+            $this->earnPointsViaChrome($browser, $this->employee, hazards: 8);
+            $beforeAudit = [];
             $this->addRewardViaPbi22Form($browser, self::BIKE, 10);
             $beforeAudit = $this->captureSapAuditState(self::AUDIT_TABLES, $this->period);
             $offset = $this->serverLogOffset();
@@ -521,28 +500,27 @@ class Pbi24KonversiPoinSapBrowserTest extends DuskTestCase
                 ->assertPresent(self::EMPTY)->assertMissing(self::RESULTS)
                 ->assertSeeIn(self::TOP, self::BELOW)->tap($this->exactSapValue(self::TOP_POINTS, '9 pts'));
             $browser->tap($this->exactSapValue('@sap-reward-status-'.$this->employee->id, self::BELOW.' · Kurang 1 poin'));
-            $this->center($browser, self::TOP)->pause($this->demoMilliseconds(5))->screenshot('TC-07');
-        });
+            $this->center($browser, self::TOP)->pause($this->demoMilliseconds(5))->tap($this->sapEvidence('TC-07'));
 
-        $summary = $this->summary($this->employee);
-        $this->assertSame(9, $summary->total_points);
-        $this->assertFalse($summary->reward_eligible);
-        $this->assertNull($summary->target_met);
-        $this->assertDatabaseCount('konversi_poin_sap', 0);
-        $this->printSapAuditComparison('ST-28 TC-07 (Login Visual + Form #ST-26 ambang 10 + PBI-11/14 9 pts: Belum Mencapai Ambang)', $beforeAudit, $this->captureSapAuditState(self::AUDIT_TABLES, $this->period));
+            $summary = $this->summary($this->employee);
+            $this->assertSame(9, $summary->total_points);
+            $this->assertFalse($summary->reward_eligible);
+            $this->assertNull($summary->target_met);
+            $this->assertDatabaseCount('konversi_poin_sap', 0);
+            $this->printSapAuditComparison('ST-28 TC-07 (Login Visual + Form #ST-26 ambang 10 + PBI-11/14 9 pts: Belum Mencapai Ambang)', $beforeAudit, $this->captureSapAuditState(self::AUDIT_TABLES, $this->period));
+        });
     }
 
     public function test_tc08_without_rules(): void
     {
-        $this->submitActivities($this->employee, hazards: 6, inspections: 2, talks: 0, resolutions: 1);
-        $beforeAudit = [];
-
-        $this->browse(function (Browser $browser) use (&$beforeAudit): void {
+        $this->browse(function (Browser $browser): void {
+            $this->earnPointsViaChrome($browser, $this->employee, hazards: 6, inspections: 2, talks: 0, resolutions: 1);
+            $beforeAudit = [];
             // 1. Admin login via /login & tunjukkan langsung halaman #ST-26 kosong ("Belum ada aturan tersimpan.").
             $this->openConversionRulesPage($browser)
                 ->waitForTextIn('@reward-list-status', 'Belum ada aturan tersimpan.')
                 ->waitForTextIn('@target-hse-list-status', 'Belum ada aturan tersimpan.');
-            $browser->screenshot('TC-08-tanpa-aturan');
+            $browser->tap($this->sapEvidence('TC-08-tanpa-aturan'));
             $beforeAudit = $this->captureSapAuditState(self::AUDIT_TABLES, $this->period);
 
             // 2. Logout -> Karyawan Demo login & kirim laporan ke-7 (PBI-11) -> Logout -> Admin verifikasi (PBI-14).
@@ -556,29 +534,29 @@ class Pbi24KonversiPoinSapBrowserTest extends DuskTestCase
                 ->assertPresent(self::EMPTY)->assertMissing(self::RESULTS)->tap($this->exactSapValue(self::TOP_POINTS, '10 pts'));
             $this->assertRuleLog($refreshOffset, $this->employee, AturanKonversiPoin::KATEGORI_NON_HSE);
             $this->assertRewardStatus($browser, 'Belum ada aturan aktif');
-            $this->center($browser, self::TOP)->pause($this->demoMilliseconds(5))->screenshot('TC-08');
-        });
+            $this->center($browser, self::TOP)->pause($this->demoMilliseconds(5))->tap($this->sapEvidence('TC-08'));
 
-        $summary = $this->summary($this->employee);
-        $this->assertSame(10, $summary->total_points);
-        $this->assertFalse($summary->reward_eligible);
-        $this->assertNull($summary->target_met);
-        $this->assertDatabaseCount('konversi_poin_sap', 0);
-        $this->printSapAuditComparison('ST-28 TC-08 (Login Visual + #ST-26 kosong + PBI-11/14 10 pts: 0 konversi, kegagalan UC-26 tercatat)', $beforeAudit, $this->captureSapAuditState(self::AUDIT_TABLES, $this->period));
+            $summary = $this->summary($this->employee);
+            $this->assertSame(10, $summary->total_points);
+            $this->assertFalse($summary->reward_eligible);
+            $this->assertNull($summary->target_met);
+            $this->assertDatabaseCount('konversi_poin_sap', 0);
+            $this->printSapAuditComparison('ST-28 TC-08 (Login Visual + #ST-26 kosong + PBI-11/14 10 pts: 0 konversi, kegagalan UC-26 tercatat)', $beforeAudit, $this->captureSapAuditState(self::AUDIT_TABLES, $this->period));
+        });
     }
 
     public function test_tc09_inactive_rule(): void
     {
-        $this->submitActivities($this->employee, hazards: 6, inspections: 2, talks: 0, resolutions: 1);
-        $beforeAudit = [];
-
-        $this->browse(function (Browser $browser) use (&$beforeAudit): void {
-            // 1. Admin login & input Sepeda (10) via form #ST-26, lalu nonaktifkan & tampilkan badge Nonaktif.
+        $this->browse(function (Browser $browser): void {
+            $this->earnPointsViaChrome($browser, $this->employee, hazards: 6, inspections: 2, talks: 0, resolutions: 1);
+            $beforeAudit = [];
+            // ST-26 hanya menyediakan tambah, edit, dan hapus. Status nonaktif adalah prasyarat teknis TC-09.
             $reward = $this->addRewardViaPbi22Form($browser, self::BIKE, 10);
             $reward->update(['is_active' => false]);
             $reward->aturanKonversi()->update(['aktif' => false]);
+            $this->recordSapStage('Prasyarat teknis TC-09 · aturan nonaktif tanpa mengubah saldo');
             $this->openConversionRulesPage($browser)->waitForTextIn('@reward-row-'.$reward->id, 'Nonaktif');
-            $browser->screenshot('TC-09-sepeda-nonaktif');
+            $browser->tap($this->sapEvidence('TC-09-sepeda-nonaktif'));
             $beforeAudit = $this->captureSapAuditState(self::AUDIT_TABLES, $this->period);
 
             // 2. Logout -> Karyawan Demo login & kirim laporan ke-7 (PBI-11) -> Logout -> Admin verifikasi (PBI-14).
@@ -591,26 +569,25 @@ class Pbi24KonversiPoinSapBrowserTest extends DuskTestCase
                 ->tap($this->exactSapValue(self::CONVERSION_COUNTS, self::NO_CONVERSIONS))
                 ->assertPresent(self::EMPTY)->assertMissing(self::RESULTS);
             $this->assertRewardStatus($browser, 'Reward Non-HSE nonaktif');
-            $this->center($browser, self::TOP)->pause($this->demoMilliseconds(5))->screenshot('TC-09');
-        });
+            $this->center($browser, self::TOP)->pause($this->demoMilliseconds(5))->tap($this->sapEvidence('TC-09'));
 
-        $summary = $this->summary($this->employee);
-        $this->assertSame(10, $summary->total_points);
-        $this->assertFalse($summary->reward_eligible);
-        $this->assertNull($summary->target_met);
-        $this->assertDatabaseCount('konversi_poin_sap', 0);
-        $this->printSapAuditComparison('ST-28 TC-09 (Login Visual + Aturan Nonaktif #ST-26 + PBI-11/14 10 pts: 0 konversi)', $beforeAudit, $this->captureSapAuditState(self::AUDIT_TABLES, $this->period));
+            $summary = $this->summary($this->employee);
+            $this->assertSame(10, $summary->total_points);
+            $this->assertFalse($summary->reward_eligible);
+            $this->assertNull($summary->target_met);
+            $this->assertDatabaseCount('konversi_poin_sap', 0);
+            $this->printSapAuditComparison('ST-28 TC-09 (Login Visual + Aturan Nonaktif #ST-26 + PBI-11/14 10 pts: 0 konversi)', $beforeAudit, $this->captureSapAuditState(self::AUDIT_TABLES, $this->period));
+        });
     }
 
     public function test_tc10_non_hse_cannot_earn_hse_target(): void
     {
-        $this->submitActivities($this->employee, hazards: 6, inspections: 2, talks: 0, resolutions: 1);
-        $beforeAudit = [];
-
-        $this->browse(function (Browser $browser) use (&$beforeAudit): void {
+        $this->browse(function (Browser $browser): void {
+            $this->earnPointsViaChrome($browser, $this->employee, hazards: 6, inspections: 2, talks: 0, resolutions: 1);
+            $beforeAudit = [];
             // 1. Admin login & hanya input Target HSE (10) via form #ST-26.
             $this->addHseTargetViaPbi22Form($browser, 10);
-            $browser->screenshot('TC-10-hanya-target-hse');
+            $browser->tap($this->sapEvidence('TC-10-hanya-target-hse'));
             $beforeAudit = $this->captureSapAuditState(self::AUDIT_TABLES, $this->period);
 
             // 2. Karyawan Non-HSE login & capai 10 pts via form PBI-11/14.
@@ -624,28 +601,27 @@ class Pbi24KonversiPoinSapBrowserTest extends DuskTestCase
                 ->assertPresent(self::EMPTY)->assertMissing(self::RESULTS)
                 ->assertSeeIn(self::TOP, $this->employee->name)->tap($this->exactSapValue(self::TOP_POINTS, '10 pts'));
             $this->assertRewardStatus($browser, 'Belum ada aturan Non-HSE');
-            $this->center($browser, self::TOP)->screenshot('TC-10-non-hse');
+            $this->center($browser, self::TOP)->tap($this->sapEvidence('TC-10-non-hse'));
 
             $this->personalDashboard($browser, $this->employee)
                 ->tap($this->exactSapValue('[data-stat-card="sap"] .card-stat-val', '10'))
                 ->assertMissing(self::PERSONAL_TARGET)->assertMissing(self::PERSONAL_REWARDS)
-                ->pause($this->demoMilliseconds(5))->screenshot('TC-10');
-        });
+                ->pause($this->demoMilliseconds(5))->tap($this->sapEvidence('TC-10'));
 
-        $summary = $this->summary($this->employee);
-        $this->assertSame(10, $summary->total_points);
-        $this->assertFalse($summary->reward_eligible);
-        $this->assertNull($summary->target_met);
-        $this->assertDatabaseCount('konversi_poin_sap', 0);
-        $this->printSapAuditComparison('ST-28 TC-10 (Login Visual + #ST-26 hanya Target HSE + Non-HSE 10 pts: 0 konversi)', $beforeAudit, $this->captureSapAuditState(self::AUDIT_TABLES, $this->period));
+            $summary = $this->summary($this->employee);
+            $this->assertSame(10, $summary->total_points);
+            $this->assertFalse($summary->reward_eligible);
+            $this->assertNull($summary->target_met);
+            $this->assertDatabaseCount('konversi_poin_sap', 0);
+            $this->printSapAuditComparison('ST-28 TC-10 (Login Visual + #ST-26 hanya Target HSE + Non-HSE 10 pts: 0 konversi)', $beforeAudit, $this->captureSapAuditState(self::AUDIT_TABLES, $this->period));
+        });
     }
 
     public function test_tc11_hse_cannot_earn_reward(): void
     {
-        $this->submitActivities($this->hse, hazards: 6, inspections: 3, talks: 0, resolutions: 0);
-        $beforeAudit = [];
-
-        $this->browse(function (Browser $browser) use (&$beforeAudit): void {
+        $this->browse(function (Browser $browser): void {
+            $this->earnPointsViaChrome($browser, $this->hse, hazards: 6, inspections: 3, talks: 0, resolutions: 0);
+            $beforeAudit = [];
             // 1. Admin login & hanya input Reward Sepeda (10) via form #ST-26.
             $this->addRewardViaPbi22Form($browser, self::BIKE, 10);
             $beforeAudit = $this->captureSapAuditState(self::AUDIT_TABLES, $this->period);
@@ -659,15 +635,15 @@ class Pbi24KonversiPoinSapBrowserTest extends DuskTestCase
             $this->calculate($browser)->tap($this->exactSapValue(self::TOTAL, '10'))
                 ->tap($this->exactSapValue(self::CONVERSION_COUNTS, self::NO_CONVERSIONS))
                 ->assertPresent(self::EMPTY)->assertMissing(self::RESULTS)
-                ->scrollIntoView(self::EMPTY)->pause($this->demoMilliseconds(5))->screenshot('TC-11');
-        });
+                ->scrollIntoView(self::EMPTY)->pause($this->demoMilliseconds(5))->tap($this->sapEvidence('TC-11'));
 
-        $summary = $this->summary($this->hse);
-        $this->assertSame(10, $summary->total_points);
-        $this->assertFalse($summary->reward_eligible);
-        $this->assertNull($summary->target_met);
-        $this->assertDatabaseCount('konversi_poin_sap', 0);
-        $this->printSapAuditComparison('ST-28 TC-11 (Login Visual + #ST-26 hanya Sepeda Non-HSE + HSE 10 pts: 0 konversi)', $beforeAudit, $this->captureSapAuditState(self::AUDIT_TABLES, $this->period));
+            $summary = $this->summary($this->hse);
+            $this->assertSame(10, $summary->total_points);
+            $this->assertFalse($summary->reward_eligible);
+            $this->assertNull($summary->target_met);
+            $this->assertDatabaseCount('konversi_poin_sap', 0);
+            $this->printSapAuditComparison('ST-28 TC-11 (Login Visual + #ST-26 hanya Sepeda Non-HSE + HSE 10 pts: 0 konversi)', $beforeAudit, $this->captureSapAuditState(self::AUDIT_TABLES, $this->period));
+        });
     }
 
     public function test_tc12_conversion_failure_keeps_the_point_and_allows_retry(): void
@@ -688,7 +664,7 @@ class Pbi24KonversiPoinSapBrowserTest extends DuskTestCase
             try {
                 $this->submitAndVerifyHazardViaPbi11And14($browser, $this->employee, 'Laporan bahaya uji retry TC-12');
                 $this->calculate($browser)->tap($this->exactSapValue(self::TOTAL, '1'))
-                    ->assertPresent(self::EMPTY)->assertSeeIn(self::TOP, 'Konversi belum tercatat')->screenshot('TC-12')->pause($this->demoMilliseconds(4));
+                    ->assertPresent(self::EMPTY)->assertSeeIn(self::TOP, 'Konversi belum tercatat')->tap($this->sapEvidence('TC-12'))->pause($this->demoMilliseconds(4));
 
                 $summary = $this->summary($this->employee);
                 $this->assertSame(1, $summary->total_points);
@@ -700,7 +676,7 @@ class Pbi24KonversiPoinSapBrowserTest extends DuskTestCase
             }
 
             // 3. AFTER (retry): gangguan pulih -> Hitung Ulang -> Sepeda terbit.
-            $this->recalculate($browser)->assertSeeIn(self::RESULTS, self::BIKE)->scrollIntoView(self::RESULTS)->screenshot('TC-12-retry');
+            $this->recalculate($browser)->assertSeeIn(self::RESULTS, self::BIKE)->scrollIntoView(self::RESULTS)->tap($this->sapEvidence('TC-12-retry'));
             $summary = $this->summary($this->employee);
             $this->assertTrue($summary->reward_eligible);
             $this->assertSame(1, $summary->total_points);
@@ -712,10 +688,9 @@ class Pbi24KonversiPoinSapBrowserTest extends DuskTestCase
 
     public function test_tc13a_non_hse_conversion_rewards_display_on_sap_and_employee_dashboard(): void
     {
-        $this->submitActivities($this->employee, hazards: 19, inspections: 5, talks: 2, resolutions: 3);
-        $beforeAudit = [];
-
-        $this->browse(function (Browser $browser) use (&$beforeAudit): void {
+        $this->browse(function (Browser $browser): void {
+            $this->earnPointsViaChrome($browser, $this->employee, hazards: 19, inspections: 5, talks: 2, resolutions: 3);
+            $beforeAudit = [];
             // 1. Admin login & input 3 aturan reward (Sepeda 10, Voucher Belanja 25, Jaket K3 50) via form #ST-26.
             $this->addRewardViaPbi22Form($browser, self::BIKE, 10);
             $this->addRewardViaPbi22Form($browser, self::VOUCHER, 25);
@@ -729,30 +704,29 @@ class Pbi24KonversiPoinSapBrowserTest extends DuskTestCase
             $this->calculate($browser)->assertSeeIn(self::TOP, $this->employee->name)
                 ->assertSeeIn(self::TOP, self::BIKE)->assertSeeIn(self::TOP, self::VOUCHER)
                 ->assertSeeIn(self::RESULTS, self::BIKE)->assertSeeIn(self::RESULTS, self::VOUCHER)
-                ->scrollIntoView(self::RESULTS)->pause($this->demoMilliseconds(5))->screenshot('TC-13a-admin');
+                ->scrollIntoView(self::RESULTS)->pause($this->demoMilliseconds(5))->tap($this->sapEvidence('TC-13a-admin'));
             $this->personalDashboard($browser, $this->employee)->pause($this->demoMilliseconds(5))->assertSee('Hak Reward K3')
                 ->tap($this->exactSapValue(self::PERSONAL_REWARDS.' span:first-child', 'Sepeda (10 pts)'))
                 ->tap($this->exactSapValue(self::PERSONAL_REWARDS.' span:last-child', self::VOUCHER.' (25 pts)'))
                 ->assertSee('Menuju: Jaket K3')->tap($this->exactSapValue(self::PERSONAL_REWARDS.' + .target-item-head strong', '30 / 50 poin'))->assertDontSee('🎁');
-            $this->center($browser, self::PERSONAL_REWARDS)->screenshot('TC-13a');
-        });
+            $this->center($browser, self::PERSONAL_REWARDS)->tap($this->sapEvidence('TC-13a'));
 
-        $this->printSapAuditComparison('ST-28 TC-13a (Login Visual + 3 Reward #ST-26 + PBI-11/14 30 pts: Sinkron Admin & Dashboard)', $beforeAudit, $this->captureSapAuditState(self::AUDIT_TABLES, $this->period));
+            $this->printSapAuditComparison('ST-28 TC-13a (Login Visual + 3 Reward #ST-26 + PBI-11/14 30 pts: Sinkron Admin & Dashboard)', $beforeAudit, $this->captureSapAuditState(self::AUDIT_TABLES, $this->period));
+        });
     }
 
     public function test_tc13b_hse_conversion_target_displays_on_sap_and_hse_dashboard(): void
     {
-        $this->submitActivities($this->hse, hazards: 11);
-        SapTarget::create([
-            'user_id' => $this->hse->id,
-            'period' => $this->period,
-            'activity' => SapCalculationService::ACTIVITY_HAZARD,
-            'target_count' => 15,
-            'created_by' => $this->admin->id,
-        ]);
-        $beforeAudit = [];
-
-        $this->browse(function (Browser $browser) use (&$beforeAudit): void {
+        $this->browse(function (Browser $browser): void {
+            $this->earnPointsViaChrome($browser, $this->hse, hazards: 11);
+            SapTarget::create([
+                'user_id' => $this->hse->id,
+                'period' => $this->period,
+                'activity' => SapCalculationService::ACTIVITY_HAZARD,
+                'target_count' => 15,
+                'created_by' => $this->admin->id,
+            ]);
+            $beforeAudit = [];
             // 1. Admin login & input Target HSE (10) via form #ST-26.
             $this->addHseTargetViaPbi22Form($browser, 10);
             $beforeAudit = $this->captureSapAuditState(self::AUDIT_TABLES, $this->period);
@@ -764,27 +738,26 @@ class Pbi24KonversiPoinSapBrowserTest extends DuskTestCase
             $this->calculate($browser)->assertSeeIn('#hseAchievementTable', $this->hse->name)
                 ->assertSeeIn('#hseAchievementTable', self::TARGET)
                 ->assertSeeIn(self::RESULTS, $this->hse->name)->assertSeeIn(self::RESULTS, self::TARGET)
-                ->scrollIntoView(self::RESULTS)->pause($this->demoMilliseconds(5))->screenshot('TC-13b-admin');
+                ->scrollIntoView(self::RESULTS)->pause($this->demoMilliseconds(5))->tap($this->sapEvidence('TC-13b-admin'));
             $this->personalDashboard($browser, $this->hse)->pause($this->demoMilliseconds(5))
                 ->assertSeeIn(self::PERSONAL_TARGET, 'Target K3 (HSE)')
                 ->assertSeeIn(self::PERSONAL_TARGET, self::TARGET)
                 ->tap($this->exactSapValue(self::PERSONAL_TARGET.' > div:last-child', 'Ambang 10 pts (tercapai pada 12 pts)'))->assertDontSee('🎁')
                 ->tap($this->exactSapValue('[data-hse-targets] strong', '12 / 15 (80%)'));
-            $this->center($browser, self::PERSONAL_TARGET)->screenshot('TC-13b');
-        });
+            $this->center($browser, self::PERSONAL_TARGET)->tap($this->sapEvidence('TC-13b'));
 
-        $this->printSapAuditComparison('ST-28 TC-13b (Login Visual + Target HSE #ST-26 + PBI-11/14 12 pts: Sinkron Admin & Dashboard HSE 80%)', $beforeAudit, $this->captureSapAuditState(self::AUDIT_TABLES, $this->period));
+            $this->printSapAuditComparison('ST-28 TC-13b (Login Visual + Target HSE #ST-26 + PBI-11/14 12 pts: Sinkron Admin & Dashboard HSE 80%)', $beforeAudit, $this->captureSapAuditState(self::AUDIT_TABLES, $this->period));
+        });
     }
 
     public function test_tc13c_revoked_conversion_updates_ui_when_points_drop_below_threshold(): void
     {
-        $this->submitActivities($this->employee, hazards: 19, inspections: 5, talks: 2, resolutions: 3);
-        $this->assertSame(29, $this->summary($this->employee)->total_points);
-        $this->assertDatabaseCount('konversi_poin_sap', 0);
-        $beforeAudit = $this->captureSapAuditState(self::AUDIT_TABLES, $this->period);
-        $checkpoints = [];
-
-        $this->browse(function (Browser $browser) use (&$checkpoints): void {
+        $this->browse(function (Browser $browser): void {
+            $this->earnPointsViaChrome($browser, $this->employee, hazards: 19, inspections: 5, talks: 2, resolutions: 3);
+            $this->assertSame(29, $this->summary($this->employee)->total_points);
+            $this->assertDatabaseCount('konversi_poin_sap', 0);
+            $beforeAudit = $this->captureSapAuditState(self::AUDIT_TABLES, $this->period);
+            $checkpoints = [];
             // 1. Admin login & input Sepeda (10) & Voucher Belanja (25) via #ST-26 + Karyawan kirim laporan ke-20 via PBI-11/14.
             $this->addRewardViaPbi22Form($browser, self::BIKE, 10);
             $this->addRewardViaPbi22Form($browser, self::VOUCHER, 25);
@@ -815,15 +788,15 @@ class Pbi24KonversiPoinSapBrowserTest extends DuskTestCase
                 ->assertCount(self::RESULTS.' tbody tr', 1)
                 ->assertSeeIn(self::RESULTS, self::BIKE)->assertDontSeeIn(self::RESULTS, self::VOUCHER)
                 ->tap($this->exactSapValue(self::CONVERTED_POINTS, '30 pts'))
-                ->scrollIntoView(self::RESULTS)->screenshot('TC-13c');
+                ->scrollIntoView(self::RESULTS)->tap($this->sapEvidence('TC-13c'));
             $this->personalDashboard($browser, $this->employee)
                 ->assertSeeIn(self::PERSONAL_REWARDS, self::BIKE)
                 ->assertDontSeeIn(self::PERSONAL_REWARDS, self::VOUCHER);
-            $this->center($browser, self::PERSONAL_REWARDS)->screenshot('TC-13c-pribadi');
-        });
+            $this->center($browser, self::PERSONAL_REWARDS)->tap($this->sapEvidence('TC-13c-pribadi'));
 
-        $this->assertTrue($this->summary($this->employee)->reward_eligible);
-        $this->printSapAuditComparison('ST-28 TC-13c (Login Visual + Koreksi 30 -> 12 pts: hanya Sepeda tersisa di Admin & Dashboard)', $beforeAudit, $this->captureSapAuditState(self::AUDIT_TABLES, $this->period), $checkpoints);
+            $this->assertTrue($this->summary($this->employee)->reward_eligible);
+            $this->printSapAuditComparison('ST-28 TC-13c (Login Visual + Koreksi 30 -> 12 pts: hanya Sepeda tersisa di Admin & Dashboard)', $beforeAudit, $this->captureSapAuditState(self::AUDIT_TABLES, $this->period), $checkpoints);
+        });
     }
 
     private function captureVoucherThreshold(Browser $browser, SapMonthlySummary $summary): void
@@ -841,21 +814,20 @@ class Pbi24KonversiPoinSapBrowserTest extends DuskTestCase
         } else {
             $browser->assertDontSeeIn(self::TOP, self::VOUCHER);
         }
-        $this->center($browser, self::TOP)->pause($this->demoMilliseconds(5))->screenshot('TC-13c-'.$points.'pts');
+        $this->center($browser, self::TOP)->pause($this->demoMilliseconds(5))->tap($this->sapEvidence('TC-13c-'.$points.'pts'));
     }
 
     public function test_tc14_guest_redirected_and_employee_isolated_to_own_conversion(): void
     {
-        $other = (new Pbi23SapSeeder)->employee('dusk_karyawan_b', 'Karyawan Lain');
-        $this->submitActivities($this->employee, hazards: 6, inspections: 2, talks: 0, resolutions: 1);
-        $this->submitActivities($other, hazards: 25);
-        $this->assertSame(9, $this->summary($this->employee)->total_points);
-        $this->assertSame(25, $this->summary($other)->total_points);
-        $this->assertDatabaseCount('konversi_poin_sap', 0);
-        $beforeAudit = $this->captureSapAuditState(self::AUDIT_TABLES, $this->period);
-        $checkpoints = [];
-
-        $this->browse(function (Browser $browser) use (&$checkpoints, $other): void {
+        $this->browse(function (Browser $browser): void {
+            $other = (new Pbi23SapSeeder)->employee('dusk_karyawan_b', 'Karyawan Lain');
+            $this->earnPointsViaChrome($browser, $this->employee, hazards: 6, inspections: 2, talks: 0, resolutions: 1);
+            $this->earnPointsViaChrome($browser, $other, hazards: 25);
+            $this->assertSame(9, $this->summary($this->employee)->total_points);
+            $this->assertSame(25, $this->summary($other)->total_points);
+            $this->assertDatabaseCount('konversi_poin_sap', 0);
+            $beforeAudit = $this->captureSapAuditState(self::AUDIT_TABLES, $this->period);
+            $checkpoints = [];
             // 1. Tamu diarahkan ke /login saat membuka /sap atau /dashboard.
             $browser->visitRoute('sap.index')->waitForLocation('/login')->pause($this->demoMilliseconds(4))
                 ->visitRoute('dashboard')->waitForLocation('/login')->pause($this->demoMilliseconds(4));
@@ -872,7 +844,7 @@ class Pbi24KonversiPoinSapBrowserTest extends DuskTestCase
                 ->assertSeeIn(self::RESULTS, 'Motor Mini');
             $this->assertSame([self::BIKE], $this->summary($this->employee)->conversions->pluck('keterangan')->all());
             $this->assertSame([self::BIKE, 'Motor Mini'], $this->summary($other)->conversions->pluck('keterangan')->all());
-            $this->center($browser, self::RESULTS)->pause($this->demoMilliseconds(5))->screenshot('TC-14-admin');
+            $this->center($browser, self::RESULTS)->pause($this->demoMilliseconds(5))->tap($this->sapEvidence('TC-14-admin'));
             $before = KonversiPoinSap::orderBy('id')->get()->toArray();
             $checkpoints['Setelah verifikasi dan hitung ulang, sebelum uji akses'] = $this->captureSapAuditState(self::AUDIT_TABLES, $this->period);
 
@@ -880,13 +852,13 @@ class Pbi24KonversiPoinSapBrowserTest extends DuskTestCase
             $this->personalDashboard($browser, $this->employee)
                 ->assertSeeIn(self::PERSONAL_REWARDS, self::BIKE)
                 ->assertDontSeeIn(self::PERSONAL_REWARDS, 'Motor Mini')->assertDontSee('Karyawan Lain')
-                ->assertDontSee(self::TARGET)->screenshot('TC-14-pribadi')->pause($this->demoMilliseconds(5))
+                ->assertDontSee(self::TARGET)->tap($this->sapEvidence('TC-14-pribadi'))->pause($this->demoMilliseconds(5))
                 ->visitRoute('sap.index')->waitForText('403')->assertDontSee('Pencapaian SAP Karyawan')
-                ->assertMissing(self::RESULTS)->screenshot('TC-14');
+                ->assertMissing(self::RESULTS)->tap($this->sapEvidence('TC-14'));
             $this->assertSame($before, KonversiPoinSap::orderBy('id')->get()->toArray());
-        });
 
-        $this->printSapAuditComparison('ST-28 TC-14 (Login Visual + Isolasi Akses Tamu & Karyawan A vs B)', $beforeAudit, $this->captureSapAuditState(self::AUDIT_TABLES, $this->period), $checkpoints);
+            $this->printSapAuditComparison('ST-28 TC-14 (Login Visual + Isolasi Akses Tamu & Karyawan A vs B)', $beforeAudit, $this->captureSapAuditState(self::AUDIT_TABLES, $this->period), $checkpoints);
+        });
     }
 
     /**
@@ -896,11 +868,10 @@ class Pbi24KonversiPoinSapBrowserTest extends DuskTestCase
      */
     public function test_tc15_pbi22_form_threshold_changes_grant_and_revoke_conversion(): void
     {
-        $this->submitActivities($this->employee, hazards: 12);
-        $auditTables = ['rewards', ...self::AUDIT_TABLES];
-        $beforeAudit = [];
-
-        $this->browse(function (Browser $browser) use (&$beforeAudit, $auditTables): void {
+        $this->browse(function (Browser $browser): void {
+            $this->earnPointsViaChrome($browser, $this->employee, hazards: 12);
+            $auditTables = ['rewards', ...self::AUDIT_TABLES];
+            $beforeAudit = [];
             // BEFORE: Admin login 1x via /login -> 12 poin tanpa aturan konversi di #ST-26 -> 0 Reward.
             $this->calculate($browser)
                 ->tap($this->exactSapValue(self::TOTAL, '12'))
@@ -930,7 +901,7 @@ class Pbi24KonversiPoinSapBrowserTest extends DuskTestCase
                 ->tap($this->exactSapValue(self::CONVERSION_THRESHOLD, '10 pts'))
                 ->scrollIntoView(self::RESULTS)
                 ->pause($this->demoMilliseconds(4))
-                ->screenshot('TC-15-terbit-10');
+                ->tap($this->sapEvidence('TC-15-terbit-10'));
 
             // PERUBAHAN ANGKA NAIK VIA FORM #ST-26: Ubah ambang Sepeda 10 -> 15 (> 12 pts).
             $this->updateRewardThresholdViaPbi22Form($browser, $reward, 15);
@@ -940,7 +911,7 @@ class Pbi24KonversiPoinSapBrowserTest extends DuskTestCase
                 ->assertPresent(self::EMPTY)
                 ->scrollIntoView(self::EMPTY)
                 ->pause($this->demoMilliseconds(4))
-                ->screenshot('TC-15-tercabut-15');
+                ->tap($this->sapEvidence('TC-15-tercabut-15'));
             $this->assertDatabaseCount('konversi_poin_sap', 0);
 
             // PERUBAHAN ANGKA TURUN VIA FORM #ST-26: Ubah ambang Sepeda 15 -> 12 (== 12 pts).
@@ -952,13 +923,13 @@ class Pbi24KonversiPoinSapBrowserTest extends DuskTestCase
                 ->tap($this->exactSapValue(self::CONVERSION_THRESHOLD, '12 pts'))
                 ->scrollIntoView(self::RESULTS)
                 ->pause($this->demoMilliseconds(4))
-                ->screenshot('TC-15');
-        });
+                ->tap($this->sapEvidence('TC-15'));
 
-        $summary = $this->summary($this->employee);
-        $this->assertTrue($summary->reward_eligible);
-        $this->assertSame(12, $summary->conversions()->sole()->ambang_saat_konversi);
-        $this->printSapAuditComparison('ST-28 TC-15 (Login Visual Admin + Form #ST-26: Tambah 10 -> Naik 15 Tercabut -> Turun 12 Terbit)', $beforeAudit, $this->captureSapAuditState($auditTables, $this->period));
+            $summary = $this->summary($this->employee);
+            $this->assertTrue($summary->reward_eligible);
+            $this->assertSame(12, $summary->conversions()->sole()->ambang_saat_konversi);
+            $this->printSapAuditComparison('ST-28 TC-15 (Login Visual Admin + Form #ST-26: Tambah 10 -> Naik 15 Tercabut -> Turun 12 Terbit)', $beforeAudit, $this->captureSapAuditState($auditTables, $this->period));
+        });
     }
 
     /**
@@ -967,12 +938,11 @@ class Pbi24KonversiPoinSapBrowserTest extends DuskTestCase
      */
     public function test_tc16_pbi11_form_and_pbi14_verification_cross_threshold_automatically(): void
     {
-        $this->submitActivities($this->employee, hazards: 9);
-        $auditTables = ['aturan_konversi_poin', 'hazard_reports', 'history_sap', 'konversi_poin_sap', 'sap_log_perhitungan'];
-        $beforeAudit = [];
-        $checkpoints = [];
-
-        $this->browse(function (Browser $browser) use (&$beforeAudit, &$checkpoints, $auditTables): void {
+        $this->browse(function (Browser $browser): void {
+            $this->earnPointsViaChrome($browser, $this->employee, hazards: 9);
+            $auditTables = ['aturan_konversi_poin', 'hazard_reports', 'history_sap', 'konversi_poin_sap', 'sap_log_perhitungan'];
+            $beforeAudit = [];
+            $checkpoints = [];
             // 1. Admin login via /login & input aturan Sepeda (10 pts) lewat form asli #ST-26.
             $this->addRewardViaPbi22Form($browser, self::BIKE, 10);
 
@@ -982,7 +952,7 @@ class Pbi24KonversiPoinSapBrowserTest extends DuskTestCase
                 ->assertSeeIn(self::TOP, self::BELOW)
                 ->assertPresent(self::EMPTY)
                 ->pause($this->demoMilliseconds(4))
-                ->screenshot('TC-16-before-9pts');
+                ->tap($this->sapEvidence('TC-16-before-9pts'));
             $beforeAudit = $this->captureSapAuditState($auditTables, $this->period);
 
             // 3. Logout -> Karyawan Demo login via /login & kirim laporan ke-10 (PBI-11, status pending_verification).
@@ -996,7 +966,7 @@ class Pbi24KonversiPoinSapBrowserTest extends DuskTestCase
             $checkpoints['Menunggu verifikasi laporan ke-10'] = $this->captureSapAuditState($auditTables, $this->period);
             $browser->visitRoute('hazards.show', $report)
                 ->waitForText('Menunggu Verifikasi')->assertSee($report->title)
-                ->pause($this->demoMilliseconds(5))->screenshot('TC-16-pending');
+                ->pause($this->demoMilliseconds(5))->tap($this->sapEvidence('TC-16-pending'));
 
             // 4. Logout -> Admin login via /login & verifikasi laporan menjadi Open (PBI-14).
             $this->ensureLoggedInAs($browser, $this->admin);
@@ -1013,20 +983,20 @@ class Pbi24KonversiPoinSapBrowserTest extends DuskTestCase
                 ->assertSeeIn(self::RESULTS, self::BIKE)
                 ->scrollIntoView(self::RESULTS)
                 ->pause($this->demoMilliseconds(5))
-                ->screenshot('TC-16-after-sap');
+                ->tap($this->sapEvidence('TC-16-after-sap'));
 
             // 6. Logout Admin -> Karyawan Demo login via /login & cek Dashboard -> Sepeda (10 pts) langsung tampil.
             $this->personalDashboard($browser, $this->employee)
                 ->tap($this->exactSapValue(self::PERSONAL_REWARDS.' span:first-child', 'Sepeda (10 pts)'))
                 ->pause($this->demoMilliseconds(4));
-            $this->center($browser, self::PERSONAL_REWARDS)->screenshot('TC-16');
-        });
+            $this->center($browser, self::PERSONAL_REWARDS)->tap($this->sapEvidence('TC-16'));
 
-        $summary = $this->summary($this->employee);
-        $this->assertSame(10, $summary->total_points);
-        $this->assertTrue($summary->reward_eligible);
-        $this->assertDatabaseCount('konversi_poin_sap', 1);
-        $this->printSapAuditComparison('ST-28 TC-16 (Login Visual + E2E PBI-11 -> PBI-14 -> PBI-23 -> PBI-24: 9 pts -> 10 pts + Sepeda)', $beforeAudit, $this->captureSapAuditState($auditTables, $this->period), $checkpoints);
+            $summary = $this->summary($this->employee);
+            $this->assertSame(10, $summary->total_points);
+            $this->assertTrue($summary->reward_eligible);
+            $this->assertDatabaseCount('konversi_poin_sap', 1);
+            $this->printSapAuditComparison('ST-28 TC-16 (Login Visual + E2E PBI-11 -> PBI-14 -> PBI-23 -> PBI-24: 9 pts -> 10 pts + Sepeda)', $beforeAudit, $this->captureSapAuditState($auditTables, $this->period), $checkpoints);
+        });
     }
 
     /**
@@ -1034,14 +1004,13 @@ class Pbi24KonversiPoinSapBrowserTest extends DuskTestCase
      */
     public function test_tc17_pbi22_hse_target_threshold_change_grants_and_revokes_target(): void
     {
-        $this->submitActivities($this->hse, hazards: 6, inspections: 2, talks: 1, resolutions: 0);
-        $auditTables = ['daily_inspection', ...self::AUDIT_TABLES];
-        $this->assertSame(9, $this->summary($this->hse)->total_points);
-        $this->assertDatabaseCount('konversi_poin_sap', 0);
-        $beforeAudit = $this->captureSapAuditState($auditTables, $this->period);
-        $checkpoints = [];
-
-        $this->browse(function (Browser $browser) use (&$checkpoints, $auditTables): void {
+        $this->browse(function (Browser $browser): void {
+            $this->earnPointsViaChrome($browser, $this->hse, hazards: 6, inspections: 2, talks: 1, resolutions: 0);
+            $auditTables = ['daily_inspection', ...self::AUDIT_TABLES];
+            $this->assertSame(9, $this->summary($this->hse)->total_points);
+            $this->assertDatabaseCount('konversi_poin_sap', 0);
+            $beforeAudit = $this->captureSapAuditState($auditTables, $this->period);
+            $checkpoints = [];
             // 1. Petugas HSE login via /login & kirim Inspeksi Harian ke-3 (PBI-17, status submitted, 10 poin).
             $this->ensureLoggedInAs($browser, $this->hse);
             $inspection = $this->submitDailyInspectionViaPbi17Form($browser);
@@ -1068,7 +1037,7 @@ class Pbi24KonversiPoinSapBrowserTest extends DuskTestCase
                 ->assertSeeIn(self::RESULTS, self::TARGET)
                 ->scrollIntoView(self::RESULTS)
                 ->pause($this->demoMilliseconds(4))
-                ->screenshot('TC-17-terpenuhi-10');
+                ->tap($this->sapEvidence('TC-17-terpenuhi-10'));
 
             // 5. PERUBAHAN ANGKA NAIK VIA FORM #ST-26: Ubah Target HSE 10 -> 20 (> 10 pts) -> Target tercabut.
             $this->assertSame(10, $target->ambang_poin);
@@ -1094,30 +1063,20 @@ class Pbi24KonversiPoinSapBrowserTest extends DuskTestCase
                 ->assertPresent(self::EMPTY)
                 ->scrollIntoView(self::EMPTY)
                 ->pause($this->demoMilliseconds(4))
-                ->screenshot('TC-17');
-        });
+                ->tap($this->sapEvidence('TC-17'));
 
-        $summary = $this->summary($this->hse);
-        $this->assertSame(10, $summary->total_points);
-        $this->assertFalse($summary->target_met);
-        $this->assertDatabaseCount('konversi_poin_sap', 0);
-        $this->printSapAuditComparison('ST-28 TC-17 (Login Visual + PBI-17 HSE -> PBI-25 Review -> #ST-26 Target 10 Terpenuhi -> Naik 20 Tercabut)', $beforeAudit, $this->captureSapAuditState($auditTables, $this->period), $checkpoints);
+            $summary = $this->summary($this->hse);
+            $this->assertSame(10, $summary->total_points);
+            $this->assertFalse($summary->target_met);
+            $this->assertDatabaseCount('konversi_poin_sap', 0);
+            $this->printSapAuditComparison('ST-28 TC-17 (Login Visual + PBI-17 HSE -> PBI-25 Review -> #ST-26 Target 10 Terpenuhi -> Naik 20 Tercabut)', $beforeAudit, $this->captureSapAuditState($auditTables, $this->period), $checkpoints);
+        });
     }
 
     private function openConversionRulesFromSap(Browser $browser): Browser
     {
         return $browser->waitFor('@aturan-konversi-menu')
             ->click('@aturan-konversi-menu')
-            ->waitFor('@aturan-konversi-page')
-            ->waitUntilEnabled('@reward-add')
-            ->waitUntilEnabled('@target-hse-add')
-            ->pause($this->demoMilliseconds(3));
-    }
-
-    private function openConversionRulesPage(Browser $browser): Browser
-    {
-        return $this->ensureLoggedInAs($browser, $this->admin)
-            ->visitRoute('sap.aturan-konversi.index')
             ->waitFor('@aturan-konversi-page')
             ->waitUntilEnabled('@reward-add')
             ->waitUntilEnabled('@target-hse-add')

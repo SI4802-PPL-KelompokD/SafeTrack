@@ -2,14 +2,20 @@
 
 namespace Tests\Concerns;
 
+use App\Models\AturanKonversiPoin;
 use App\Models\DailyInspection;
 use App\Models\Department;
 use App\Models\HazardReport;
+use App\Models\HazardResolution;
 use App\Models\SafetyTalk;
 use App\Models\Shift;
 use App\Models\User;
 use App\Models\WorkArea;
+use App\Services\SapCalculationService;
+use Database\Seeders\Pbi21Pbi22SafetyTalkSeeder;
+use Database\Seeders\Pbi23SapSeeder;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Storage;
 use Laravel\Dusk\Browser;
 
@@ -21,6 +27,265 @@ trait PrintsSapTestAudit
     private array $uploadedHazardPaths = [];
 
     private ?string $tempPhotoPath = null;
+
+    private bool $buildingHistory = false;
+
+    private function presentingSap(): bool
+    {
+        return getenv('DUSK_SAP_DEMO') === '1' && (int) getenv('DUSK_CASE_SECONDS') > 0;
+    }
+
+    protected function demoMilliseconds(int $percent): int
+    {
+        $duration = parent::demoMilliseconds($percent);
+
+        if ($percent === 100) {
+            return $duration;
+        }
+
+        if ($this->presentingSap()) {
+            return min($this->buildingHistory ? 230 : 1800, $duration);
+        }
+
+        return min($this->buildingHistory ? 100 : 650, $duration);
+    }
+
+    private function caseCode(): string
+    {
+        return preg_match('/^test_tc([0-9]+[abc]?)(?:_|$)/', $this->name(), $match) ? 'TC-'.$match[1] : 'HSE';
+    }
+
+    private function assertEmptySapLedger(): void
+    {
+        foreach (['hazard_reports', 'daily_inspection', 'safety_talk', 'penyelesaian', 'pencapaian', 'history_sap', 'konversi_poin_sap'] as $table) {
+            $this->assertDatabaseCount($table, 0);
+        }
+        $this->recordSapStage('Awal · belum ada transaksi');
+    }
+
+    /** @return \Closure(Browser): void */
+    private function sapEvidence(string $name): \Closure
+    {
+        return function (Browser $browser) use ($name): void {
+            $browser->screenshot($name);
+            $this->recordSapStage($name, $name.'.png');
+            if ($this->presentingSap()) {
+                $browser->pause($this->buildingHistory ? 900 : 1400);
+            }
+        };
+    }
+
+    private function recordSapStage(string $stage, ?string $screenshot = null): void
+    {
+        $rows = ['stage' => $stage, 'screenshot' => $screenshot, 'database' => DB::connection()->getDatabaseName(), 'prefix' => DB::connection()->getTablePrefix()];
+        foreach ([
+            'hazard_reports' => ['id', 'title', 'reporter_id', 'reported_at', 'status', 'verified_by', 'verified_at', 'deleted_at'],
+            'daily_inspection' => ['id', 'inspector_id', 'inspection_date', 'status'],
+            'safety_talk' => ['id', 'topic', 'created_by', 'held_at', 'participants_count', 'verified_by', 'verified_at'],
+            'penyelesaian' => ['id', 'hazard_report_id', 'submitted_by', 'submitted_at', 'status', 'reviewed_by', 'reviewed_at'],
+            'target_safety_talks' => ['id', 'user_id', 'period', 'activity', 'target_count'],
+            'sap_point_rules' => ['id', 'activity', 'points', 'effective_from', 'effective_until'],
+            'aturan_konversi_poin' => ['id', 'kategori', 'nama_reward', 'ambang_poin', 'aktif'],
+            'pencapaian' => ['id', 'user_id', 'activity', 'source_id', 'period', 'point_rule_id', 'points', 'is_void'],
+            'history_sap' => ['id', 'user_id', 'period', 'hazard_count', 'inspection_count', 'safety_talk_count', 'resolution_count', 'total_points', 'reward_eligible', 'target_met', 'calculated_at'],
+            'konversi_poin_sap' => ['id', 'rekap_sap_id', 'aturan_konversi_id', 'poin_saat_konversi', 'ambang_saat_konversi', 'keterangan'],
+            'jobs' => ['id', 'queue', 'attempts'],
+            'sap_log_perhitungan' => ['id', 'user_id', 'period', 'trigger_type', 'status', 'processed_count', 'error_message'],
+        ] as $table => $fields) {
+            $rows[$table] = DB::table($table)->orderBy('id')->get($fields);
+        }
+        $rows['actors'] = DB::table('users')->orderBy('id')->get(['id', 'username']);
+        $file = base_path(config('dusk.artifacts')).'/'.$this->caseCode().'-mysql.jsonl';
+        File::append($file, json_encode($rows, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE).PHP_EOL, LOCK_EX);
+    }
+
+    private function typeDecemberDate(Browser $browser, string $selector, int $day): void
+    {
+        $date = sprintf('2026-12-%02d', $day);
+        $browser->keys($selector, sprintf('12%02d2026', $day))->assertValue($selector, $date);
+    }
+
+    private function withSapClock(string $utc, \Closure $actions): mixed
+    {
+        $path = storage_path('framework/testing/'.DB::connection()->getTablePrefix().'tc10');
+        File::ensureDirectoryExists(dirname($path));
+        $previous = File::exists($path) ? File::get($path) : null;
+        File::put($path, $utc);
+        try {
+            return $actions();
+        } finally {
+            if ($previous === null) {
+                File::delete($path);
+            } else {
+                File::put($path, $previous);
+            }
+        }
+    }
+
+    private function assertSourcePoint(User $employee, string $activity, int $sourceId, int $total, string $period = Pbi23SapSeeder::MONTH): void
+    {
+        $entry = $employee->sapEntries()->where('activity', $activity)->where('source_id', $sourceId)->sole();
+        $this->assertSame($period, $entry->period->toDateString());
+        $this->assertFalse($entry->is_void);
+        $this->assertSame(1, $entry->points);
+        $this->assertDatabaseHas('sap_point_rules', ['id' => $entry->point_rule_id, 'activity' => $activity, 'points' => 1]);
+        $summary = $employee->sapMonthlySummaries()->where('period', $period)->sole();
+        $this->assertSame($total, $summary->total_points);
+        printf("\n%s | %s | %s | %s #%d -> pencapaian #%d | bobot #%d = 1 | history_sap #%d | %d -> %d\n",
+            $this->caseCode(), $employee->username, $period, $activity, $sourceId, $entry->id, $entry->point_rule_id, $summary->id, $total - 1, $total);
+    }
+
+    /** @return list<HazardReport> */
+    private function reportsViaChrome(Browser $browser, User $employee, User $verifier, int $count, string $period = Pbi23SapSeeder::MONTH): array
+    {
+        $this->ensureLoggedInAs($browser, $employee);
+        $reports = [];
+        for ($number = 1; $number <= $count; $number++) {
+            $report = $number === 1
+                ? $this->submitHazardViaPbi11Form($browser, 'Kabel terkelupas di area produksi', 'Gedung A lantai 1', 'Kabel mesin press terkelupas dekat jalur pejalan kaki.', 'Memasang garis pembatas.')
+                : $this->submitHazardViaPbi11Form($browser, 'Pemeriksaan jalur evakuasi blok '.$number, 'Area produksi blok '.$number, 'Material menutup akses ke jalur evakuasi.', 'Pasang rambu dan pindahkan material.');
+            $this->assertSame($employee->id, $report->reporter_id);
+            $this->assertSame(HazardReport::STATUS_PENDING, $report->status);
+            $this->assertDatabaseMissing('pencapaian', ['activity' => SapCalculationService::ACTIVITY_HAZARD, 'source_id' => $report->id]);
+            if ($number === 1) {
+                $browser->tap($this->sapEvidence($this->caseCode().'-'.$employee->username.'-laporan-menunggu'));
+            }
+            $reports[] = $report;
+        }
+        $this->assertSame(0, (int) $employee->sapEntries()->where('period', $period)->sum('points'));
+        $this->recordSapStage('ST-13 · '.$employee->username.' · menunggu verifikasi');
+        $this->ensureLoggedInAs($browser, $verifier);
+        foreach ($reports as $index => $report) {
+            $this->verifyHazardViaPbi14Form($browser, $report);
+            $this->assertSame($verifier->id, $report->refresh()->verified_by);
+            $this->assertSame($verifier->id, $report->histories()->where('to_status', HazardReport::STATUS_OPEN)->sole()->actor_id);
+            if ($index === 0) {
+                $browser->tap($this->sapEvidence($this->caseCode().'-'.$employee->username.'-open'));
+            }
+            $this->assertSame(HazardReport::STATUS_OPEN, $report->status);
+            $this->assertSourcePoint($employee, SapCalculationService::ACTIVITY_HAZARD, $report->id, $index + 1, $period);
+        }
+
+        return $reports;
+    }
+
+    /** Aktivitas awal menggunakan sesi, formulir dan penyimpanan yang sama dengan aktivitas penentu. */
+    private function earnPointsViaChrome(Browser $browser, User $employee, int $hazards, int $inspections = 0, int $talks = 0, int $resolutions = 0, ?User $reporter = null): void
+    {
+        $this->buildingHistory = true;
+        $verifier = app(Pbi21Pbi22SafetyTalkSeeder::class)->verificationAdmin();
+        try {
+            $this->assertDatabaseMissing('history_sap', ['user_id' => $employee->id, 'period' => Pbi23SapSeeder::MONTH]);
+            $this->ensureLoggedInAs($browser, $employee)->visitRoute('sap.mine');
+            if ($employee->username === 'hse') {
+                $browser->waitFor('#employeeSapEmpty')->assertPresent('section.stats');
+            } else {
+                $browser->waitFor('#employeeSapPoints')->tap($this->exactSapValue('#employeeSapPoints', '0 poin'));
+            }
+            $browser->tap($this->sapEvidence($this->caseCode().'-'.$employee->username.'-awal'));
+            $this->reportsViaChrome($browser, $employee, $verifier, $hazards);
+            $points = $hazards;
+            for ($day = 1; $day <= $inspections; $day++) {
+                $this->ensureLoggedInAs($browser, $employee);
+                $inspection = $this->submitDailyInspectionViaPbi17Form($browser, $day);
+                $this->assertSame($employee->id, $inspection->inspector_id);
+                $this->assertSame(5, $inspection->answers()->where('answer', 'yes')->count());
+                $this->assertSourcePoint($employee, SapCalculationService::ACTIVITY_INSPECTION, $inspection->id, ++$points);
+            }
+            for ($day = 1; $day <= $talks; $day++) {
+                $talk = $this->submitAndVerifySafetyTalkViaPbi20And21($browser, $employee, $verifier, self::TALK_TOPIC, day: $day);
+                $this->assertSame($verifier->id, $talk->verified_by);
+                $this->assertSourcePoint($employee, SapCalculationService::ACTIVITY_SAFETY_TALK, $talk->id, ++$points);
+            }
+            if ($resolutions > 0) {
+                $reporter ??= User::where('username', 'hse')->sole();
+                $this->logoutViaUi($browser);
+                $reports = $this->withSapClock('2026-11-30 03:00:00', function () use ($browser, $reporter, $verifier, $resolutions) {
+                    $reports = $this->reportsViaChrome($browser, $reporter, $verifier, $resolutions, '2026-11-01');
+                    $this->logoutViaUi($browser);
+
+                    return $reports;
+                });
+                foreach ($reports as $report) {
+                    $submission = $this->submitRepairInBrowser($browser, $report, $employee);
+                    $this->verifyRepairInBrowser($browser, $report, $submission, $verifier, true, $this->caseCode().'-ST19-'.$submission->id);
+                    $this->assertSourcePoint($employee, SapCalculationService::ACTIVITY_RESOLUTION, $submission->id, ++$points);
+                }
+            }
+            $summary = $employee->sapMonthlySummaries()->where('period', Pbi23SapSeeder::MONTH)->sole();
+            $this->assertSame([$hazards, $inspections, $talks, $resolutions], [$summary->hazard_count, $summary->inspection_count, $summary->safety_talk_count, $summary->resolution_count]);
+            $entries = $employee->sapEntries()->where('period', Pbi23SapSeeder::MONTH)->where('is_void', false);
+            $this->assertSame($points, $entries->count());
+            $this->assertSame($points, (int) $entries->sum('points'));
+            $this->recordSapStage('ST-27 · '.$employee->username.' · '.$points.' poin');
+            $this->logoutViaUi($browser);
+            $this->currentUsername = null;
+        } finally {
+            $this->buildingHistory = false;
+        }
+    }
+
+    private function submitRepairInBrowser(Browser $browser, HazardReport $report, User $employee, bool $resubmitted = false): HazardResolution
+    {
+        $this->ensureLoggedInAs($browser, $employee)->visitRoute('hazards.show', $report)
+            ->waitFor('@open-resolution')->scrollIntoView('@open-resolution')->click('@open-resolution')
+            ->waitFor('@resolution-form')->attach('#resolution-gallery', $this->temporaryHazardPhoto($resubmitted ? 'PENGAJUAN ULANG' : 'PENGAJUAN PERTAMA'))
+            ->waitFor('#resolution-photo-preview:not([hidden])')->pause($this->demoMilliseconds(4))
+            ->click('@submit-resolution')->waitForText('Pengajuan berhasil dikirim.');
+        $submission = $report->resolutions()->where('status', HazardResolution::STATUS_PENDING)->sole();
+        $this->assertPendingRepair($submission, $employee);
+
+        return $submission;
+    }
+
+    private function verifyRepairInBrowser(Browser $browser, HazardReport $report, HazardResolution $submission, User $verifier, bool $valid, string $screenshot): void
+    {
+        $card = '#pengajuan-'.$submission->id;
+        $form = '@verification-form-'.$submission->id;
+        $button = '@verify-resolution-'.$submission->id;
+        $notes = $valid ? self::ACCEPT_REASON : self::REJECT_REASON;
+        $this->ensureLoggedInAs($browser, $verifier)->visitRoute('hazards.show', $report)
+            ->waitFor($button)->scrollIntoView($button)->click($button)->waitFor($form)->scrollIntoView($form)
+            ->within($form, function (Browser $page) use ($valid, $notes): void {
+                $page->select('decision', $valid ? 'accepted' : 'rejected')->type('review_notes', $notes);
+            })->pause($this->demoMilliseconds(5))->click($form.' button[type="submit"]')
+            ->waitForText('Hasil verifikasi penyelesaian berhasil disimpan.')
+            ->waitFor($card)->scrollIntoView($card)->assertSeeIn($card, $notes)
+            ->assertSeeIn($card, $valid ? 'Disetujui' : 'Ditolak')
+            ->pause($this->demoMilliseconds(5))->tap($this->sapEvidence($screenshot));
+        $this->assertRepairDecision($submission, $verifier, $valid);
+    }
+
+    private function addHseTargetViaPbi22Form(Browser $browser, int $threshold = 10): AturanKonversiPoin
+    {
+        $this->openConversionRulesPage($browser)
+            ->click('@target-hse-add')->waitFor('@rule-editor')
+            ->type('@rule-threshold', (string) $threshold)
+            ->pause($this->demoMilliseconds(3))
+            ->click('@rule-save')
+            ->waitForTextIn('@aturan-konversi-success', 'Target HSE berhasil ditambahkan.')
+            ->waitForTextIn('@target-hse-table', $threshold.' poin')
+            ->pause($this->demoMilliseconds(3));
+
+        return AturanKonversiPoin::kategori(AturanKonversiPoin::KATEGORI_HSE)
+            ->where('ambang_poin', $threshold)->latest('id')->firstOrFail();
+    }
+
+    private function openConversionRulesPage(Browser $browser): Browser
+    {
+        return $this->ensureLoggedInAs($browser, $this->admin)
+            ->visitRoute('sap.aturan-konversi.index')
+            ->waitFor('@aturan-konversi-page')
+            ->waitUntilEnabled('@reward-add')
+            ->waitUntilEnabled('@target-hse-add')
+            ->pause($this->demoMilliseconds(3));
+    }
+
+    public function browse(\Closure $callback): void
+    {
+        parent::browse($callback);
+        $this->recordSapStage('Akhir');
+    }
 
     /** @return \Closure(Browser): void */
     private function exactSapValue(string $selector, string $expected): \Closure
@@ -99,7 +364,7 @@ trait PrintsSapTestAudit
      */
     protected function logoutViaUi(Browser $browser): Browser
     {
-        $clickLogoutIfPresent = static function (Browser $page): bool {
+        $clickLogoutIfPresent = function (Browser $page): bool {
             $hasButton = (bool) $page->driver->executeScript(
                 'return Boolean(document.querySelector(\'form[action$="/logout"] button[type="submit"]\'));'
             );
@@ -111,6 +376,9 @@ trait PrintsSapTestAudit
             $page->driver->executeScript(
                 'document.querySelector(\'form[action$="/logout"] button[type="submit"]\')?.scrollIntoView({block: "center", behavior: "instant"});'
             );
+            if ($this->presentingSap()) {
+                $page->pause(400);
+            }
             $page->click('form[action$="/logout"] button[type="submit"]')
                 ->waitForLocation('/login', 15)
                 ->waitFor('#login');
@@ -118,12 +386,18 @@ trait PrintsSapTestAudit
             return true;
         };
 
+        $previous = $this->currentUsername;
+        $this->currentUsername = null;
         if ($clickLogoutIfPresent($browser)) {
+            printf("\n%s | Logout Chrome | %s\n", $this->caseCode(), $previous);
+
             return $browser->pause($this->demoMilliseconds(3));
         }
 
         $browser->visit('/login');
         if ($clickLogoutIfPresent($browser)) {
+            printf("\n%s | Logout Chrome | %s\n", $this->caseCode(), $previous);
+
             return $browser->pause($this->demoMilliseconds(3));
         }
 
@@ -135,15 +409,36 @@ trait PrintsSapTestAudit
      */
     protected function loginViaForm(Browser $browser, string $username, string $password = self::DEMO_PASSWORD): Browser
     {
-        $this->logoutViaUi($browser)
-            ->clear('#login')->type('#login', $username)
-            ->clear('#password')->type('#password', $password)
+        $this->logoutViaUi($browser);
+        if ($this->presentingSap()) {
+            $browser->typeSlowly('#login', $username, 45)
+                ->pause(300)
+                ->typeSlowly('#password', $password, 40);
+        } else {
+            $browser->type('#login', $username)->type('#password', $password);
+        }
+        $browser
             ->pause($this->demoMilliseconds(3))
             ->click('#btnSubmitLogin')
             ->waitForLocation('/dashboard', 15)
             ->pause($this->demoMilliseconds(3));
+        $this->currentUsername = $username;
+        printf("\n%s | Login Chrome | %s\n", $this->caseCode(), $username);
 
         return $browser;
+    }
+
+    private function typeHazardField(Browser $browser, string $selector, string $value): Browser
+    {
+        if (! $this->presentingSap()) {
+            return $browser->type($selector, $value);
+        }
+
+        // Laporan pembentuk saldo tetap diketik, dengan jeda lebih singkat saat langkah berulang.
+        $browser->scrollIntoView($selector);
+
+        return $browser->typeSlowly($selector, $value, $this->buildingHistory ? 22 : 40)
+            ->pause($this->demoMilliseconds(1));
     }
 
     /**
@@ -159,22 +454,28 @@ trait PrintsSapTestAudit
         $category = $this->sapHazardCategory();
 
         $browser->visit('/laporan-bahaya/create')
-            ->waitFor('#hazardForm')
-            ->pause($this->demoMilliseconds(6))
-            ->type('#title', $title)
+            ->waitFor('#hazardForm');
+        $requestId = $browser->attribute('input[name="client_request_id"]', 'value');
+        $this->assertNotEmpty($requestId);
+        $browser->pause($this->demoMilliseconds(6));
+        $this->typeHazardField($browser, '#title', $title)
             ->select('#category_id', (string) $category->id)
             ->assertSelected('category_id', (string) $category->id)
             ->select('#risk_level', 'medium')
-            ->type('#location', $location)
-            ->type('#description', $description)
-            ->type('#immediate_action', $action)
+            ->pause($this->presentingSap() ? $this->demoMilliseconds(1) : 0);
+        $this->typeHazardField($browser, '#location', $location);
+        $this->typeHazardField($browser, '#description', $description);
+        $this->typeHazardField($browser, '#immediate_action', $action)
             ->attach('input[name="photos[]"]', $this->temporaryHazardPhoto())
             ->pause($this->demoMilliseconds(8))
             ->click('#hazardSubmit')
             ->waitForText('Laporan terkirim dan menunggu verifikasi HSE.')
             ->pause($this->demoMilliseconds(8));
 
-        $report = HazardReport::query()->where('title', $title)->latest('id')->firstOrFail();
+        $report = HazardReport::query()->where('client_request_id', $requestId)->sole();
+        $this->assertSame($title, $report->title);
+        $this->assertSame(HazardReport::STATUS_PENDING, $report->status);
+        $this->assertDatabaseMissing('pencapaian', ['activity' => SapCalculationService::ACTIVITY_HAZARD, 'source_id' => $report->id]);
         $this->assertSame($category->id, $report->category_id);
         foreach ($report->photos()->pluck('path') as $path) {
             $this->uploadedHazardPaths[] = $path;
@@ -205,7 +506,7 @@ trait PrintsSapTestAudit
     /**
      * Mengisi dan mengirim Inspeksi Harian lewat form asli PBI-17 (/daily-inspections/create).
      */
-    protected function submitDailyInspectionViaPbi17Form(Browser $browser): DailyInspection
+    protected function submitDailyInspectionViaPbi17Form(Browser $browser, ?int $day = null): DailyInspection
     {
         $area = WorkArea::where('name', 'PIT/Front Loading')->firstOrFail();
         $shift = Shift::where('code', 'PAGI')->firstOrFail();
@@ -214,7 +515,11 @@ trait PrintsSapTestAudit
         $browser->visit(route('daily-inspections.index'))
             ->waitForText('Inspeksi Harian')
             ->press('+ Buat inspeksi')
-            ->waitFor('#inspWorkArea')
+            ->waitFor('#inspWorkArea');
+        if ($day !== null) {
+            $this->typeDecemberDate($browser, 'input[name="inspection_date"]', $day);
+        }
+        $browser
             ->select('#inspWorkArea', (string) $area->id)
             ->select('#inspShift', (string) $shift->id)
             ->select('#inspDepartment', (string) $department->id)
@@ -264,11 +569,15 @@ trait PrintsSapTestAudit
         return $inspection->fresh();
     }
 
-    private function submitSafetyTalkViaPbi20(Browser $browser, User $employee, string $topic): SafetyTalk
+    private function submitSafetyTalkViaPbi20(Browser $browser, User $employee, string $topic, ?int $day = null): SafetyTalk
     {
-        $this->loginViaForm($browser, $employee->username)
+        $this->ensureLoggedInAs($browser, $employee)
             ->visitRoute('safety-talks.create')
-            ->waitFor('#talkForm')
+            ->waitFor('#talkForm');
+        if ($day !== null) {
+            $this->typeDecemberDate($browser, '#held_on', $day);
+        }
+        $browser
             ->pause($this->demoMilliseconds(4))
             ->type('#topic', $topic)
             ->type('#participants_count', '12')
@@ -290,13 +599,16 @@ trait PrintsSapTestAudit
         User $admin,
         string $topic,
         ?\Closure $onPending = null,
+        ?int $day = null,
     ): SafetyTalk {
-        $talk = $this->submitSafetyTalkViaPbi20($browser, $employee, $topic);
+        $talk = $this->submitSafetyTalkViaPbi20($browser, $employee, $topic, $day);
+        $this->assertNull($talk->verified_at);
+        $this->assertDatabaseMissing('pencapaian', ['activity' => SapCalculationService::ACTIVITY_SAFETY_TALK, 'source_id' => $talk->id]);
         if ($onPending !== null) {
             $onPending($talk);
         }
 
-        $this->loginViaForm($browser, $admin->username)
+        $this->ensureLoggedInAs($browser, $admin)
             ->visitRoute('safety-talks.show', $talk)
             ->waitFor('#verifikasi')
             ->pause($this->demoMilliseconds(4))

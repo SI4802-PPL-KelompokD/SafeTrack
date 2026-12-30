@@ -9,8 +9,6 @@ use App\Models\HazardCategory;
 use App\Models\HazardReport;
 use App\Models\HazardResolution;
 use App\Models\InspectionQuestion;
-use App\Models\KonversiPoinSap;
-use App\Models\SafetyTalk;
 use App\Models\SapEntry;
 use App\Models\SapMonthlySummary;
 use App\Models\SapPointRule;
@@ -68,54 +66,12 @@ class Pbi23SapCalculationTest extends TestCase
         $now = Carbon::now();
         $periodDate = $now->copy()->startOfMonth()->format('Y-m-01');
 
-        $category = HazardCategory::first() ?? HazardCategory::create([
-            'code' => 'GEN',
-            'name' => 'Umum',
-            'is_active' => true,
-        ]);
-        $area = WorkArea::first();
-        $shift = Shift::first();
+        $verifier = app(Pbi21Pbi22SafetyTalkSeeder::class)->verificationAdmin();
+        $hazard = $this->openReportThroughForm($this->employeeUser, $verifier);
+        $inspection = $this->submitSapInspection($this->employeeUser, $now->toDateString());
 
-        // 1. Buat Hazard Report valid milik karyawan
-        $hazard = HazardReport::create([
-            'client_request_id' => (string) Str::uuid(),
-            'reporter_id' => $this->employeeUser->id,
-            'reporter_department_id' => $this->opsDept->id,
-            'category_id' => $category->id,
-            'work_area_id' => $area->id,
-            'title' => 'Kabel Terkelupas di Area Mesin',
-            'location' => 'Lantai 1 Bengkel',
-            'description' => 'Terdapat kabel terkelupas dekat mesin bubut',
-            'risk_level' => 'low',
-            'status' => 'open',
-            'verified_at' => $now,
-            'reported_at' => $now,
-        ]);
-
-        // 2. Buat Daily Inspection valid
-        $inspection = DailyInspection::create([
-            'client_request_id' => (string) Str::uuid(),
-            'inspector_id' => $this->employeeUser->id,
-            'department_id' => $this->opsDept->id,
-            'work_area_id' => $area->id,
-            'shift_id' => $shift->id,
-            'inspection_date' => $now->toDateString(),
-            'status' => 'reviewed',
-            'reviewed_at' => $now,
-        ]);
-
-        // 3. Buat Safety Talk terverifikasi dan karyawan hadir sebagai attendee
-        $talk = SafetyTalk::create([
-            'client_request_id' => (string) Str::uuid(),
-            'created_by' => $this->admin->id,
-            'department_id' => $this->opsDept->id,
-            'topic' => 'Pentingnya Pemakaian Helm dan APD',
-            'content' => 'Materi briefing APD harian.',
-            'status' => 'published',
-            'held_at' => $now,
-            'published_at' => $now,
-            'verified_at' => $now,
-        ]);
+        // Formulir Safety Talk hanya menerima jumlah peserta. Kasus ini juga menguji relasi peserta lama.
+        $talk = $this->submitPendingSapTalk($this->sari, $now->toDateString());
         DB::table('safety_talk_attendees')->insert([
             'safety_talk_id' => $talk->id,
             'user_id' => $this->employeeUser->id,
@@ -123,7 +79,7 @@ class Pbi23SapCalculationTest extends TestCase
             'updated_at' => $now,
         ]);
 
-        $verifier = app(Pbi21Pbi22SafetyTalkSeeder::class)->verificationAdmin();
+        $this->verifySapTalk($talk, $verifier);
         $resolution = $this->resolveEarlierReport($this->sari, $this->employeeUser, $verifier, 1);
 
         // Jalankan perhitungan otomatis UC-25
@@ -172,23 +128,8 @@ class Pbi23SapCalculationTest extends TestCase
     public function test_sap_calculation_is_idempotent(): void
     {
         $now = Carbon::now();
-        $category = HazardCategory::first() ?? HazardCategory::create(['code' => 'GEN', 'name' => 'Umum', 'is_active' => true]);
-        $area = WorkArea::first();
 
-        HazardReport::create([
-            'client_request_id' => (string) Str::uuid(),
-            'reporter_id' => $this->employeeUser->id,
-            'reporter_department_id' => $this->opsDept->id,
-            'category_id' => $category->id,
-            'work_area_id' => $area->id,
-            'title' => 'Tumpahan Oli',
-            'location' => 'Lantai 1',
-            'description' => 'Oli tumpah',
-            'risk_level' => 'low',
-            'status' => 'open',
-            'verified_at' => $now,
-            'reported_at' => $now,
-        ]);
+        $this->submitActivities($this->employeeUser, hazards: 1);
 
         // Hitung pertama kali
         $firstSummary = $this->sapService->calculateForUser($this->employeeUser, $now);
@@ -208,8 +149,6 @@ class Pbi23SapCalculationTest extends TestCase
     public function test_uc26_non_hse_employee_converted_to_reward_when_points_reach_threshold(): void
     {
         $now = Carbon::now();
-        $category = HazardCategory::first() ?? HazardCategory::create(['code' => 'GEN', 'name' => 'Umum', 'is_active' => true]);
-        $area = WorkArea::first();
 
         // Buat aturan konversi reward (UC-27 / PBI-24): Sepeda (ambang 2 poin)
         $aturan = AturanKonversiPoin::factory()
@@ -217,22 +156,7 @@ class Pbi23SapCalculationTest extends TestCase
             ->create();
 
         // Karyawan non-HSE memperoleh 2 hazard report (2 poin)
-        for ($i = 1; $i <= 2; $i++) {
-            HazardReport::create([
-                'client_request_id' => (string) Str::uuid(),
-                'reporter_id' => $this->employeeUser->id,
-                'reporter_department_id' => $this->opsDept->id,
-                'category_id' => $category->id,
-                'work_area_id' => $area->id,
-                'title' => "Hazard Non-HSE {$i}",
-                'location' => 'Area Produksi',
-                'description' => "Desc {$i}",
-                'risk_level' => 'low',
-                'status' => 'open',
-                'verified_at' => $now,
-                'reported_at' => $now,
-            ]);
-        }
+        $this->submitActivities($this->employeeUser, hazards: 2);
 
         $summary = $this->sapService->calculateForUser($this->employeeUser, $now);
 
@@ -255,8 +179,6 @@ class Pbi23SapCalculationTest extends TestCase
     public function test_uc26_non_hse_employee_not_eligible_when_points_below_threshold(): void
     {
         $now = Carbon::now();
-        $category = HazardCategory::first() ?? HazardCategory::create(['code' => 'GEN', 'name' => 'Umum', 'is_active' => true]);
-        $area = WorkArea::first();
 
         // Aturan reward ambang 10 poin
         AturanKonversiPoin::factory()
@@ -264,20 +186,7 @@ class Pbi23SapCalculationTest extends TestCase
             ->create();
 
         // Karyawan hanya memiliki 1 poin
-        HazardReport::create([
-            'client_request_id' => (string) Str::uuid(),
-            'reporter_id' => $this->employeeUser->id,
-            'reporter_department_id' => $this->opsDept->id,
-            'category_id' => $category->id,
-            'work_area_id' => $area->id,
-            'title' => 'Hazard 1 pt',
-            'location' => 'Lantai 1',
-            'description' => 'Desc',
-            'risk_level' => 'low',
-            'status' => 'open',
-            'verified_at' => $now,
-            'reported_at' => $now,
-        ]);
+        $this->submitActivities($this->employeeUser, hazards: 1);
 
         $summary = $this->sapService->calculateForUser($this->employeeUser, $now);
 
@@ -292,26 +201,9 @@ class Pbi23SapCalculationTest extends TestCase
     public function test_uc26_non_hse_employee_no_conversion_when_no_active_rewards(): void
     {
         $now = Carbon::now();
-        $category = HazardCategory::first() ?? HazardCategory::create(['code' => 'GEN', 'name' => 'Umum', 'is_active' => true]);
-        $area = WorkArea::first();
 
         // Karyawan memiliki 5 poin, tetapi tabel aturan_konversi_poin kosong
-        for ($i = 1; $i <= 5; $i++) {
-            HazardReport::create([
-                'client_request_id' => (string) Str::uuid(),
-                'reporter_id' => $this->employeeUser->id,
-                'reporter_department_id' => $this->opsDept->id,
-                'category_id' => $category->id,
-                'work_area_id' => $area->id,
-                'title' => "Hazard {$i}",
-                'location' => 'Lantai 1',
-                'description' => "Desc {$i}",
-                'risk_level' => 'low',
-                'status' => 'open',
-                'verified_at' => $now,
-                'reported_at' => $now,
-            ]);
-        }
+        $this->submitActivities($this->employeeUser, hazards: 5);
 
         $summary = $this->sapService->calculateForUser($this->employeeUser, $now);
 
@@ -327,9 +219,6 @@ class Pbi23SapCalculationTest extends TestCase
     {
         $now = Carbon::now();
         $hseUser = User::where('username', 'hse')->first();
-        $hseDept = Department::where('code', 'HSE')->first();
-        $category = HazardCategory::first() ?? HazardCategory::create(['code' => 'GEN', 'name' => 'Umum', 'is_active' => true]);
-        $area = WorkArea::first();
 
         // Aturan konversi HSE (PBI-24): target terpenuhi jika mencapai ambang 2 poin
         $aturanHse = AturanKonversiPoin::factory()
@@ -337,22 +226,7 @@ class Pbi23SapCalculationTest extends TestCase
             ->create();
 
         // Karyawan HSE memperoleh 2 hazard report (2 poin)
-        for ($i = 1; $i <= 2; $i++) {
-            HazardReport::create([
-                'client_request_id' => (string) Str::uuid(),
-                'reporter_id' => $hseUser->id,
-                'reporter_department_id' => $hseDept->id,
-                'category_id' => $category->id,
-                'work_area_id' => $area->id,
-                'title' => "Hazard HSE {$i}",
-                'location' => 'Area Kantor',
-                'description' => "Desc {$i}",
-                'risk_level' => 'low',
-                'status' => 'open',
-                'verified_at' => $now,
-                'reported_at' => $now,
-            ]);
-        }
+        $this->submitActivities($hseUser, hazards: 2);
 
         $summary = $this->sapService->calculateForUser($hseUser, $now);
 
@@ -376,9 +250,6 @@ class Pbi23SapCalculationTest extends TestCase
     {
         $now = Carbon::now();
         $hseUser = User::where('username', 'hse')->first();
-        $hseDept = Department::where('code', 'HSE')->first();
-        $category = HazardCategory::first() ?? HazardCategory::create(['code' => 'GEN', 'name' => 'Umum', 'is_active' => true]);
-        $area = WorkArea::first();
 
         // Aturan konversi HSE membutuhkan 10 poin
         AturanKonversiPoin::factory()
@@ -386,20 +257,7 @@ class Pbi23SapCalculationTest extends TestCase
             ->create();
 
         // Karyawan HSE hanya memperoleh 1 hazard report (1 poin)
-        HazardReport::create([
-            'client_request_id' => (string) Str::uuid(),
-            'reporter_id' => $hseUser->id,
-            'reporter_department_id' => $hseDept->id,
-            'category_id' => $category->id,
-            'work_area_id' => $area->id,
-            'title' => 'Hazard HSE 1 pt',
-            'location' => 'Area Kantor',
-            'description' => 'Desc',
-            'risk_level' => 'low',
-            'status' => 'open',
-            'verified_at' => $now,
-            'reported_at' => $now,
-        ]);
+        $this->submitActivities($hseUser, hazards: 1);
 
         $summary = $this->sapService->calculateForUser($hseUser, $now);
 
@@ -417,31 +275,13 @@ class Pbi23SapCalculationTest extends TestCase
     {
         $now = Carbon::now();
         $hseUser = User::where('username', 'hse')->first();
-        $hseDept = Department::where('code', 'HSE')->first();
-        $category = HazardCategory::first() ?? HazardCategory::create(['code' => 'GEN', 'name' => 'Umum', 'is_active' => true]);
-        $area = WorkArea::first();
 
         // Pastikan tidak ada aturan konversi HSE di database
-        KonversiPoinSap::query()->delete();
-        AturanKonversiPoin::where('kategori', AturanKonversiPoin::KATEGORI_HSE)->delete();
+        $this->assertDatabaseCount('konversi_poin_sap', 0);
+        $this->assertDatabaseMissing('aturan_konversi_poin', ['kategori' => AturanKonversiPoin::KATEGORI_HSE]);
 
         // Karyawan HSE memperoleh 5 poin
-        for ($i = 1; $i <= 5; $i++) {
-            HazardReport::create([
-                'client_request_id' => (string) Str::uuid(),
-                'reporter_id' => $hseUser->id,
-                'reporter_department_id' => $hseDept->id,
-                'category_id' => $category->id,
-                'work_area_id' => $area->id,
-                'title' => "Hazard HSE {$i}",
-                'location' => 'Area Kantor',
-                'description' => "Desc {$i}",
-                'risk_level' => 'low',
-                'status' => 'open',
-                'verified_at' => $now,
-                'reported_at' => $now,
-            ]);
-        }
+        $this->submitActivities($hseUser, hazards: 5);
 
         $summary = $this->sapService->calculateForUser($hseUser, $now);
 
@@ -484,24 +324,9 @@ class Pbi23SapCalculationTest extends TestCase
     public function test_admin_can_trigger_sap_recalculate(): void
     {
         $now = Carbon::now();
-        $category = HazardCategory::first() ?? HazardCategory::create(['code' => 'GEN', 'name' => 'Umum', 'is_active' => true]);
-        $area = WorkArea::first();
 
         // Beri karyawan satu hazard report
-        HazardReport::create([
-            'client_request_id' => (string) Str::uuid(),
-            'reporter_id' => $this->employeeUser->id,
-            'reporter_department_id' => $this->opsDept->id,
-            'category_id' => $category->id,
-            'work_area_id' => $area->id,
-            'title' => 'Bahaya Tes Hitung Ulang',
-            'location' => 'Gudang',
-            'description' => 'Penumpukan palet',
-            'risk_level' => 'low',
-            'status' => 'open',
-            'verified_at' => $now,
-            'reported_at' => $now,
-        ]);
+        $this->submitActivities($this->employeeUser, hazards: 1);
 
         $response = $this->actingAs($this->admin)->post(route('sap.recalculate'), [
             'month' => $now->month,
@@ -529,22 +354,8 @@ class Pbi23SapCalculationTest extends TestCase
      */
     public function test_employee_dashboard_displays_calculated_sap_points(): void
     {
-        $now = Carbon::now();
-        $periodDate = $now->copy()->startOfMonth()->format('Y-m-01');
-
-        SapMonthlySummary::create([
-            'user_id' => $this->employeeUser->id,
-            'period' => $periodDate,
-            'department_id' => $this->opsDept->id,
-            'is_hse_snapshot' => false,
-            'hazard_count' => 3,
-            'inspection_count' => 2,
-            'resolution_count' => 1,
-            'safety_talk_count' => 4,
-            'total_points' => 10,
-            'target_met' => true,
-            'calculated_at' => $now,
-        ]);
+        $this->assertDatabaseCount('history_sap', 0);
+        $this->submitActivities($this->employeeUser, hazards: 3, inspections: 2, talks: 4, resolutions: 1);
 
         $response = $this->actingAs($this->employeeUser)->get(route('dashboard'));
 
@@ -834,23 +645,18 @@ class Pbi23SapCalculationTest extends TestCase
         $this->assertSame([1, 1, 1, 1, 4], array_values($this->summary($this->budi)->only(self::COUNTS)));
 
         // Ubah bobot poin di tabel sap_point_rules (3 + 2 + 2 + 5 = 12 poin).
-        $customWeights = [
-            SapCalculationService::ACTIVITY_HAZARD => 3,
-            SapCalculationService::ACTIVITY_INSPECTION => 2,
-            SapCalculationService::ACTIVITY_SAFETY_TALK => 2,
-            SapCalculationService::ACTIVITY_RESOLUTION => 5,
-        ];
-        $rules = [];
-        foreach ($customWeights as $activity => $points) {
-            $rules[$activity] = SapPointRule::where('activity', $activity)
-                ->where('effective_from', '<=', self::DECEMBER)->orderByDesc('effective_from')->firstOrFail();
-            $rules[$activity]->update(['points' => $points]);
-        }
+        $november = $this->novemberPointState();
+        $rules = $this->setDecemberPointWeights();
 
         // AFTER 1: Hitung ulang -> jumlah aktivitas tetap 1/1/1/1, tetapi total poin naik 4 -> 12.
         $this->refreshSap()->assertSessionHas('success');
         $this->assertSame([1, 1, 1, 1, 12], array_values($this->summary($this->budi)->only(self::COUNTS)));
-        foreach ($customWeights as $activity => $points) {
+        foreach ([
+            SapCalculationService::ACTIVITY_HAZARD => 3,
+            SapCalculationService::ACTIVITY_INSPECTION => 2,
+            SapCalculationService::ACTIVITY_SAFETY_TALK => 2,
+            SapCalculationService::ACTIVITY_RESOLUTION => 5,
+        ] as $activity => $points) {
             $this->assertDatabaseHas('pencapaian', [
                 'user_id' => $this->budi->id,
                 'activity' => $activity,
@@ -860,10 +666,13 @@ class Pbi23SapCalculationTest extends TestCase
             ]);
         }
 
+        $this->assertSame($november, $this->novemberPointState());
+
         // AFTER 2: Ubah bobot hazard_verified 3 -> 6 -> total poin naik 12 -> 15.
         $rules[SapCalculationService::ACTIVITY_HAZARD]->update(['points' => 6]);
         $this->refreshSap()->assertSessionHas('success');
         $this->assertSame([1, 1, 1, 1, 15], array_values($this->summary($this->budi)->only(self::COUNTS)));
+        $this->assertSame($november, $this->novemberPointState());
     }
 
     public function test_tc17_expired_weight_is_not_reused_between_two_valid_rules(): void

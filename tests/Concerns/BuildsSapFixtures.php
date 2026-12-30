@@ -8,6 +8,7 @@ use App\Models\SafetyTalk;
 use App\Models\SapCalculationLog;
 use App\Models\SapEntry;
 use App\Models\SapMonthlySummary;
+use App\Models\SapPointRule;
 use App\Models\User;
 use App\Services\SapActivityCollector;
 use App\Services\SapCalculationService;
@@ -139,6 +140,39 @@ trait BuildsSapFixtures
     private function summary(User $user, string $month = self::DECEMBER): SapMonthlySummary
     {
         return SapMonthlySummary::where('user_id', $user->id)->where('period', $month)->sole();
+    }
+
+    /** @return array<string, SapPointRule> */
+    private function setDecemberPointWeights(): array
+    {
+        $rules = [];
+        foreach ([
+            SapCalculationService::ACTIVITY_HAZARD => 3,
+            SapCalculationService::ACTIVITY_INSPECTION => 2,
+            SapCalculationService::ACTIVITY_SAFETY_TALK => 2,
+            SapCalculationService::ACTIVITY_RESOLUTION => 5,
+        ] as $activity => $points) {
+            $rules[$activity] = SapPointRule::updateOrCreate(
+                ['activity' => $activity, 'effective_from' => self::DECEMBER],
+                ['effective_until' => '2026-12-31', 'points' => $points],
+            );
+        }
+
+        return $rules;
+    }
+
+    /** @return array{rules: array<int, int>, entry: array<string, mixed>, total: int} */
+    private function novemberPointState(): array
+    {
+        $entry = $this->sari->sapEntries()->where('period', self::NOVEMBER)->sole();
+        $this->assertSame(1, $entry->points);
+        $this->assertSame(1, $entry->rule->points);
+
+        return [
+            'rules' => SapPointRule::where('effective_from', '<', self::DECEMBER)->orderBy('id')->pluck('points', 'id')->all(),
+            'entry' => $entry->getAttributes(),
+            'total' => $this->summary($this->sari, self::NOVEMBER)->total_points,
+        ];
     }
 
     private function assertFourSources(): void

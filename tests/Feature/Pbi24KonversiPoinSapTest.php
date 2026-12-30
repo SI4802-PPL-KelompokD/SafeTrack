@@ -5,7 +5,6 @@ namespace Tests\Feature;
 use App\Data\ExportFilter;
 use App\Models\AturanKonversiPoin;
 use App\Models\Department;
-use App\Models\HazardCategory;
 use App\Models\HazardReport;
 use App\Models\KonversiPoinSap;
 use App\Models\Reward;
@@ -13,7 +12,6 @@ use App\Models\SapMonthlySummary;
 use App\Models\SapPointRule;
 use App\Models\SapTarget;
 use App\Models\User;
-use App\Models\WorkArea;
 use App\Services\Exports\SapSummaryExportStrategy;
 use App\Services\SapCalculationService;
 use App\Services\SapConversionService;
@@ -324,26 +322,7 @@ class Pbi24KonversiPoinSapTest extends TestCase
 
     public function test_tc12_conversion_save_failure_rolls_back_logs_error_and_preserves_sap_points(): void
     {
-        $category = HazardCategory::first() ?? HazardCategory::create(['code' => 'GEN', 'name' => 'Umum', 'is_active' => true]);
-        $area = WorkArea::firstOrFail();
-
-        HazardReport::withoutEvents(function () use ($category, $area): void {
-            HazardReport::create([
-                'client_request_id' => (string) Str::uuid(),
-                'reporter_id' => $this->nonHseEmployee->id,
-                'reporter_department_id' => $this->nonHseDepartment->id,
-                'category_id' => $category->id,
-                'work_area_id' => $area->id,
-                'title' => 'Laporan Valid Sebelum Simulasi Error',
-                'location' => 'Gudang',
-                'description' => 'Temuan valid 1 poin',
-                'risk_level' => 'low',
-                'status' => 'open',
-                'verified_at' => now(),
-                'reported_at' => now(),
-            ]);
-        });
-
+        $this->assertDatabaseCount('history_sap', 0);
         AturanKonversiPoin::factory()->nonHseReward(1, self::BIKE)->create();
         Log::spy();
 
@@ -352,7 +331,7 @@ class Pbi24KonversiPoinSapTest extends TestCase
         });
 
         try {
-            $summary = $this->calculationService->calculateForUser($this->nonHseEmployee, now());
+            $summary = $this->submitActivities($this->nonHseEmployee, hazards: 1);
         } finally {
             KonversiPoinSap::flushEventListeners();
         }
@@ -626,7 +605,7 @@ class Pbi24KonversiPoinSapTest extends TestCase
     public function test_tc12_failed_conversion_read_does_not_abort_the_points_transaction(): void
     {
         $employee = $this->nonHseEmployee;
-        HazardReport::withoutEvents(fn () => HazardReport::factory()->open()->create(['reporter_id' => $employee->id]));
+        $this->assertDatabaseCount('history_sap', 0);
         AturanKonversiPoin::factory()->nonHseReward(1)->create();
         Log::spy();
         DB::connection()->beforeExecuting(static function (string $sql): void {
@@ -635,7 +614,7 @@ class Pbi24KonversiPoinSapTest extends TestCase
             }
         });
 
-        $summary = $this->calculationService->calculateForUser($employee, now());
+        $summary = $this->submitActivities($employee, hazards: 1);
 
         $this->assertSame(1, $summary->fresh()->total_points);
         $this->assertFalse($summary->fresh()->reward_eligible);
